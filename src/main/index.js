@@ -43,6 +43,7 @@ const DEFAULT_SETTINGS = {
   hideWhenFullscreen: true,
   filterNonMusic: true,
   autoMvSync: true,
+  hasSeenWelcome: false,
   ignoredSources: [],
   lyricOffsetSec: 0,
   customBounds: null              // { x, y }
@@ -60,6 +61,7 @@ class LyricsMarqueeApp {
 
     this.overlayWindow = null;
     this.searchWindow = null;
+    this.welcomeWindow = null;
     this.tray = null;
 
     this.monitor = new MediaMonitor({
@@ -70,7 +72,8 @@ class LyricsMarqueeApp {
       cacheDir: path.join(app.getPath('userData'), 'lyrics-cache')
     });
     this.mvSyncService = new MvSyncService({
-      cacheDir: path.join(app.getPath('userData'), 'mv-sync-cache')
+      cacheDir: path.join(app.getPath('userData'), 'mv-sync-cache'),
+      binDir: path.join(app.getPath('userData'), 'bin')
     });
 
     this.currentTrack = null;
@@ -161,6 +164,32 @@ class LyricsMarqueeApp {
     });
     this.monitor.start();
 
+    this._broadcastState();
+
+    // First-time user onboarding: open the friendly Quick Control Center automatically once!
+    if (!this.settings.hasSeenWelcome) {
+      this.settings.hasSeenWelcome = true;
+      this._saveSettings();
+      this._openWelcomeWindow();
+    }
+  }
+
+  _getAutoLaunchEnabled() {
+    try {
+      if (process.platform === 'win32' || process.platform === 'darwin') {
+        return Boolean(app.getLoginItemSettings().openAtLogin);
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  _setAutoLaunchEnabled(enabled) {
+    try {
+      if (process.platform === 'win32' || process.platform === 'darwin') {
+        app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
+      }
+    } catch (_) {}
+    this._rebuildTrayMenu();
     this._broadcastState();
   }
 
@@ -519,6 +548,10 @@ class LyricsMarqueeApp {
       { label: this._lyricsBadgeLabel(), enabled: false },
       { type: 'separator' },
       {
+        label: '⚙️ 開啟快速設定中心…',
+        click: () => this._openWelcomeWindow()
+      },
+      {
         label: s.isVisible ? `隱藏歌詞跑馬燈 (${shortcutHint})` : `顯示歌詞跑馬燈 (${shortcutHint})`,
         click: () => this._toggleVisible()
       },
@@ -726,6 +759,13 @@ class LyricsMarqueeApp {
                 this._broadcastState();
               }
             }
+          },
+          { type: 'separator' },
+          {
+            label: '開機時自動啟動 LyricsMarquee',
+            type: 'checkbox',
+            checked: this._getAutoLaunchEnabled(),
+            click: () => this._setAutoLaunchEnabled(!this._getAutoLaunchEnabled())
           }
         ]
       },
@@ -962,6 +1002,104 @@ class LyricsMarqueeApp {
         this.searchWindow.close();
       }
     });
+
+    ipcMain.handle('settings:set', (_event, { key, value, relayout }) => {
+      if (Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) {
+        this._updateSetting(key, value, Boolean(relayout));
+        if (key === 'hideWhenNotFound' || key === 'hideWhenFullscreen' || key === 'hideWhenPaused') {
+          this._updateVisibility();
+        } else if (key === 'filterNonMusic') {
+          this.currentTrackKey = '';
+          this.skippedReason = null;
+          if (this.currentTrack && !this.manualTrack) {
+            this._handleDetectedTrack(this.currentTrack);
+          }
+        } else if (key === 'autoMvSync') {
+          if (value && this.currentTrack && this.lyricsData?.hasSynced && !this.manualTrack) {
+            this._resolveMvSync(this.currentTrack, this.lyricsData, false);
+          } else if (!value) {
+            this._cancelMvSync();
+            this._rebuildTrayMenu();
+            this._broadcastState();
+          }
+        }
+      }
+      return this._buildPayload();
+    });
+
+    ipcMain.handle('action:toggleVisible', () => {
+      this._toggleVisible();
+      return this._buildPayload();
+    });
+
+    ipcMain.handle('action:toggleUnlockDrag', () => {
+      this._toggleUnlockDrag();
+      return this._buildPayload();
+    });
+
+    ipcMain.handle('action:openSearch', () => {
+      this._openSearchWindow();
+      return { ok: true };
+    });
+
+    ipcMain.handle('system:setAutoLaunch', (_event, enabled) => {
+      this._setAutoLaunchEnabled(Boolean(enabled));
+      return { ok: true, enabled: this._getAutoLaunchEnabled() };
+    });
+
+    ipcMain.handle('engine:status', () => this.mvSyncService.checkAudioEngineStatus());
+
+    ipcMain.handle('engine:install', async () => {
+      const res = await this.mvSyncService.installWindowsAudioEngine((progress) => {
+        if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
+          this.welcomeWindow.webContents.send('engine:progress', progress);
+        }
+      });
+      if (res && res.ok && this.currentTrack && this.lyricsData?.hasSynced && !this.manualTrack) {
+        this._resolveMvSync(this.currentTrack, this.lyricsData, true);
+      }
+      return res;
+    });
+
+    ipcMain.on('welcome:close', () => {
+      if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
+        this.welcomeWindow.close();
+      }
+    });
+  }
+
+  _openWelcomeWindow() {
+    if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
+      this.welcomeWindow.show();
+      this.welcomeWindow.focus();
+      return;
+    }
+
+    const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
+    this.welcomeWindow = new BrowserWindow({
+      width: 560,
+      height: 675,
+      resizable: false,
+      minimizable: true,
+      maximizable: false,
+      title: 'LyricsMarquee — 快速設定中心',
+      backgroundColor: '#0f141e',
+      ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+      webPreferences: {
+        preload: path.join(__dirname, '..', 'preload', 'preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    });
+
+    this.welcomeWindow.setMenuBarVisibility(false);
+    this.welcomeWindow.loadFile(path.join(__dirname, '..', 'renderer', 'welcome.html'));
+    this.welcomeWindow.webContents.on('did-finish-load', () => {
+      this._broadcastState();
+    });
+    this.welcomeWindow.on('closed', () => {
+      this.welcomeWindow = null;
+    });
   }
 
   _clearManualOverride() {
@@ -1188,6 +1326,7 @@ class LyricsMarqueeApp {
       mvSyncMap: this.mvSyncMap,
       mvSyncStatus: this.mvSyncStatus,
       effectiveManualOffsetSec: this._getCurrentTrackManualOffset(),
+      autoLaunchEnabled: this._getAutoLaunchEnabled(),
       settings: this.settings,
       isUnlockedForDrag: this.isUnlockedForDrag,
       platform: process.platform
@@ -1195,8 +1334,13 @@ class LyricsMarqueeApp {
   }
 
   _broadcastState() {
-    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return;
-    this.overlayWindow.webContents.send('state:update', this._buildPayload());
+    const payload = this._buildPayload();
+    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      this.overlayWindow.webContents.send('state:update', payload);
+    }
+    if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
+      this.welcomeWindow.webContents.send('state:update', payload);
+    }
   }
 
   cleanup() {
@@ -1221,16 +1365,9 @@ function logFatalError(tag, err) {
 process.on('uncaughtException', (err) => logFatalError('uncaughtException', err));
 process.on('unhandledRejection', (err) => logFatalError('unhandledRejection', err));
 
-// If user launches LyricsMarquee again while already running, ensure it's visible and open tray menu / refresh
+// If user double-clicks Desktop/Start Menu shortcut while already running, open the friendly Quick Control Center!
 app.on('second-instance', () => {
-  if (!instance.settings.isVisible) {
-    instance.settings.isVisible = true;
-    instance._saveSettings();
-  }
-  instance._updateVisibility();
-  if (instance.tray && process.platform === 'win32') {
-    instance.tray.popUpContextMenu();
-  }
+  instance._openWelcomeWindow();
 });
 
 app.whenReady().then(() => {

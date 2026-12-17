@@ -12,5 +12,20 @@ contextBridge.exposeInMainWorld('lyricsAPI', {
   lockPosition: () => ipcRenderer.send('window:lock'),
   submitManualSearch: (query) => ipcRenderer.invoke('lyrics:manualSearch', query),
   clearManualOverride: () => ipcRenderer.send('lyrics:clearManual'),
-  closeSearchWindow: () => ipcRenderer.send('search:close')
+  closeSearchWindow: () => ipcRenderer.send('search:close'),
+
+  // Quick Control Center / Welcome Panel APIs
+  updateSetting: (key, value, relayout = false) => ipcRenderer.invoke('settings:set', { key, value, relayout }),
+  toggleVisible: () => ipcRenderer.invoke('action:toggleVisible'),
+  toggleUnlockDrag: () => ipcRenderer.invoke('action:toggleUnlockDrag'),
+  openSearchWindow: () => ipcRenderer.invoke('action:openSearch'),
+  setAutoLaunch: (enabled) => ipcRenderer.invoke('system:setAutoLaunch', Boolean(enabled)),
+  getEngineStatus: () => ipcRenderer.invoke('engine:status'),
+  installAudioEngine: () => ipcRenderer.invoke('engine:install'),
+  onEngineProgress: (callback) => {
+    const handler = (_event, info) => callback(info);
+    ipcRenderer.on('engine:progress', handler);
+    return () => ipcRenderer.removeListener('engine:progress', handler);
+  },
+  closeWelcomeWindow: () => ipcRenderer.send('welcome:close')
 });

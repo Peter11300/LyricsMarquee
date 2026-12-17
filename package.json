@@ -1,6 +1,7 @@
 {
   "name": "lyrics-marquee",
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "author": "Peter11300",
   "description": "Cross-platform (macOS & Windows) transparent floating / multi-line / full-screen lyrics overlay with automatic YouTube MV sync.",
   "main": "src/main/index.js",
   "license": "MIT",
@@ -13,9 +14,9 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "build:mac": "electron-builder --mac dmg",
-    "build:win": "electron-builder --win zip --x64",
-    "build:win-installer": "electron-builder --win nsis portable --x64",
-    "build:all": "electron-builder --mac dmg && electron-builder --win zip --x64"
+    "build:win": "electron-builder --win nsis zip --x64",
+    "build:win-installer": "electron-builder --win nsis --x64",
+    "build:all": "electron-builder --mac dmg && electron-builder --win nsis zip --x64"
   },
   "dependencies": {
     "opencc-js": "^1.0.5"
@@ -32,6 +33,7 @@
     },
     "files": [
       "src/**/*",
+      "assets/**/*",
       "package.json"
     ],
     "extraResources": [
@@ -41,6 +43,7 @@
       }
     ],
     "mac": {
+      "icon": "assets/icon.png",
       "category": "public.app-category.music",
       "identity": null,
       "target": [
@@ -52,13 +55,31 @@
       }
     },
     "win": {
-      "signAndEditExecutable": false,
+      "icon": "assets/icon.ico",
       "target": [
         {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
           "target": "zip",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "LyricsMarquee",
+      "runAfterFinish": true,
+      "artifactName": "${productName}-Setup-${version}.${ext}"
     }
   }
 }

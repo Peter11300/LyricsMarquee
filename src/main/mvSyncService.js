@@ -395,11 +395,152 @@ function execFileText(cmd, args, { timeoutMs = 20000, signal } = {}) {
 class MvSyncService {
   constructor(options = {}) {
     this.cacheDir = options.cacheDir || null;
+    this.binDir = options.binDir || null;
     this.memoryCache = new Map();
     if (this.cacheDir) {
       try {
         fs.mkdirSync(this.cacheDir, { recursive: true });
       } catch (_) {}
+    }
+    if (this.binDir) {
+      try {
+        fs.mkdirSync(this.binDir, { recursive: true });
+      } catch (_) {}
+    }
+  }
+
+  _localBinPath(name) {
+    if (!this.binDir) return null;
+    const candidate = path.join(this.binDir, process.platform === 'win32' ? `${name}.exe` : name);
+    return fs.existsSync(candidate) ? candidate : null;
+  }
+
+  async _checkCmdWorks(cmd, args) {
+    try {
+      await execFileText(cmd, args, { timeoutMs: 4000 });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async _getFfmpegCmd() {
+    const local = this._localBinPath('ffmpeg');
+    if (local) return local;
+    return 'ffmpeg';
+  }
+
+  _getYtDlpCandidates(extraArgs) {
+    const list = [];
+    const local = this._localBinPath('yt-dlp');
+    if (local) list.push([local, extraArgs]);
+    list.push(['yt-dlp', extraArgs]);
+    list.push(['python', ['-m', 'yt_dlp', ...extraArgs]]);
+    return list;
+  }
+
+  async checkAudioEngineStatus() {
+    const localFfmpeg = this._localBinPath('ffmpeg');
+    const localYtDlp = this._localBinPath('yt-dlp');
+
+    const hasFfmpeg = Boolean(localFfmpeg) || await this._checkCmdWorks('ffmpeg', ['-version']);
+    let hasYtDlp = Boolean(localYtDlp);
+    if (!hasYtDlp) {
+      hasYtDlp = await this._checkCmdWorks('yt-dlp', ['--version']);
+    }
+    if (!hasYtDlp) {
+      hasYtDlp = await this._checkCmdWorks('python', ['-m', 'yt_dlp', '--version']);
+    }
+
+    return {
+      platform: process.platform,
+      hasFfmpeg,
+      hasYtDlp,
+      ready: hasFfmpeg && hasYtDlp
+    };
+  }
+
+  async _downloadToFile(url, destPath, onProgress) {
+    const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA }, redirect: 'follow' });
+    if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
+    const total = Number(res.headers.get('content-length') || 0);
+    const reader = res.body.getReader();
+    const out = fs.createWriteStream(destPath);
+    let received = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        out.write(Buffer.from(value));
+        received += value.byteLength;
+        if (onProgress && total > 0) {
+          const pct = Math.min(99, Math.round((received / total) * 100));
+          onProgress(pct, received, total);
+        }
+      }
+      await new Promise((resolve, reject) => {
+        out.on('finish', resolve);
+        out.on('error', reject);
+        out.end();
+      });
+    } catch (err) {
+      out.destroy();
+      try { fs.unlinkSync(destPath); } catch (_) {}
+      throw err;
+    }
+  }
+
+  async installWindowsAudioEngine(onProgress = () => {}) {
+    if (process.platform !== 'win32' || !this.binDir) {
+      return { ok: false, message: '目前僅支援 Windows 自動安裝' };
+    }
+    fs.mkdirSync(this.binDir, { recursive: true });
+    const status = await this.checkAudioEngineStatus();
+
+    try {
+      if (!status.hasYtDlp) {
+        onProgress({ statusText: '正在下載 yt-dlp (1/2)…', subText: '從官方 GitHub Release 下載約 17 MB' });
+        const ytDest = path.join(this.binDir, 'yt-dlp.exe');
+        await this._downloadToFile(
+          'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe',
+          ytDest,
+          (pct) => onProgress({ statusText: `正在下載 yt-dlp… ${pct}%`, subText: '無須任何手動操作，完成後會自動啟用' })
+        );
+      }
+
+      if (!status.hasFfmpeg) {
+        onProgress({ statusText: '正在下載 ffmpeg (2/2)…', subText: '從官方精簡包下載中，約需 15～30 秒' });
+        const tmpZip = path.join(this.binDir, 'ffmpeg-tmp.zip');
+        const ffDest = path.join(this.binDir, 'ffmpeg.exe');
+        await this._downloadToFile(
+          'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+          tmpZip,
+          (pct) => onProgress({ statusText: `正在下載 ffmpeg… ${pct}%`, subText: '下載完成後會自動擷取執行檔並清理暫存檔' })
+        );
+        onProgress({ statusText: '正在解壓縮 ffmpeg.exe…', subText: '即將完成！' });
+        const psExtract = `
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::OpenRead('${tmpZip.replace(/'/g, "''")}')
+try {
+  $entry = $zip.Entries | Where-Object { $_.Name -eq 'ffmpeg.exe' } | Select-Object -First 1
+  if (-not $entry) { throw 'ffmpeg.exe not found in archive' }
+  [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, '${ffDest.replace(/'/g, "''")}', $true)
+} finally {
+  $zip.Dispose()
+}
+`;
+        await execFileText('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psExtract], { timeoutMs: 30000 });
+        try { fs.unlinkSync(tmpZip); } catch (_) {}
+      }
+
+      const finalStatus = await this.checkAudioEngineStatus();
+      if (finalStatus.ready) {
+        onProgress({ statusText: '音訊自動對齊引擎已就緒', subText: '之後播放冷門 MV 都會自動對齊！' });
+        return { ok: true };
+      }
+      return { ok: false, message: '安裝完成但無法執行，請確認防毒軟體未攔截' };
+    } catch (err) {
+      return { ok: false, message: err ? err.message : '下載失敗' };
     }
   }
 
@@ -576,7 +717,7 @@ class MvSyncService {
 
   async _fetchYtDlpMetadata(videoId, signal) {
     const args = ['--skip-download', '--dump-single-json', '--no-warnings', `https://www.youtube.com/watch?v=${videoId}`];
-    for (const [cmd, cmdArgs] of [['yt-dlp', args], ['python', ['-m', 'yt_dlp', ...args]]]) {
+    for (const [cmd, cmdArgs] of this._getYtDlpCandidates(args)) {
       try {
         const out = await execFileText(cmd, cmdArgs, { timeoutMs: 20000, signal });
         if (out && out.startsWith('{')) {
@@ -713,13 +854,7 @@ class MvSyncService {
       `https://www.youtube.com/watch?v=${studioId}`
     ];
 
-    // Try yt-dlp binary first, then python -m yt_dlp
-    const attempts = [
-      ['yt-dlp', urlsArgs],
-      ['python', ['-m', 'yt_dlp', ...urlsArgs]]
-    ];
-
-    for (const [cmd, args] of attempts) {
+    for (const [cmd, args] of this._getYtDlpCandidates(urlsArgs)) {
       try {
         const out = await execFileText(cmd, args, { timeoutMs: 20000, signal });
         const lines = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
@@ -737,19 +872,20 @@ class MvSyncService {
     const urls = await this._resolveAudioUrls(mvVideoId, studioVideoId, signal);
     if (!urls) return null;
 
+    const ffmpegCmd = await this._getFfmpegCmd();
     const maxIntroGuess = Math.max(45, Math.min(110, Math.round((mvDuration - studioDuration) + 35)));
     const stDecodeSec = Math.min(Math.round(studioDuration || 180), 155);
     const mvDecodeSec = Math.min(Math.round(mvDuration || 240), stDecodeSec + maxIntroGuess);
 
     const [mvPcm, stPcm] = await Promise.all([
-      execFileBuf('ffmpeg', [
+      execFileBuf(ffmpegCmd, [
         '-nostdin', '-loglevel', 'error',
         '-t', String(mvDecodeSec),
         '-i', urls.mvUrl,
         '-ac', '1', '-ar', String(SAMPLE_RATE),
         '-f', 'f32le', 'pipe:1'
       ], { timeoutMs: 25000, signal }),
-      execFileBuf('ffmpeg', [
+      execFileBuf(ffmpegCmd, [
         '-nostdin', '-loglevel', 'error',
         '-t', String(stDecodeSec),
         '-i', urls.studioUrl,
