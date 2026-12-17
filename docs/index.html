@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LyricsMarquee ♫ — Free Floating Desktop Lyrics (Windows &amp; macOS)</title>
+  <meta name="description" content="Free, open-source floating &amp; full-screen desktop lyrics for YouTube, Spotify, YouTube Music &amp; Apple Music — with automatic YouTube Official MV sync." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="LyricsMarquee ♫ — Floating Desktop Lyrics That Sync YouTube MVs" />
+  <meta property="og:description" content="免費跨平台桌面動態歌詞 · 支援 Windows &amp; macOS、1–11 行與全螢幕、看影片自動隱身、YouTube MV 片頭／中段劇情自動對時。" />
+  <meta property="og:image" content="https://peter11300.github.io/LyricsMarquee/social-preview.png" />
+  <meta property="og:url" content="https://peter11300.github.io/LyricsMarquee/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://peter11300.github.io/LyricsMarquee/social-preview.png" />
+  <link rel="icon" type="image/png" href="icon.png" />
+  <style>
+    :root {
+      --bg: #080c15;
+      --surface: rgba(20, 28, 44, 0.78);
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #6ee7b7;
+      --accent-strong: #10b981;
+      --accent-dark: #052e16;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Microsoft JhengHei UI', 'PingFang TC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background:
+        radial-gradient(900px 520px at 50% -6%, rgba(16, 185, 129, 0.2), transparent 68%),
+        radial-gradient(640px 420px at 88% 36%, rgba(56, 189, 248, 0.12), transparent 66%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 0 22px;
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 0;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 19px;
+      font-weight: 800;
+      color: #fff;
+    }
+    .brand img { width: 34px; height: 34px; border-radius: 9px; }
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .lang-btn {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .lang-btn:hover { color: #fff; background: rgba(255,255,255,0.1); }
+    .lang-btn.active {
+      background: rgba(110, 231, 183, 0.16);
+      border-color: rgba(110, 231, 183, 0.45);
+      color: var(--accent);
+    }
+    .gh-link {
+      padding: 6px 13px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.06);
+      color: #e2e8f0;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .gh-link:hover { background: rgba(255,255,255,0.12); text-decoration: none; }
+
+    .hero {
+      text-align: center;
+      padding: 44px 0 32px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(110, 231, 183, 0.14);
+      border: 1px solid rgba(110, 231, 183, 0.35);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    .hero h1 {
+      font-size: clamp(32px, 5vw, 52px);
+      font-weight: 800;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      background: linear-gradient(95deg, #ffffff 25%, #a7f3d0 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 14px;
+    }
+    .hero p {
+      max-width: 680px;
+      margin: 0 auto 28px;
+      font-size: 17px;
+      color: #cbd5e1;
+    }
+    .cta-row {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 13px 24px;
+      border-radius: 12px;
+      font-size: 15.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.15s ease, filter 0.15s ease, background 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); text-decoration: none; }
+    .btn-primary {
+      background: linear-gradient(135deg, #6ee7b7, #10b981);
+      color: var(--accent-dark);
+      box-shadow: 0 12px 30px rgba(16, 185, 129, 0.32);
+    }
+    .btn-primary:hover { filter: brightness(1.06); }
+    .btn-secondary {
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.16);
+      color: #f1f5f9;
+    }
+    .btn-secondary:hover { background: rgba(255,255,255,0.13); }
+    .sub-downloads {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 34px;
+    }
+    .sub-downloads a { color: #cbd5e1; margin: 0 6px; }
+    .demo-frame {
+      max-width: 880px;
+      margin: 0 auto 56px;
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.14);
+      box-shadow: 0 28px 70px rgba(0,0,0,0.55);
+      background: #0b101b;
+    }
+    .demo-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .section { padding: 24px 0 44px; }
+    .section h2 {
+      text-align: center;
+      font-size: 28px;
+      font-weight: 800;
+      margin-bottom: 24px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+    }
+    .card-icon {
+      font-size: 26px;
+      margin-bottom: 10px;
+    }
+    .card h3 {
+      font-size: 17px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: #fff;
+    }
+    .card p {
+      font-size: 14px;
+      color: #cbd5e1;
+      line-height: 1.6;
+    }
+    .install-box {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 18px;
+    }
+    .code-line {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 9px;
+      background: rgba(0,0,0,0.45);
+      border: 1px solid rgba(255,255,255,0.1);
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12.5px;
+      color: var(--accent);
+      overflow-x: auto;
+    }
+    .tip {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(110, 231, 183, 0.08);
+      border: 1px solid rgba(110, 231, 183, 0.22);
+      font-size: 12.5px;
+      color: #d1fae5;
+    }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 40px;
+      text-align: center;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+    footer a { margin: 0 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <nav>
+      <div class="brand">
+        <img src="icon.png" alt="LyricsMarquee" />
+        <span>LyricsMarquee</span>
+      </div>
+      <div class="nav-right">
+        <button class="lang-btn" data-lang="zh-TW">繁體中文</button>
+        <button class="lang-btn" data-lang="zh-CN">简体中文</button>
+        <button class="lang-btn" data-lang="en">English</button>
+        <button class="lang-btn" data-lang="ja">日本語</button>
+        <a class="gh-link" href="https://github.com/Peter11300/LyricsMarquee" target="_blank" rel="noopener">★ GitHub</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div class="badge" id="verBadge">v1.2.0 · Free &amp; Open Source · Windows &amp; macOS</div>
+      <h1 id="heroTitle">免費跨平台桌面動態歌詞</h1>
+      <p id="heroDesc">打開 YouTube、Spotify、YouTube Music 或 Apple Music 即自動浮出同步歌詞。連有片頭劇情與中段插播的 YouTube Official MV 都能自動對時！</p>
+      <div class="cta-row" id="ctaRow"></div>
+      <div class="sub-downloads" id="subDownloads"></div>
+      <div class="demo-frame">
+        <img src="demo.gif" alt="LyricsMarquee live product demo" />
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 id="featHeading">為什麼選擇 LyricsMarquee？</h2>
+      <div class="grid" id="featGrid"></div>
+    </section>
+
+    <section class="section">
+      <h2 id="installHeading">3 步驟快速安裝</h2>
+      <div class="install-box" id="installBox"></div>
+    </section>
+
+    <footer>
+      <div>LyricsMarquee · MIT License · Powered by <a href="https://lrclib.net/" target="_blank" rel="noopener">LRCLIB</a> &amp; <a href="https://sponsor.ajay.app/" target="_blank" rel="noopener">SponsorBlock</a></div>
+      <div style="margin-top:8px;">
+        <a href="https://github.com/Peter11300/LyricsMarquee" target="_blank" rel="noopener">GitHub Repo</a>·
+        <a href="https://github.com/Peter11300/LyricsMarquee/releases/latest" target="_blank" rel="noopener">All Releases</a>·
+        <a href="https://github.com/Peter11300/LyricsMarquee/issues" target="_blank" rel="noopener">Report Issue / MV Sync</a>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const COPY = {
+      'zh-TW': {
+        badge: '{ver} · 免費開源 · Windows & macOS',
+        title: '免費跨平台桌面動態歌詞',
+        desc: '打開 YouTube、Spotify、YouTube Music 或 Apple Music 即自動浮出同步歌詞。連有片頭劇情與中段插播的 YouTube Official MV 都能自動對時！',
+        btnWin: '🪟 下載 Windows 一鍵安裝檔',
+        btnMacArm: '🍎 下載 macOS (M1–M4)',
+        btnMacIntel: '🍎 下載 macOS (Intel)',
+        subLabel: '其他版本：',
+        portable: 'Windows 免安裝 ZIP',
+        allReleases: '所有版本與更新日誌',
+        featHeading: '為什麼選擇 LyricsMarquee？',
+        feats: [
+          ['🎬', 'YouTube MV 三層自動對時', '整合 SponsorBlock 劇情段扣除、官方手動 CC 字幕與多段音訊頻譜對齊，就算 MV 有 30 秒片頭劇情或中段插播也能精準對拍。'],
+          ['🖥️', '1～11 行與全螢幕滾動歌詞', '自由切換單行精簡、多行預覽或全螢幕沉浸歌詞牆，支援毛玻璃、全寬條與純透明文字三種外觀。'],
+          ['⌨️', '滑鼠穿透・不搶中文輸入法', '完全不擋點擊網頁或遊戲，在 Windows 上邊打字邊聽歌絕不中斷注音選字框。'],
+          ['📺', '看影片自動隱身不擋字幕', '自動略過 VLOG、開箱、教學、超過 12 分鐘長影片與全螢幕模式；按 Ctrl+Shift+L / ⌘⇧L 隨時一鍵開關。'],
+          ['🌐', '四國語言 ＆ 簡轉繁友善', '內建繁體中文、简体中文、English、日本語，自動將簡體歌詞轉為繁體，支援各曲獨立記憶微調秒數。'],
+          ['⬆️', '自動檢查更新 ＆ 一鍵升級', '有新版本自動提醒，點一下就能下載並完成升級，所有個人設定與歌詞快取完整保留。']
+        ],
+        installHeading: '3 步驟快速開始',
+        winTitle: '🪟 Windows 10 / 11',
+        winBody: '下載 Setup.exe 點兩下自動裝好，免管理員權限、自動建立桌面圖示與快速設定中心。',
+        winTip: '💡 若出現「Windows 已保護您的電腦」藍框，點「其他資訊」→「仍要執行」即可（個人免費開源軟體未購置付費憑證）。',
+        macTitle: '🍎 macOS（Apple Silicon / Intel）',
+        macBody: '下載對應晶片 .dmg 並拖入 Applications，或直接用 Homebrew 一行安裝：',
+        macTip: '💡 首次開啟如遇未簽章提示，請至「系統設定 → 隱私權與安全性」按「仍要打開」。'
+      },
+      'zh-CN': {
+        badge: '{ver} · 免费开源 · Windows & macOS',
+        title: '免费跨平台桌面动态歌词',
+        desc: '打开 YouTube、Spotify、YouTube Music 或 Apple Music 即可自动浮出同步歌词。连有片头剧情与中段插播的 YouTube Official MV 也能自动对时！',
+        btnWin: '🪟 下载 Windows 一键安装包',
+        btnMacArm: '🍎 下载 macOS (M1–M4)',
+        btnMacIntel: '🍎 下载 macOS (Intel)',
+        subLabel: '其他版本：',
+        portable: 'Windows 绿色免安装 ZIP',
+        allReleases: '所有版本与更新日志',
+        featHeading: '为什么选择 LyricsMarquee？',
+        feats: [
+          ['🎬', 'YouTube MV 三层自动对时', '结合 SponsorBlock 剧情段扣除、官方手动 CC 字幕与多段音频频谱对齐，轻松应对 MV 片头剧情与中段对话插播。'],
+          ['🖥️', '1～11 行与全屏滚动歌词', '自由切换单行精简、多行预览或全屏歌词墙，支持毛玻璃、全宽条与纯透明浮动文字。'],
+          ['⌨️', '鼠标穿透・不抢输入法焦点', '不影响点击网页或游戏，在 Windows 上边打字选字边听歌完全不中断。'],
+          ['📺', '看视频自动隐身不挡字幕', '自动跳过 Vlog、开箱、教程、超过 12 分钟长视频与全屏模式；按 Ctrl+Shift+L / ⌘⇧L 随时切换。'],
+          ['🌐', '四国语言界面自动识别', '内置简体中文、繁體中文、English、日本語，支持每首歌独立记住微调秒数。'],
+          ['⬆️', '自动检查更新 ＆ 一键升级', '有新版本自动提醒，一键下载升级并完整保留全部设置与歌词缓存。']
+        ],
+        installHeading: '3 步快速开始',
+        winTitle: '🪟 Windows 10 / 11',
+        winBody: '下载 Setup.exe 双击自动安装，无需管理员权限，自动创建桌面快捷方式并打开快速设置中心。',
+        winTip: '💡 如提示「Windows 已保护你的电脑」，点击「更多信息」→「仍要运行」即可。',
+        macTitle: '🍎 macOS（Apple Silicon / Intel）',
+        macBody: '下载对应芯片 .dmg 拖入 Applications，或使用 Homebrew 一行安装：',
+        macTip: '💡 首次打开如遇未签名提示，请在「系统设置 → 隐私与安全性」点击「仍要打开」。'
+      },
+      en: {
+        badge: '{ver} · Free & Open Source · Windows & macOS',
+        title: 'Floating Desktop Lyrics That Sync YouTube MVs',
+        desc: 'Play music on YouTube, Spotify, YouTube Music, or Apple Music and get synced floating or full-screen lyrics automatically — even on Official MVs with story intros.',
+        btnWin: '🪟 Download for Windows',
+        btnMacArm: '🍎 Download for macOS (Apple Silicon)',
+        btnMacIntel: '🍎 Download for macOS (Intel)',
+        subLabel: 'Other downloads:',
+        portable: 'Windows Portable ZIP',
+        allReleases: 'All Releases & Changelog',
+        featHeading: 'Why LyricsMarquee?',
+        feats: [
+          ['🎬', '3-Layer YouTube MV Auto-Sync', 'Combines SponsorBlock music_offtopic segments, official manual CC, and multi-chunk audio spectral alignment to handle MV story intros and mid-song skits.'],
+          ['🖥️', '1–11 Lines & Full-Screen Mode', 'Switch instantly between compact single-line, multi-line cards, or immersive full-screen scrolling lyrics with 3 visual styles.'],
+          ['⌨️', 'Click-Through & Zero Focus Stealing', 'Never blocks clicks or interrupts keyboard / IME typing while you work or browse.'],
+          ['📺', 'Smart Auto-Hide for Videos', 'Automatically hides during vlogs, tutorials, long videos (>12 min), and fullscreen movies/games. Toggle anytime with Ctrl+Shift+L or ⌘⇧L.'],
+          ['🌐', '4 Built-In Languages', 'English, Traditional Chinese, Simplified Chinese, and Japanese with auto-detection and per-track timing offset memory.'],
+          ['⬆️', 'Auto-Updater Included', 'Checks GitHub Releases automatically and upgrades with 1 click while preserving all settings and cached lyrics.']
+        ],
+        installHeading: 'Quick Install',
+        winTitle: '🪟 Windows 10 / 11',
+        winBody: 'Run the 1-click Setup .exe (no admin prompt needed). Creates a Desktop shortcut and launches the Quick Control Center automatically.',
+        winTip: '💡 If Windows SmartScreen appears (unsigned open-source app), click "More info" → "Run anyway".',
+        macTitle: '🍎 macOS (Apple Silicon & Intel)',
+        macBody: 'Open the .dmg and drag LyricsMarquee into Applications, or install via Homebrew:',
+        macTip: '💡 On first launch, go to System Settings → Privacy & Security → Open Anyway.'
+      },
+      ja: {
+        badge: '{ver} · 無料オープンソース · Windows & macOS',
+        title: 'YouTube MV も自動同期するデスクトップ歌詞',
+        desc: 'YouTube・Spotify・YouTube Music・Apple Music を再生するだけで同期歌詞を自動表示。イントロ劇や曲中ドラマのある公式 MV も自動でタイミング補正します。',
+        btnWin: '🪟 Windows 版をダウンロード',
+        btnMacArm: '🍎 macOS (Apple Silicon)',
+        btnMacIntel: '🍎 macOS (Intel)',
+        subLabel: 'その他のファイル：',
+        portable: 'Windows ポータブル ZIP',
+        allReleases: '全リリース一覧',
+        featHeading: 'LyricsMarquee の特徴',
+        feats: [
+          ['🎬', '3 層 YouTube MV 自動タイミング補正', 'SponsorBlock・公式手動字幕・音声波形解析の組み合わせで、イントロ劇や曲中ドラマも自動で同期。'],
+          ['🖥️', '1〜11 行 ＆ 全画面スクロール歌詞', 'シンプルな 1 行から没入型の全画面歌詞までワンクリック切替。3 種の外観スタイル対応。'],
+          ['⌨️', 'クリック透過＆入力を邪魔しない', '作業中のクリックや日本語 IME 変換を一切妨害しません。'],
+          ['📺', '動画視聴時は自動で非表示', '長尺動画（12 分超）・Vlog・全画面映画やゲーム中は自動で隠れます（Ctrl+Shift+L / ⌘⇧L）。'],
+          ['🌐', '4 言語対応（自動検出）', '日本語・English・繁體中文・简体中文に対応。曲ごとの微調整も自動記憶。'],
+          ['⬆️', '自動アップデート機能', '新バージョン公開時に自動通知し、設定とキャッシュを保持したまま更新できます。']
+        ],
+        installHeading: 'かんたんインストール',
+        winTitle: '🪟 Windows 10 / 11',
+        winBody: 'Setup.exe をダブルクリックするだけ（管理者権限不要）。デスクトップアイコンを作成して自動で設定画面が開きます。',
+        winTip: '💡 SmartScreen の警告が出た場合は「詳細情報」→「実行」をクリックしてください。',
+        macTitle: '🍎 macOS（Apple Silicon / Intel）',
+        macBody: '.dmg を開いて Applications にドラッグするか、Homebrew で 1 行インストール：',
+        macTip: '💡 初回起動時に未署名警告が出た場合は「システム設定 → プライバシーとセキュリティ → このまま開く」を押してください。'
+      }
+    };
+
+    const RELEASES_FALLBACK = 'https://github.com/Peter11300/LyricsMarquee/releases/latest';
+    let releaseData = {
+      version: 'v1.2.0',
+      winExe: 'https://github.com/Peter11300/LyricsMarquee/releases/download/v1.2.0/LyricsMarquee-Setup-1.2.0.exe',
+      winZip: 'https://github.com/Peter11300/LyricsMarquee/releases/download/v1.2.0/LyricsMarquee-1.2.0-win.zip',
+      macArm: 'https://github.com/Peter11300/LyricsMarquee/releases/download/v1.2.0/LyricsMarquee-1.2.0-arm64.dmg',
+      macX64: 'https://github.com/Peter11300/LyricsMarquee/releases/download/v1.2.0/LyricsMarquee-1.2.0-x64.dmg'
+    };
+
+    function detectLang() {
+      const loc = (navigator.language || 'en').toLowerCase();
+      if (loc.startsWith('zh-tw') || loc.startsWith('zh-hk') || loc.startsWith('zh-mo') || loc.includes('hant')) return 'zh-TW';
+      if (loc.startsWith('zh')) return 'zh-CN';
+      if (loc.startsWith('ja')) return 'ja';
+      return 'en';
+    }
+
+    const isMac = /mac/i.test(navigator.platform || navigator.userAgent);
+    let currentLang = detectLang();
+
+    function render() {
+      const c = COPY[currentLang] || COPY.en;
+      document.querySelectorAll('.lang-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === currentLang));
+      document.getElementById('verBadge').textContent = c.badge.replace('{ver}', releaseData.version);
+      document.getElementById('heroTitle').textContent = c.title;
+      document.getElementById('heroDesc').textContent = c.desc;
+
+      const cta = document.getElementById('ctaRow');
+      if (isMac) {
+        cta.innerHTML = `
+          <a class="btn btn-primary" href="${releaseData.macArm}">${c.btnMacArm}</a>
+          <a class="btn btn-secondary" href="${releaseData.macX64}">${c.btnMacIntel}</a>
+          <a class="btn btn-secondary" href="${releaseData.winExe}">${c.btnWin}</a>
+        `;
+      } else {
+        cta.innerHTML = `
+          <a class="btn btn-primary" href="${releaseData.winExe}">${c.btnWin}</a>
+          <a class="btn btn-secondary" href="${releaseData.macArm}">${c.btnMacArm}</a>
+          <a class="btn btn-secondary" href="${releaseData.macX64}">${c.btnMacIntel}</a>
+        `;
+      }
+
+      document.getElementById('subDownloads').innerHTML = `
+        ${c.subLabel}
+        <a href="${releaseData.winZip}">${c.portable}</a> ·
+        <a href="${RELEASES_FALLBACK}" target="_blank" rel="noopener">${c.allReleases}</a>
+      `;
+
+      document.getElementById('featHeading').textContent = c.featHeading;
+      document.getElementById('featGrid').innerHTML = c.feats.map(([icon, title, body]) => `
+        <div class="card">
+          <div class="card-icon">${icon}</div>
+          <h3>${title}</h3>
+          <p>${body}</p>
+        </div>
+      `).join('');
+
+      document.getElementById('installHeading').textContent = c.installHeading;
+      document.getElementById('installBox').innerHTML = `
+        <div class="card">
+          <h3>${c.winTitle}</h3>
+          <p>${c.winBody}</p>
+          <div class="tip">${c.winTip}</div>
+        </div>
+        <div class="card">
+          <h3>${c.macTitle}</h3>
+          <p>${c.macBody}</p>
+          <div class="code-line">brew install --cask peter11300/tap/lyricsmarquee</div>
+          <div class="tip">${c.macTip}</div>
+        </div>
+      `;
+    }
+
+    document.querySelectorAll('.lang-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentLang = btn.dataset.lang;
+        render();
+      });
+    });
+
+    render();
+
+    // Live-fetch latest GitHub Release so download buttons never go stale
+    fetch('https://api.github.com/repos/Peter11300/LyricsMarquee/releases/latest')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (!data || !Array.isArray(data.assets)) return;
+        const find = (re) => data.assets.find(a => re.test(a.name || ''))?.browser_download_url;
+        releaseData = {
+          version: data.tag_name || releaseData.version,
+          winExe: find(/setup.*\.exe$/i) || releaseData.winExe,
+          winZip: find(/-win\.zip$/i) || releaseData.winZip,
+          macArm: find(/arm64\.dmg$/i) || releaseData.macArm,
+          macX64: find(/x64\.dmg$/i) || releaseData.macX64
+        };
+        render();
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

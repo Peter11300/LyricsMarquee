@@ -1,0 +1,11 @@
+name: Feature Request / 功能許願
+description: 提出新功能或介面改進建議 / Suggest a new feature or enhancement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: 想要的新功能 / Feature Idea
+      placeholder: 請描述你希望新增的功能與使用情境…
+    validations:
+      required: true

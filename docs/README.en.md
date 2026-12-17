@@ -32,7 +32,7 @@ Go to the **[Releases Page](https://github.com/Peter11300/LyricsMarquee/releases
 4. Play any song on Spotify, Chrome / Edge (YouTube / YouTube Music), or Apple Music — lyrics appear immediately!
 
 ### 🍎 macOS (Apple Silicon M1–M4 & Intel)
-1. Download the `.dmg` for your Mac:
+1. Download the `.dmg` for your Mac (or install via Homebrew: `brew install --cask peter11300/tap/lyricsmarquee`):
    - **Apple Silicon (M1 / M2 / M3 / M4)**: **`LyricsMarquee-1.2.0-arm64.dmg`**
    - **Intel Mac**: **`LyricsMarquee-1.2.0-x64.dmg`**
 2. Open the `.dmg` and drag **LyricsMarquee** into your **Applications** folder.

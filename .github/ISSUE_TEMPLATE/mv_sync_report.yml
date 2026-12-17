@@ -1,0 +1,26 @@
+name: MV Sync or Song Lookup Issue / 歌曲抓不到或 MV 對不準
+description: 回報特定 YouTube MV 對時偏移或歌名標題解析失敗 / Report a YouTube MV sync offset or title parsing issue
+labels: ["mv-sync"]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: YouTube 影片連結或歌名 / YouTube URL or Song Title
+      placeholder: https://www.youtube.com/watch?v=...
+    validations:
+      required: true
+  - type: dropdown
+    id: issue_type
+    attributes:
+      label: 問題類型 / Issue Type
+      options:
+        - 顯示找不到歌詞（但這首歌應該有歌詞）
+        - 有歌詞但跟 MV 時間軸對不上
+        - 抓到錯誤的歌曲歌詞
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 補充說明（選填）/ Additional Notes
+      placeholder: 例如：片頭劇情大約幾秒、使用的播放器（Edge / Chrome / Spotify）…

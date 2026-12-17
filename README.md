@@ -32,7 +32,7 @@
 4. 打開 Spotify、Chrome / Edge（YouTube / YouTube Music）或 Apple Music 播歌就會自動出現歌詞！
 
 ### 🍎 macOS（Apple Silicon M1–M4 / Intel）
-1. 依 Mac 晶片下載對應映像檔：
+1. 依 Mac 晶片下載對應映像檔（或用 Homebrew 一行安裝：`brew install --cask peter11300/tap/lyricsmarquee`）：
    - **M1 / M2 / M3 / M4 晶片**：下載 **`LyricsMarquee-1.2.0-arm64.dmg`**
    - **舊款 Intel Mac**：下載 **`LyricsMarquee-1.2.0-x64.dmg`**
 2. 雙擊 `.dmg`，將 **LyricsMarquee** 拖進 **Applications（應用程式）** 資料夾。

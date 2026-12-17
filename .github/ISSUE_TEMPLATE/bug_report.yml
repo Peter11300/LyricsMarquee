@@ -1,0 +1,29 @@
+name: Bug Report / 回報問題
+description: 回報閃退、無法顯示歌詞或操作異常 / Report a bug or unexpected behavior
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: os
+    attributes:
+      label: 作業系統 / Operating System
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple Silicon M1–M4)
+        - macOS (Intel)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: LyricsMarquee 版本 / App Version
+      placeholder: v1.2.0
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: 問題描述 / What happened?
+      placeholder: 請描述遇到的狀況與重現步驟…
+    validations:
+      required: true
