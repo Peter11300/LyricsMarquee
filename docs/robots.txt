@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://peter11300.github.io/LyricsMarquee/sitemap.xml

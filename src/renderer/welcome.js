@@ -40,7 +40,9 @@
     engineActionWrap: document.getElementById('engineActionWrap'),
     btnSearch: document.getElementById('btnSearch'),
     btnToggleVis: document.getElementById('btnToggleVis'),
-    btnDone: document.getElementById('btnDone')
+    btnDone: document.getElementById('btnDone'),
+    linkStar: document.getElementById('linkStar'),
+    linkIssue: document.getElementById('linkIssue')
   };
 
   let latestState = null;
@@ -92,6 +94,8 @@
 
     els.btnSearch.textContent = tr('btnManualSearch');
     els.btnDone.textContent = tr('btnMinimizeTray');
+    if (els.linkStar) els.linkStar.textContent = tr('linkStarGitHub');
+    if (els.linkIssue) els.linkIssue.textContent = tr('linkReportIssue');
     if (!els.btnCheckUpdate.disabled) {
       els.btnCheckUpdate.textContent = tr('btnCheckUpdate');
     }
@@ -279,6 +283,18 @@
   els.btnDone.addEventListener('click', () => {
     window.lyricsAPI.closeWelcomeWindow();
   });
+
+  if (els.linkStar) {
+    els.linkStar.addEventListener('click', () => {
+      window.lyricsAPI.openExternalUrl('https://github.com/Peter11300/LyricsMarquee');
+    });
+  }
+
+  if (els.linkIssue) {
+    els.linkIssue.addEventListener('click', () => {
+      window.lyricsAPI.openExternalUrl('https://github.com/Peter11300/LyricsMarquee/issues/new/choose');
+    });
+  }
 
   els.btnCheckUpdate.addEventListener('click', async () => {
     els.btnCheckUpdate.disabled = true;

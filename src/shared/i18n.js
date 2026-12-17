@@ -182,6 +182,8 @@ const MESSAGES = {
     btnHideLyrics: '暫時隱藏歌詞',
     btnShowLyrics: '顯示歌詞',
     btnMinimizeTray: '縮小至背景常駐',
+    linkStarGitHub: '⭐ 喜歡的話幫我們按個 GitHub Star',
+    linkReportIssue: '回報問題 / MV 對時',
 
     // Update dialogs
     dlgCheckTitle: '檢查更新 — LyricsMarquee',
@@ -387,6 +389,8 @@ const MESSAGES = {
     btnHideLyrics: '暂时隐藏歌词',
     btnShowLyrics: '显示歌词',
     btnMinimizeTray: '最小化到后台常驻',
+    linkStarGitHub: '⭐ 喜欢的话帮我们点个 GitHub Star',
+    linkReportIssue: '反馈问题 / MV 对时',
 
     dlgCheckTitle: '检查更新 — LyricsMarquee',
     dlgNetworkErrTitle: '暂时无法连接更新服务器',
@@ -590,6 +594,8 @@ const MESSAGES = {
     btnHideLyrics: 'Hide Lyrics',
     btnShowLyrics: 'Show Lyrics',
     btnMinimizeTray: 'Keep Running in Background',
+    linkStarGitHub: '⭐ Star on GitHub',
+    linkReportIssue: 'Report Issue / MV Sync',
 
     dlgCheckTitle: 'Check for Updates — LyricsMarquee',
     dlgNetworkErrTitle: 'Unable to Reach Update Server',
@@ -793,6 +799,8 @@ const MESSAGES = {
     btnHideLyrics: '歌詞を隠す',
     btnShowLyrics: '歌詞を表示',
     btnMinimizeTray: 'バックグラウンドで常駐',
+    linkStarGitHub: '⭐ GitHub で Star を応援',
+    linkReportIssue: '不具合・MV 同期を報告',
 
     dlgCheckTitle: 'アップデート確認 — LyricsMarquee',
     dlgNetworkErrTitle: '更新サーバーに接続できません',
