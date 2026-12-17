@@ -1,0 +1,64 @@
+{
+  "name": "lyrics-marquee",
+  "version": "1.0.0",
+  "description": "Cross-platform (macOS & Windows) transparent floating / multi-line / full-screen lyrics overlay with automatic YouTube MV sync.",
+  "main": "src/main/index.js",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Peter11300/LyricsMarquee.git"
+  },
+  "homepage": "https://github.com/Peter11300/LyricsMarquee",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "build:mac": "electron-builder --mac dmg",
+    "build:win": "electron-builder --win zip --x64",
+    "build:win-installer": "electron-builder --win nsis portable --x64",
+    "build:all": "electron-builder --mac dmg && electron-builder --win zip --x64"
+  },
+  "dependencies": {
+    "opencc-js": "^1.0.5"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.lyricsmarquee.app",
+    "productName": "LyricsMarquee",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "src/main/windowsGsmtc.ps1",
+        "to": "windowsGsmtc.ps1"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.music",
+      "identity": null,
+      "target": [
+        "dmg"
+      ],
+      "extendInfo": {
+        "LSUIElement": true,
+        "NSAppleEventsUsageDescription": "LyricsMarquee 需要讀取目前正在播放的音樂軟體（如 Spotify、Chrome、Edge、Safari、Apple Music）以自動顯示對應歌詞跑馬燈。"
+      }
+    },
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "zip",
+          "arch": ["x64"]
+        }
+      ]
+    }
+  }
+}

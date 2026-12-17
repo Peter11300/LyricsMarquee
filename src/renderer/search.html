@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>手動搜尋歌詞 — LyricsMarquee</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'PingFang TC', 'SF Pro Text', 'Microsoft JhengHei UI', -apple-system, sans-serif;
+      background: #14171f;
+      color: #f1f5f9;
+      padding: 20px 22px;
+      user-select: none;
+    }
+    h1 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    p {
+      font-size: 12px;
+      color: #94a3b8;
+      margin-bottom: 16px;
+      line-height: 1.5;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-bottom: 5px;
+    }
+    input {
+      width: 100%;
+      padding: 9px 12px;
+      margin-bottom: 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.06);
+      color: #fff;
+      font-size: 13.5px;
+      font-family: inherit;
+      outline: none;
+    }
+    input:focus {
+      border-color: #6ee7b7;
+      background: rgba(255,255,255,0.09);
+    }
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 4px;
+    }
+    button {
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: none;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-secondary {
+      background: rgba(255,255,255,0.1);
+      color: #e2e8f0;
+    }
+    .btn-primary {
+      background: #6ee7b7;
+      color: #052e16;
+    }
+    .status {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #6ee7b7;
+      min-height: 16px;
+    }
+  </style>
+</head>
+<body>
+  <h1>手動搜尋 / 預覽歌詞</h1>
+  <p>如果 YouTube 標題太複雜找不到，或想直接預覽歌詞跑馬燈效果，可在這裡輸入歌名與歌手。</p>
+
+  <form id="searchForm">
+    <label for="titleInput">歌名（必填）</label>
+    <input id="titleInput" type="text" placeholder="例如：晴天、Shape of You、Idol" autofocus />
+
+    <label for="artistInput">歌手（選填，填寫會更精準）</label>
+    <input id="artistInput" type="text" placeholder="例如：周杰倫、Ed Sheeran、YOASOBI" />
+
+    <div class="actions">
+      <button type="button" id="cancelBtn" class="btn-secondary">關閉</button>
+      <button type="submit" id="submitBtn" class="btn-primary">搜尋並顯示跑馬燈</button>
+    </div>
+    <div id="statusText" class="status"></div>
+  </form>
+
+  <script src="search.js"></script>
+</body>
+</html>

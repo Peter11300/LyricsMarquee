@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';" />
+  <title>LyricsMarquee</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="root" class="marquee-shell style-frostedPill">
+    <div id="dragBanner" class="drag-banner hidden">
+      <span>✋ 按住空白處拖曳移動位置</span>
+      <button id="lockBtn" type="button">🔒 鎖定位置</button>
+    </div>
+
+    <div class="bar-inner">
+      <!-- Left track badge -->
+      <div id="trackBadge" class="track-badge">
+        <div id="eqIcon" class="eq-icon paused" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <div class="track-meta">
+          <div id="trackTitle" class="track-title">等待播歌中…</div>
+          <div id="trackSub" class="track-sub">Spotify / YouTube / 系統播放</div>
+        </div>
+      </div>
+
+      <!-- Main lyrics stage -->
+      <div id="lyricStage" class="lyric-stage">
+        <!-- Synced 1-2 line view -->
+        <div id="syncedView" class="synced-view">
+          <div id="currentLineClip" class="line-clip">
+            <div id="currentLineText" class="current-line-text">播放任何歌曲，歌詞跑馬燈將自動顯示</div>
+          </div>
+          <div id="nextLineText" class="next-line-text"></div>
+        </div>
+
+        <!-- Multi-line / Full-screen vertical lyrics view -->
+        <div id="multiLineView" class="multiline-view hidden">
+          <div id="multiLineList" class="multiline-list"></div>
+        </div>
+
+        <!-- Continuous horizontal ticker view -->
+        <div id="tickerView" class="ticker-view hidden">
+          <div id="tickerTrack" class="ticker-track">
+            <span id="tickerCopyA" class="ticker-copy"></span>
+            <span id="tickerCopyB" class="ticker-copy" aria-hidden="true"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="marquee.js"></script>
+</body>
+</html>

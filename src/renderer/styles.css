@@ -1,0 +1,497 @@
+:root {
+  --font-family: 'PingFang TC', 'SF Pro Text', 'Microsoft JhengHei UI', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --lyric-size: 21px;
+  --bg-opacity: 0.84;
+  --accent: #6ee7b7;
+  --accent-soft: rgba(110, 231, 183, 0.2);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: var(--font-family);
+  -webkit-font-smoothing: antialiased;
+}
+
+.marquee-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 6px 10px;
+  transition: opacity 0.25s ease;
+}
+
+/* Unlocked drag mode */
+.marquee-shell.unlocked {
+  -webkit-app-region: drag;
+  cursor: move;
+}
+
+.marquee-shell.unlocked .bar-inner {
+  outline: 1.5px dashed rgba(110, 231, 183, 0.85);
+  outline-offset: -2px;
+}
+
+.drag-banner {
+  position: absolute;
+  top: 2px;
+  right: 14px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 2px 10px;
+  border-radius: 999px;
+  background: rgba(16, 20, 28, 0.92);
+  border: 1px solid rgba(110, 231, 183, 0.45);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.drag-banner button {
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+  border: none;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #052e16;
+  background: var(--accent);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+
+.drag-banner button:hover {
+  filter: brightness(1.08);
+  transform: scale(1.02);
+}
+
+.hidden {
+  display: none !important;
+}
+
+.bar-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 20px;
+  overflow: hidden;
+  transition: background 0.2s ease, border-color 0.2s ease, border-radius 0.2s ease;
+}
+
+/* =========================================================================
+   Visual Style 1: Frosted Glass Pill (毛玻璃膠囊)
+   ========================================================================= */
+.style-frostedPill .bar-inner {
+  border-radius: 18px;
+  background: rgba(14, 17, 24, var(--bg-opacity));
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+/* =========================================================================
+   Visual Style 2: Full-Width Broadcast Bar (全寬跑馬燈條)
+   ========================================================================= */
+.style-fullWidthBar {
+  padding: 0;
+}
+
+.style-fullWidthBar .bar-inner {
+  border-radius: 0;
+  padding: 6px 26px;
+  background: rgba(11, 13, 19, var(--bg-opacity));
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* =========================================================================
+   Visual Style 3: Pure Transparent Floating Text (純透明浮動文字)
+   ========================================================================= */
+.style-transparentText .bar-inner {
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.style-transparentText .track-badge {
+  background: rgba(14, 17, 24, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.style-transparentText .current-line-text,
+.style-transparentText .ticker-copy {
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.98),
+    0 2px 6px rgba(0, 0, 0, 0.95),
+    0 0 14px rgba(0, 0, 0, 0.82),
+    1px 1px 0 rgba(0, 0, 0, 0.85),
+    -1px -1px 0 rgba(0, 0, 0, 0.85),
+    1px -1px 0 rgba(0, 0, 0, 0.85),
+    -1px 1px 0 rgba(0, 0, 0, 0.85);
+}
+
+.style-transparentText .next-line-text {
+  color: rgba(241, 245, 249, 0.82);
+  text-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.95),
+    0 0 8px rgba(0, 0, 0, 0.85);
+}
+
+/* =========================================================================
+   Left Track Badge & Equalizer Animation
+   ========================================================================= */
+.track-badge {
+  flex: 0 0 auto;
+  max-width: 215px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px 6px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.eq-icon {
+  display: flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 15px;
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.eq-icon span {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  height: 4px;
+  animation: eqBounce 0.95s ease-in-out infinite;
+}
+
+.eq-icon span:nth-child(1) { animation-delay: 0s; height: 9px; }
+.eq-icon span:nth-child(2) { animation-delay: 0.22s; height: 14px; }
+.eq-icon span:nth-child(3) { animation-delay: 0.44s; height: 7px; }
+
+.eq-icon.paused span {
+  animation: none;
+  height: 4px;
+  opacity: 0.45;
+}
+
+@keyframes eqBounce {
+  0%, 100% { height: 4px; opacity: 0.7; }
+  50% { height: 15px; opacity: 1; }
+}
+
+.track-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.track-title {
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-sub {
+  color: rgba(203, 213, 225, 0.68);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* =========================================================================
+   Lyrics Stage (Feathered horizontal edge masks)
+   ========================================================================= */
+.lyric-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 3.5%, #000 96.5%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 3.5%, #000 96.5%, transparent 100%);
+}
+
+/* Synced View */
+.synced-view {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  padding: 0 14px;
+}
+
+.line-clip {
+  width: 100%;
+  overflow: hidden;
+  display: flex;
+  justify-content: center;
+}
+
+.line-clip.overflowing {
+  justify-content: flex-start;
+}
+
+.current-line-text {
+  display: inline-block;
+  white-space: nowrap;
+  font-size: var(--lyric-size);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.28;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  will-change: transform, opacity;
+}
+
+.current-line-text.muted {
+  color: rgba(226, 232, 240, 0.68);
+  font-weight: 500;
+}
+
+.current-line-text.pop-in {
+  animation: linePopIn 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes linePopIn {
+  0% {
+    opacity: 0.15;
+    transform: translateY(7px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.next-line-text {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: max(12px, calc(var(--lyric-size) * 0.58));
+  font-weight: 400;
+  color: rgba(203, 213, 225, 0.55);
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+}
+
+/* Continuous Ticker Marquee View */
+.ticker-view {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.ticker-track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.ticker-copy {
+  display: inline-block;
+  white-space: pre;
+  font-size: var(--lyric-size);
+  font-weight: 600;
+  letter-spacing: 0.025em;
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  padding-right: 72px;
+}
+
+/* =========================================================================
+   Multi-Line & Full-Screen Vertical Lyrics Mode
+   ========================================================================= */
+.marquee-shell.is-multiline .bar-inner {
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 26px 18px;
+}
+
+.marquee-shell.is-fullscreen {
+  padding: 0;
+}
+
+.marquee-shell.is-fullscreen .bar-inner {
+  border-radius: 0 !important;
+  padding: 28px 56px 36px;
+  gap: 18px;
+}
+
+.marquee-shell.is-multiline .track-badge {
+  max-width: min(680px, 88%);
+  padding: 5px 14px;
+  border-radius: 999px;
+}
+
+.marquee-shell.is-multiline .track-meta {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.marquee-shell.is-multiline .lyric-stage {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-items: stretch;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 87%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 13%, #000 87%, transparent 100%);
+}
+
+.multiline-view {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.multiline-list {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--lyric-size) * 0.56);
+  padding: 0 18px;
+  transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.multiline-list.no-transition {
+  transition: none !important;
+}
+
+.multi-line-item {
+  max-width: min(920px, 94%);
+  text-align: center;
+  font-size: var(--lyric-size);
+  line-height: 1.42;
+  letter-spacing: 0.02em;
+  word-break: break-word;
+  transform-origin: center center;
+  transition:
+    color 0.28s ease,
+    opacity 0.28s ease,
+    transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    text-shadow 0.28s ease;
+}
+
+.marquee-shell.is-fullscreen .multi-line-item {
+  max-width: min(1220px, 88%);
+  line-height: 1.48;
+}
+
+.multi-line-item.is-active {
+  color: #ffffff;
+  font-weight: 700;
+  opacity: 1;
+  transform: scale(1.09);
+  text-shadow:
+    0 2px 18px rgba(110, 231, 183, 0.32),
+    0 2px 10px rgba(0, 0, 0, 0.62);
+}
+
+.multi-line-item.is-near {
+  color: rgba(241, 245, 249, 0.8);
+  font-weight: 500;
+  opacity: 1;
+  transform: scale(0.98);
+}
+
+.multi-line-item.is-mid {
+  color: rgba(203, 213, 225, 0.54);
+  font-weight: 400;
+  opacity: 1;
+  transform: scale(0.95);
+}
+
+.multi-line-item.is-far {
+  color: rgba(148, 163, 184, 0.34);
+  font-weight: 400;
+  opacity: 1;
+  transform: scale(0.93);
+}
+
+.multi-line-item.is-past {
+  opacity: 0.72;
+}
+
+.multi-line-item.is-plain {
+  color: rgba(248, 250, 252, 0.9);
+  font-weight: 500;
+}
+
+.multi-line-item.is-status {
+  color: rgba(226, 232, 240, 0.72);
+  font-weight: 500;
+}
+
+/* Crisp readability for pure transparent multi-line / full-screen lyrics */
+.style-transparentText .multi-line-item.is-active,
+.style-transparentText .multi-line-item.is-plain {
+  text-shadow:
+    0 0 2px rgba(0, 0, 0, 0.98),
+    0 2px 8px rgba(0, 0, 0, 0.96),
+    0 0 18px rgba(0, 0, 0, 0.85),
+    1px 1px 0 rgba(0, 0, 0, 0.88),
+    -1px -1px 0 rgba(0, 0, 0, 0.88),
+    1px -1px 0 rgba(0, 0, 0, 0.88),
+    -1px 1px 0 rgba(0, 0, 0, 0.88);
+}
+
+.style-transparentText .multi-line-item.is-near,
+.style-transparentText .multi-line-item.is-mid,
+.style-transparentText .multi-line-item.is-far {
+  text-shadow:
+    0 1px 6px rgba(0, 0, 0, 0.95),
+    0 0 12px rgba(0, 0, 0, 0.85);
+}
