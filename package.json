@@ -1,6 +1,6 @@
 {
   "name": "lyrics-marquee",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Peter11300",
   "description": "Cross-platform (macOS & Windows) transparent floating / multi-line / full-screen lyrics overlay with automatic YouTube MV sync.",
   "main": "src/main/index.js",
@@ -46,12 +46,19 @@
       "icon": "assets/icon.png",
       "category": "public.app-category.music",
       "identity": null,
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
       "target": [
-        "dmg"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "extendInfo": {
         "LSUIElement": true,
-        "NSAppleEventsUsageDescription": "LyricsMarquee 需要讀取目前正在播放的音樂軟體（如 Spotify、Chrome、Edge、Safari、Apple Music）以自動顯示對應歌詞跑馬燈。"
+        "NSAppleEventsUsageDescription": "LyricsMarquee needs to read your active media player (Spotify, Apple Music, Chrome, Edge, Safari) to display synchronized desktop lyrics."
       }
     },
     "win": {

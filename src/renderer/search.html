@@ -78,19 +78,19 @@
   </style>
 </head>
 <body>
-  <h1>手動搜尋 / 預覽歌詞</h1>
-  <p>如果 YouTube 標題太複雜找不到，或想直接預覽歌詞跑馬燈效果，可在這裡輸入歌名與歌手。</p>
+  <h1 id="searchHeading">手動搜尋 / 預覽歌詞</h1>
+  <p id="searchIntro">如果 YouTube 標題太複雜找不到，或想直接預覽歌詞跑馬燈效果，可在這裡輸入歌名與歌手。</p>
 
   <form id="searchForm">
-    <label for="titleInput">歌名（必填）</label>
+    <label id="titleLabel" for="titleInput">歌名（必填）</label>
     <input id="titleInput" type="text" placeholder="例如：晴天、Shape of You、Idol" autofocus />
 
-    <label for="artistInput">歌手（選填，填寫會更精準）</label>
+    <label id="artistLabel" for="artistInput">歌手（選填，填寫會更精準）</label>
     <input id="artistInput" type="text" placeholder="例如：周杰倫、Ed Sheeran、YOASOBI" />
 
     <div class="actions">
       <button type="button" id="cancelBtn" class="btn-secondary">關閉</button>
-      <button type="submit" id="submitBtn" class="btn-primary">搜尋並顯示跑馬燈</button>
+      <button type="submit" id="submitBtn" class="btn-primary">搜尋並顯示歌詞</button>
     </div>
     <div id="statusText" class="status"></div>
   </form>

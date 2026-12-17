@@ -9,16 +9,20 @@ const {
   screen,
   ipcMain,
   globalShortcut,
-  shell
+  shell,
+  dialog
 } = require('electron');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
 const { MediaMonitor } = require('./mediaMonitor');
 const { LyricsService } = require('./lyricsService');
 const { MvSyncService } = require('./mvSyncService');
+const { UpdateService } = require('./updateService');
 const { parseTrackMetadata, isLikelyNonMusic } = require('./trackParser');
 const { createTrayIconPng } = require('./trayIcon');
+const { SUPPORTED_LANGUAGES, resolveLanguage, getBundle, t } = require('../shared/i18n');
 
 // Ensure single instance
 const gotLock = app.requestSingleInstanceLock();
@@ -27,6 +31,7 @@ if (!gotLock) {
 }
 
 const DEFAULT_SETTINGS = {
+  language: 'auto',               // 'auto' | 'zh-TW' | 'zh-CN' | 'en' | 'ja'
   isVisible: true,
   displayMode: 'synced',          // 'synced' | 'continuousTicker'
   visualStyle: 'frostedPill',     // 'frostedPill' | 'fullWidthBar' | 'transparentText'
@@ -43,6 +48,8 @@ const DEFAULT_SETTINGS = {
   hideWhenFullscreen: true,
   filterNonMusic: true,
   autoMvSync: true,
+  autoCheckUpdates: true,
+  dismissedUpdateVersion: '',
   hasSeenWelcome: false,
   ignoredSources: [],
   lyricOffsetSec: 0,
@@ -75,6 +82,9 @@ class LyricsMarqueeApp {
       cacheDir: path.join(app.getPath('userData'), 'mv-sync-cache'),
       binDir: path.join(app.getPath('userData'), 'bin')
     });
+    this.updateService = new UpdateService({
+      currentVersion: app.getVersion()
+    });
 
     this.currentTrack = null;
     this.manualTrack = null;
@@ -85,6 +95,10 @@ class LyricsMarqueeApp {
     this.mvSyncStatus = 'none'; // 'none' | 'analyzing' | 'active'
     this.mvSyncMap = null;
     this.activeMvSyncController = null;
+    this.updateInfo = null;
+    this.isDownloadingUpdate = false;
+    this.updateStartupTimer = null;
+    this.updateIntervalTimer = null;
     this.pauseHideTimer = null;
     this.isFullscreen = false;
     this.skippedReason = null; // null | 'ignoredSource' | 'nonMusic' | 'hidden'
@@ -132,7 +146,19 @@ class LyricsMarqueeApp {
         return { ...DEFAULT_SETTINGS, ...parsed };
       }
     } catch (_) {}
-    return { ...DEFAULT_SETTINGS };
+    const detected = resolveLanguage('auto', app.getLocale());
+    return {
+      ...DEFAULT_SETTINGS,
+      convertTraditional: detected === 'zh-TW'
+    };
+  }
+
+  _lang() {
+    return resolveLanguage(this.settings.language, app.getLocale());
+  }
+
+  _t(key, vars = null) {
+    return t(this._lang(), key, vars);
   }
 
   _saveSettings() {
@@ -171,6 +197,166 @@ class LyricsMarqueeApp {
       this.settings.hasSeenWelcome = true;
       this._saveSettings();
       this._openWelcomeWindow();
+    }
+
+    // Automatic background update checks (6s after startup, then every 6 hours)
+    this._scheduleUpdateChecks();
+  }
+
+  _scheduleUpdateChecks() {
+    if (this.updateStartupTimer) clearTimeout(this.updateStartupTimer);
+    if (this.updateIntervalTimer) clearInterval(this.updateIntervalTimer);
+    if (!this.settings.autoCheckUpdates) return;
+
+    this.updateStartupTimer = setTimeout(() => {
+      this._checkForUpdates({ interactive: false });
+    }, 6000);
+
+    this.updateIntervalTimer = setInterval(() => {
+      if (this.settings.autoCheckUpdates) {
+        this._checkForUpdates({ interactive: false });
+      }
+    }, 6 * 60 * 60 * 1000);
+  }
+
+  async _checkForUpdates({ interactive = false } = {}) {
+    const info = await this.updateService.checkForUpdates();
+    if (info && info.ok) {
+      this.updateInfo = info;
+      this._rebuildTrayMenu();
+      this._broadcastState();
+    }
+
+    if (!interactive) {
+      if (
+        info &&
+        info.ok &&
+        info.hasUpdate &&
+        info.latestVersion !== this.settings.dismissedUpdateVersion
+      ) {
+        this._promptUpdateDialog(info);
+      }
+      return info;
+    }
+
+    if (!info || !info.ok) {
+      dialog.showMessageBox({
+        type: 'warning',
+        title: this._t('dlgCheckTitle'),
+        message: this._t('dlgNetworkErrTitle'),
+        detail: (info && info.error) ? `${info.error}\n${this._t('dlgNetworkErrDetail')}` : this._t('dlgNetworkErrDetail'),
+        buttons: [this._t('dlgBtnOk')]
+      });
+      return info;
+    }
+
+    if (!info.hasUpdate) {
+      dialog.showMessageBox({
+        type: 'info',
+        title: this._t('dlgCheckTitle'),
+        message: this._t('dlgUpToDateMsg', { version: info.currentVersion }),
+        detail: this._t('dlgUpToDateDetail'),
+        buttons: [this._t('dlgBtnOk')]
+      });
+      return info;
+    }
+
+    this._promptUpdateDialog(info);
+    return info;
+  }
+
+  async _promptUpdateDialog(info) {
+    const canWinAuto = process.platform === 'win32' && Boolean(info.installerAsset?.isWindowsExe);
+    const canMacAuto = process.platform === 'darwin' && Boolean(info.installerAsset?.isMacDmg);
+    const primaryBtn = canWinAuto
+      ? this._t('dlgBtnInstallWin')
+      : canMacAuto
+        ? this._t('dlgBtnInstallMac')
+        : this._t('dlgBtnOpenPage');
+    const detailText = canWinAuto
+      ? this._t('dlgNewVerDetailWin')
+      : canMacAuto
+        ? this._t('dlgNewVerDetailMac')
+        : this._t('dlgBtnOpenPage');
+
+    const res = await dialog.showMessageBox({
+      type: 'info',
+      title: this._t('dlgNewVerTitle'),
+      message: this._t('dlgNewVerMsg', { latest: info.latestVersion, current: info.currentVersion }),
+      detail: detailText,
+      buttons: [primaryBtn, this._t('dlgBtnReleaseNotes'), this._t('dlgBtnLater')],
+      defaultId: 0,
+      cancelId: 2
+    });
+
+    if (res.response === 0) {
+      if (canWinAuto || canMacAuto) {
+        this._openWelcomeWindow();
+        await this._downloadAndInstallUpdate();
+      } else {
+        shell.openExternal(info.releaseUrl);
+      }
+    } else if (res.response === 1) {
+      shell.openExternal(info.releaseUrl);
+    } else if (res.response === 2) {
+      this.settings.dismissedUpdateVersion = info.latestVersion;
+      this._saveSettings();
+    }
+  }
+
+  async _downloadAndInstallUpdate() {
+    if (this.isDownloadingUpdate) return { ok: false, message: 'Download in progress' };
+    const info = this.updateInfo || await this.updateService.checkForUpdates();
+    if (!info || !info.ok || !info.hasUpdate) {
+      return { ok: false, message: this._t('dlgUpToDateMsg', { version: app.getVersion() }) };
+    }
+
+    const canWinAuto = process.platform === 'win32' && Boolean(info.installerAsset?.isWindowsExe);
+    const canMacAuto = process.platform === 'darwin' && Boolean(info.installerAsset?.isMacDmg);
+
+    if (!canWinAuto && !canMacAuto) {
+      shell.openExternal(info.releaseUrl);
+      return { ok: true, openedBrowser: true };
+    }
+
+    this.isDownloadingUpdate = true;
+    const sendProgress = (payload) => {
+      if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
+        this.welcomeWindow.webContents.send('update:progress', payload);
+      }
+    };
+
+    try {
+      sendProgress({ state: 'downloading', pct: 0, text: this._t('btnDownloadingPct', { pct: 0 }) });
+      if (canWinAuto) {
+        const installerPath = await this.updateService.downloadWindowsInstaller(
+          info.installerAsset,
+          ({ pct }) => {
+            sendProgress({ state: 'downloading', pct, text: this._t('btnDownloadingPct', { pct }) });
+          }
+        );
+        sendProgress({ state: 'installing', pct: 100, text: this._t('btnInstalling') });
+        const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' });
+        child.unref();
+        setTimeout(() => app.quit(), 600);
+        return { ok: true };
+      } else {
+        const dmgPath = await this.updateService.downloadMacDmg(
+          info.installerAsset,
+          ({ pct }) => {
+            sendProgress({ state: 'downloading', pct, text: this._t('btnDownloadingPct', { pct }) });
+          }
+        );
+        sendProgress({ state: 'installing', pct: 100, text: this._t('btnInstalling') });
+        await shell.openPath(dmgPath);
+        this.isDownloadingUpdate = false;
+        return { ok: true, openedDmg: true };
+      }
+    } catch (err) {
+      this.isDownloadingUpdate = false;
+      const msg = err ? err.message : 'Download failed';
+      sendProgress({ state: 'error', text: msg });
+      return { ok: false, message: msg };
     }
   }
 
@@ -480,7 +666,7 @@ class LyricsMarqueeApp {
     }
 
     this.tray = new Tray(icon);
-    this.tray.setToolTip('LyricsMarquee 歌詞跑馬燈');
+    this.tray.setToolTip(this._t('trayTooltip'));
     this._rebuildTrayMenu();
 
     // On Windows, left-clicking the tray opens the menu smoothly
@@ -497,7 +683,7 @@ class LyricsMarqueeApp {
 
   _statusLabel() {
     const track = this._getEffectiveTrack();
-    if (!track) return '目前未偵測到音樂播放';
+    if (!track) return this._t('waitingTrack');
     const titleStr = track.artist ? `${track.title} — ${track.artist}` : track.title;
     const truncated = titleStr.length > 34 ? `${titleStr.slice(0, 33)}…` : titleStr;
     return `♪ ${truncated}`;
@@ -505,85 +691,94 @@ class LyricsMarqueeApp {
 
   _lyricsBadgeLabel() {
     const track = this._getEffectiveTrack();
-    const sourceText = track ? `來源：${track.source}` : '支援 Spotify / 瀏覽器 / 系統播放';
+    const sourceText = track ? this._t('sourcePrefix', { source: track.source }) : this._t('supportedSources');
     if (!this.manualTrack) {
-      if (this.skippedReason === 'ignoredSource') return `${sourceText} ｜ 已忽略此來源`;
-      if (this.skippedReason === 'nonMusic') return `${sourceText} ｜ 已略過非音樂影片`;
-      if (this.skippedReason === 'hidden') return `${sourceText} ｜ 隱藏中（暫停抓詞）`;
+      if (this.skippedReason === 'ignoredSource') return `${sourceText} ｜ ${this._t('statusIgnoredSource')}`;
+      if (this.skippedReason === 'nonMusic') return `${sourceText} ｜ ${this._t('statusNonMusic')}`;
+      if (this.skippedReason === 'hidden') return `${sourceText} ｜ ${this._t('statusHiddenPaused')}`;
     }
     let syncSuffix = '';
     if (this.lyricsStatus === 'synced') {
       if (this.mvSyncStatus === 'analyzing') {
-        syncSuffix = '（MV 自動對時中…）';
+        syncSuffix = this._t('mvSyncAnalyzing');
       } else if (this.mvSyncStatus === 'active' && this.mvSyncMap) {
-        if (this.mvSyncMap.method === 'sponsorblock') syncSuffix = '（MV 對時：劇情段扣除）';
-        else if (this.mvSyncMap.method === 'youtube-cc') syncSuffix = '（MV 對時：CC 字幕）';
+        if (this.mvSyncMap.method === 'sponsorblock') syncSuffix = this._t('mvSyncSponsorBlock');
+        else if (this.mvSyncMap.method === 'youtube-cc') syncSuffix = this._t('mvSyncCC');
         else if (this.mvSyncMap.method === 'audio-spectral') {
-          const mid = this.mvSyncMap.hasMidCut ? '・含中段劇情' : '';
-          syncSuffix = `（MV 對時：音訊對齊${mid}）`;
+          syncSuffix = this.mvSyncMap.hasMidCut ? this._t('mvSyncAudioMid') : this._t('mvSyncAudio');
         }
       }
     }
     switch (this.lyricsStatus) {
-      case 'searching': return `${sourceText} ｜ 搜尋歌詞中…`;
-      case 'synced': return `${sourceText} ｜ 已載入同步歌詞${syncSuffix}`;
-      case 'plain': return `${sourceText} ｜ 已載入純文字歌詞`;
-      case 'instrumental': return `${sourceText} ｜ 純音樂曲目`;
-      case 'notFound': return `${sourceText} ｜ 找不到對應歌詞`;
+      case 'searching': return `${sourceText} ｜ ${this._t('statusSearching')}`;
+      case 'synced': return `${sourceText} ｜ ${this._t('statusSynced')}${syncSuffix}`;
+      case 'plain': return `${sourceText} ｜ ${this._t('statusPlain')}`;
+      case 'instrumental': return `${sourceText} ｜ ${this._t('statusInstrumental')}`;
+      case 'notFound': return `${sourceText} ｜ ${this._t('statusNotFound')}`;
       default: return sourceText;
     }
   }
 
   _rebuildTrayMenu() {
     if (!this.tray) return;
+    this.tray.setToolTip(this._t('trayTooltip'));
     const s = this.settings;
     const shortcutHint = process.platform === 'darwin' ? '⌘⇧L' : 'Ctrl+Shift+L';
     const currentOffset = this._getCurrentTrackManualOffset();
     const offsetStr = currentOffset === 0
       ? '0.0s'
       : `${currentOffset > 0 ? '+' : ''}${currentOffset.toFixed(1)}s`;
+    const linesValStr = s.visibleLines === 'fullscreen'
+      ? this._t('linesFullscreenShort')
+      : this._t('linesCountShort', { n: s.visibleLines || 5 });
 
     const template = [
       { label: this._statusLabel(), enabled: false },
       { label: this._lyricsBadgeLabel(), enabled: false },
+      ...(this.updateInfo && this.updateInfo.hasUpdate ? [{
+        label: this._t('trayUpdateAvailable', { version: this.updateInfo.latestVersion }),
+        click: () => this._promptUpdateDialog(this.updateInfo)
+      }] : []),
       { type: 'separator' },
       {
-        label: '⚙️ 開啟快速設定中心…',
+        label: this._t('trayOpenControlCenter'),
         click: () => this._openWelcomeWindow()
       },
       {
-        label: s.isVisible ? `隱藏歌詞跑馬燈 (${shortcutHint})` : `顯示歌詞跑馬燈 (${shortcutHint})`,
+        label: s.isVisible
+          ? this._t('trayHideOverlay', { shortcut: shortcutHint })
+          : this._t('trayShowOverlay', { shortcut: shortcutHint }),
         click: () => this._toggleVisible()
       },
       {
-        label: this.isUnlockedForDrag ? '🔒 鎖定位置（恢復滑鼠穿透）' : '✋ 解鎖拖曳位置（自由移動）',
+        label: this.isUnlockedForDrag ? this._t('trayLockDrag') : this._t('trayUnlockDrag'),
         click: () => this._toggleUnlockDrag()
       },
       { type: 'separator' },
       {
-        label: `歌詞顯示行數 (${s.visibleLines === 'fullscreen' ? '全螢幕' : `${s.visibleLines || 5} 行`})`,
+        label: this._t('trayVisibleLines', { value: linesValStr }),
         submenu: [
-          { label: '單行精簡 (1 行)', type: 'radio', checked: s.visibleLines === 1, click: () => this._updateSetting('visibleLines', 1, true) },
-          { label: '雙行經典 (2 行，目前＋下一句)', type: 'radio', checked: s.visibleLines === 2, click: () => this._updateSetting('visibleLines', 2, true) },
-          { label: '三行預覽 (3 行)', type: 'radio', checked: s.visibleLines === 3, click: () => this._updateSetting('visibleLines', 3, true) },
-          { label: '多行歌詞 (5 行)', type: 'radio', checked: s.visibleLines === 5 || !s.visibleLines, click: () => this._updateSetting('visibleLines', 5, true) },
-          { label: '長篇歌詞 (7 行)', type: 'radio', checked: s.visibleLines === 7, click: () => this._updateSetting('visibleLines', 7, true) },
-          { label: '沉浸多行 (11 行)', type: 'radio', checked: s.visibleLines === 11, click: () => this._updateSetting('visibleLines', 11, true) },
+          { label: this._t('lineOpt1'), type: 'radio', checked: s.visibleLines === 1, click: () => this._updateSetting('visibleLines', 1, true) },
+          { label: this._t('lineOpt2'), type: 'radio', checked: s.visibleLines === 2, click: () => this._updateSetting('visibleLines', 2, true) },
+          { label: this._t('lineOpt3'), type: 'radio', checked: s.visibleLines === 3, click: () => this._updateSetting('visibleLines', 3, true) },
+          { label: this._t('lineOpt5'), type: 'radio', checked: s.visibleLines === 5 || !s.visibleLines, click: () => this._updateSetting('visibleLines', 5, true) },
+          { label: this._t('lineOpt7'), type: 'radio', checked: s.visibleLines === 7, click: () => this._updateSetting('visibleLines', 7, true) },
+          { label: this._t('lineOpt11'), type: 'radio', checked: s.visibleLines === 11, click: () => this._updateSetting('visibleLines', 11, true) },
           { type: 'separator' },
-          { label: '全螢幕歌詞（滿版捲動）', type: 'radio', checked: s.visibleLines === 'fullscreen', click: () => this._updateSetting('visibleLines', 'fullscreen', true) }
+          { label: this._t('lineOptFullscreen'), type: 'radio', checked: s.visibleLines === 'fullscreen', click: () => this._updateSetting('visibleLines', 'fullscreen', true) }
         ]
       },
       {
-        label: '顯示模式',
+        label: this._t('trayDisplayMode'),
         submenu: [
           {
-            label: '同步歌詞（超長自動捲動）',
+            label: this._t('modeSynced'),
             type: 'radio',
             checked: s.displayMode === 'synced',
             click: () => this._updateSetting('displayMode', 'synced')
           },
           {
-            label: '連續橫向跑馬燈（經典滾動）',
+            label: this._t('modeTicker'),
             type: 'radio',
             checked: s.displayMode === 'continuousTicker',
             click: () => this._updateSetting('displayMode', 'continuousTicker')
@@ -591,101 +786,65 @@ class LyricsMarqueeApp {
         ]
       },
       {
-        label: '外觀風格',
+        label: this._t('trayVisualStyle'),
         submenu: [
-          {
-            label: '毛玻璃膠囊',
-            type: 'radio',
-            checked: s.visualStyle === 'frostedPill',
-            click: () => this._updateSetting('visualStyle', 'frostedPill', true)
-          },
-          {
-            label: '全寬跑馬燈條',
-            type: 'radio',
-            checked: s.visualStyle === 'fullWidthBar',
-            click: () => this._updateSetting('visualStyle', 'fullWidthBar', true)
-          },
-          {
-            label: '純透明浮動文字',
-            type: 'radio',
-            checked: s.visualStyle === 'transparentText',
-            click: () => this._updateSetting('visualStyle', 'transparentText', true)
-          }
+          { label: this._t('styleFrosted'), type: 'radio', checked: s.visualStyle === 'frostedPill', click: () => this._updateSetting('visualStyle', 'frostedPill', true) },
+          { label: this._t('styleFullWidth'), type: 'radio', checked: s.visualStyle === 'fullWidthBar', click: () => this._updateSetting('visualStyle', 'fullWidthBar', true) },
+          { label: this._t('styleTransparent'), type: 'radio', checked: s.visualStyle === 'transparentText', click: () => this._updateSetting('visualStyle', 'transparentText', true) }
         ]
       },
       {
-        label: '顯示位置',
+        label: this._t('trayPosition'),
         submenu: [
-          {
-            label: '螢幕底部',
-            type: 'radio',
-            checked: s.position === 'bottom',
-            click: () => this._updateSetting('position', 'bottom', true)
-          },
-          {
-            label: '螢幕中央',
-            type: 'radio',
-            checked: s.position === 'center',
-            click: () => this._updateSetting('position', 'center', true)
-          },
-          {
-            label: '螢幕頂部',
-            type: 'radio',
-            checked: s.position === 'top',
-            click: () => this._updateSetting('position', 'top', true)
-          },
-          {
-            label: '自訂拖曳位置',
-            type: 'radio',
-            enabled: Boolean(s.customBounds),
-            checked: s.position === 'custom',
-            click: () => this._updateSetting('position', 'custom', true)
-          }
+          { label: this._t('posBottom'), type: 'radio', checked: s.position === 'bottom', click: () => this._updateSetting('position', 'bottom', true) },
+          { label: this._t('posCenter'), type: 'radio', checked: s.position === 'center', click: () => this._updateSetting('position', 'center', true) },
+          { label: this._t('posTop'), type: 'radio', checked: s.position === 'top', click: () => this._updateSetting('position', 'top', true) },
+          { label: this._t('posCustom'), type: 'radio', enabled: Boolean(s.customBounds), checked: s.position === 'custom', click: () => this._updateSetting('position', 'custom', true) }
         ]
       },
       {
-        label: '字體大小',
+        label: this._t('trayFontSize'),
         submenu: [
-          { label: '小 (17px)', type: 'radio', checked: s.fontSize === 17, click: () => this._updateSetting('fontSize', 17, true) },
-          { label: '中 (21px)', type: 'radio', checked: s.fontSize === 21, click: () => this._updateSetting('fontSize', 21, true) },
-          { label: '大 (26px)', type: 'radio', checked: s.fontSize === 26, click: () => this._updateSetting('fontSize', 26, true) },
-          { label: '特大 (32px)', type: 'radio', checked: s.fontSize === 32, click: () => this._updateSetting('fontSize', 32, true) },
-          { label: '超大 (40px，適合全螢幕)', type: 'radio', checked: s.fontSize === 40, click: () => this._updateSetting('fontSize', 40, true) }
+          { label: this._t('fontSmall'), type: 'radio', checked: s.fontSize === 17, click: () => this._updateSetting('fontSize', 17, true) },
+          { label: this._t('fontMedium'), type: 'radio', checked: s.fontSize === 21, click: () => this._updateSetting('fontSize', 21, true) },
+          { label: this._t('fontLarge'), type: 'radio', checked: s.fontSize === 26, click: () => this._updateSetting('fontSize', 26, true) },
+          { label: this._t('fontXLarge'), type: 'radio', checked: s.fontSize === 32, click: () => this._updateSetting('fontSize', 32, true) },
+          { label: this._t('fontHuge'), type: 'radio', checked: s.fontSize === 40, click: () => this._updateSetting('fontSize', 40, true) }
         ]
       },
       {
-        label: '背景透明度',
+        label: this._t('trayOpacity'),
         submenu: [
-          { label: '輕透 (55%)', type: 'radio', checked: s.opacity === 0.55, click: () => this._updateSetting('opacity', 0.55) },
-          { label: '適中 (84%)', type: 'radio', checked: s.opacity === 0.84, click: () => this._updateSetting('opacity', 0.84) },
-          { label: '清晰 (95%)', type: 'radio', checked: s.opacity === 0.95, click: () => this._updateSetting('opacity', 0.95) }
+          { label: this._t('opacityLight'), type: 'radio', checked: s.opacity === 0.55, click: () => this._updateSetting('opacity', 0.55) },
+          { label: this._t('opacityMedium'), type: 'radio', checked: s.opacity === 0.84, click: () => this._updateSetting('opacity', 0.84) },
+          { label: this._t('opacityHigh'), type: 'radio', checked: s.opacity === 0.95, click: () => this._updateSetting('opacity', 0.95) }
         ]
       },
       {
-        label: '跑馬燈速度',
+        label: this._t('traySpeed'),
         submenu: [
-          { label: '慢速', type: 'radio', checked: s.marqueeSpeed === 'slow', click: () => this._updateSetting('marqueeSpeed', 'slow') },
-          { label: '適中', type: 'radio', checked: s.marqueeSpeed === 'medium', click: () => this._updateSetting('marqueeSpeed', 'medium') },
-          { label: '快速', type: 'radio', checked: s.marqueeSpeed === 'fast', click: () => this._updateSetting('marqueeSpeed', 'fast') }
+          { label: this._t('speedSlow'), type: 'radio', checked: s.marqueeSpeed === 'slow', click: () => this._updateSetting('marqueeSpeed', 'slow') },
+          { label: this._t('speedMedium'), type: 'radio', checked: s.marqueeSpeed === 'medium', click: () => this._updateSetting('marqueeSpeed', 'medium') },
+          { label: this._t('speedFast'), type: 'radio', checked: s.marqueeSpeed === 'fast', click: () => this._updateSetting('marqueeSpeed', 'fast') }
         ]
       },
       {
-        label: `歌詞時間微調 (${offsetStr})`,
+        label: this._t('trayOffset', { offset: offsetStr }),
         submenu: [
-          { label: '提早 0.5 秒 (+0.5s)', click: () => this._adjustOffset(0.5) },
-          { label: '提早 1.0 秒 (+1.0s)', click: () => this._adjustOffset(1.0) },
-          { label: '延後 0.5 秒 (-0.5s)', click: () => this._adjustOffset(-0.5) },
-          { label: '延後 1.0 秒 (-1.0s)', click: () => this._adjustOffset(-1.0) },
+          { label: this._t('offsetPlus05'), click: () => this._adjustOffset(0.5) },
+          { label: this._t('offsetPlus10'), click: () => this._adjustOffset(1.0) },
+          { label: this._t('offsetMinus05'), click: () => this._adjustOffset(-0.5) },
+          { label: this._t('offsetMinus10'), click: () => this._adjustOffset(-1.0) },
           { type: 'separator' },
-          { label: '重設此曲為 0.0 秒', click: () => this._resetOffset() }
+          { label: this._t('offsetReset'), click: () => this._resetOffset() }
         ]
       },
       { type: 'separator' },
       {
-        label: '顯示偏好設定',
+        label: this._t('trayPreferences'),
         submenu: [
           {
-            label: '自動轉為繁體中文歌詞',
+            label: this._t('prefTraditional'),
             type: 'checkbox',
             checked: s.convertTraditional,
             click: () => {
@@ -694,19 +853,19 @@ class LyricsMarqueeApp {
             }
           },
           {
-            label: '顯示左側／頂部歌名與來源標籤',
+            label: this._t('prefTrackBadge'),
             type: 'checkbox',
             checked: s.showTrackBadge,
             click: () => this._updateSetting('showTrackBadge', !s.showTrackBadge, true)
           },
           {
-            label: '同步模式顯示下一句預告',
+            label: this._t('prefNextLine'),
             type: 'checkbox',
             checked: s.showNextLine,
             click: () => this._updateSetting('showNextLine', !s.showNextLine)
           },
           {
-            label: '暫停播歌時自動隱藏跑馬燈',
+            label: this._t('prefHidePaused'),
             type: 'checkbox',
             checked: s.hideWhenPaused,
             click: () => {
@@ -715,7 +874,7 @@ class LyricsMarqueeApp {
             }
           },
           {
-            label: '找不到歌詞時自動隱藏（看影片不擋字幕）',
+            label: this._t('prefHideNotFound'),
             type: 'checkbox',
             checked: s.hideWhenNotFound,
             click: () => {
@@ -724,7 +883,7 @@ class LyricsMarqueeApp {
             }
           },
           {
-            label: '自動略過非音樂／長影片（>12分不查詞）',
+            label: this._t('prefFilterNonMusic'),
             type: 'checkbox',
             checked: s.filterNonMusic,
             click: () => {
@@ -737,7 +896,7 @@ class LyricsMarqueeApp {
             }
           },
           {
-            label: '全螢幕時自動隱藏（看片／遊戲不干擾）',
+            label: this._t('prefHideFullscreen'),
             type: 'checkbox',
             checked: s.hideWhenFullscreen,
             click: () => {
@@ -746,7 +905,7 @@ class LyricsMarqueeApp {
             }
           },
           {
-            label: 'YouTube MV 自動對時（劇情段／音訊對齊）',
+            label: this._t('prefAutoMvSync'),
             type: 'checkbox',
             checked: s.autoMvSync,
             click: () => {
@@ -762,15 +921,24 @@ class LyricsMarqueeApp {
           },
           { type: 'separator' },
           {
-            label: '開機時自動啟動 LyricsMarquee',
+            label: this._t('prefAutoLaunch'),
             type: 'checkbox',
             checked: this._getAutoLaunchEnabled(),
             click: () => this._setAutoLaunchEnabled(!this._getAutoLaunchEnabled())
+          },
+          {
+            label: this._t('prefAutoUpdate'),
+            type: 'checkbox',
+            checked: s.autoCheckUpdates,
+            click: () => {
+              this._updateSetting('autoCheckUpdates', !s.autoCheckUpdates);
+              this._scheduleUpdateChecks();
+            }
           }
         ]
       },
       {
-        label: '偵測來源篩選',
+        label: this._t('traySources'),
         submenu: (() => {
           const baseSources = process.platform === 'win32'
             ? ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Music', '系統播放']
@@ -787,17 +955,35 @@ class LyricsMarqueeApp {
           }));
         })()
       },
+      {
+        label: this._t('trayLanguage'),
+        submenu: [
+          {
+            label: this._t('langAuto'),
+            type: 'radio',
+            checked: !s.language || s.language === 'auto',
+            click: () => this._updateSetting('language', 'auto')
+          },
+          { type: 'separator' },
+          ...SUPPORTED_LANGUAGES.map((l) => ({
+            label: l.label,
+            type: 'radio',
+            checked: s.language === l.code,
+            click: () => this._updateSetting('language', l.code)
+          }))
+        ]
+      },
       { type: 'separator' },
       {
-        label: '手動搜尋 / 預覽歌詞…',
+        label: this._t('trayManualSearch'),
         click: () => this._openSearchWindow()
       },
       ...(this.manualTrack ? [{
-        label: '取消手動鎖定（回到自動偵測）',
+        label: this._t('trayClearManual'),
         click: () => this._clearManualOverride()
       }] : []),
       {
-        label: '重新搜尋目前歌曲歌詞',
+        label: this._t('trayRefetch'),
         enabled: Boolean(this._getEffectiveTrack()),
         click: () => this._refetchCurrentLyrics(true)
       }
@@ -807,9 +993,7 @@ class LyricsMarqueeApp {
       template.push({ type: 'separator' });
       const hasMc = this.monitor.hasMediaControl();
       template.push({
-        label: hasMc
-          ? '✓ macOS media-control 已啟用（全系統精準對時）'
-          : '提示：安裝 media-control 可啟用瀏覽器精準對時',
+        label: hasMc ? this._t('macMediaControlOk') : this._t('macMediaControlHint'),
         enabled: !hasMc,
         click: () => {
           shell.openExternal('https://github.com/ungive/media-control');
@@ -820,7 +1004,11 @@ class LyricsMarqueeApp {
     template.push(
       { type: 'separator' },
       {
-        label: '結束 LyricsMarquee',
+        label: this._t('trayCheckUpdate', { version: app.getVersion() }),
+        click: () => this._checkForUpdates({ interactive: true })
+      },
+      {
+        label: this._t('trayQuit'),
         click: () => app.quit()
       }
     );
@@ -968,7 +1156,7 @@ class LyricsMarqueeApp {
 
     ipcMain.handle('lyrics:manualSearch', async (_event, { title, artist }) => {
       const parsed = parseTrackMetadata(title || '', artist || '');
-      if (!parsed.title) return { ok: false, message: '請輸入歌名' };
+      if (!parsed.title) return { ok: false, message: this._t('searchNeedTitle') };
 
       const manual = {
         rawTitle: title || '',
@@ -981,7 +1169,7 @@ class LyricsMarqueeApp {
         elapsedTime: 0,
         isPlaying: true,
         playbackRate: 1,
-        source: '手動搜尋',
+        source: this._t('manualSource'),
         capturedAt: Date.now(),
         hasAccurateTimestamp: false
       };
@@ -1066,6 +1254,16 @@ class LyricsMarqueeApp {
         this.welcomeWindow.close();
       }
     });
+
+    ipcMain.handle('update:check', () => this._checkForUpdates({ interactive: false }));
+
+    ipcMain.handle('update:install', () => this._downloadAndInstallUpdate());
+
+    ipcMain.on('shell:openExternal', (_event, url) => {
+      if (typeof url === 'string' && /^https:\/\//i.test(url)) {
+        shell.openExternal(url);
+      }
+    });
   }
 
   _openWelcomeWindow() {
@@ -1077,12 +1275,12 @@ class LyricsMarqueeApp {
 
     const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
     this.welcomeWindow = new BrowserWindow({
-      width: 560,
-      height: 675,
+      width: 575,
+      height: 740,
       resizable: false,
       minimizable: true,
       maximizable: false,
-      title: 'LyricsMarquee — 快速設定中心',
+      title: this._t('controlCenterTitle'),
       backgroundColor: '#0f141e',
       ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
       webPreferences: {
@@ -1121,15 +1319,17 @@ class LyricsMarqueeApp {
       return;
     }
 
+    const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
     this.searchWindow = new BrowserWindow({
       width: 440,
-      height: 255,
+      height: 265,
       resizable: false,
       minimizable: false,
       maximizable: false,
-      title: '手動搜尋歌詞 — LyricsMarquee',
+      title: this._t('searchWindowTitle'),
       alwaysOnTop: true,
       backgroundColor: '#14171f',
+      ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload', 'preload.js'),
         contextIsolation: true,
@@ -1327,6 +1527,10 @@ class LyricsMarqueeApp {
       mvSyncStatus: this.mvSyncStatus,
       effectiveManualOffsetSec: this._getCurrentTrackManualOffset(),
       autoLaunchEnabled: this._getAutoLaunchEnabled(),
+      appVersion: app.getVersion(),
+      updateInfo: this.updateInfo,
+      locale: this._lang(),
+      i18n: getBundle(this._lang()),
       settings: this.settings,
       isUnlockedForDrag: this.isUnlockedForDrag,
       platform: process.platform
@@ -1339,12 +1543,19 @@ class LyricsMarqueeApp {
       this.overlayWindow.webContents.send('state:update', payload);
     }
     if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
+      this.welcomeWindow.setTitle(this._t('controlCenterTitle'));
       this.welcomeWindow.webContents.send('state:update', payload);
+    }
+    if (this.searchWindow && !this.searchWindow.isDestroyed()) {
+      this.searchWindow.setTitle(this._t('searchWindowTitle'));
+      this.searchWindow.webContents.send('state:update', payload);
     }
   }
 
   cleanup() {
     this._clearPauseHideTimer();
+    if (this.updateStartupTimer) clearTimeout(this.updateStartupTimer);
+    if (this.updateIntervalTimer) clearInterval(this.updateIntervalTimer);
     this._cancelMvSync();
     globalShortcut.unregisterAll();
     this.monitor.stop();

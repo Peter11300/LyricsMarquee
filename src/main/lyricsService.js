@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const { splitBilingualParts } = require('./trackParser');
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
-const USER_AGENT = 'LyricsMarquee/1.0.0 (https://github.com/Peter11300/LyricsMarquee)';
+const USER_AGENT = 'LyricsMarquee/1.2.0 (https://github.com/Peter11300/LyricsMarquee)';
 
 let toTraditionalFn = (s) => s;
 let toSimplifiedFn = (s) => s;

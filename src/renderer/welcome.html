@@ -201,6 +201,38 @@
       font-weight: 600;
       white-space: nowrap;
     }
+    .update-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(59, 130, 246, 0.16));
+      border: 1px solid rgba(110, 231, 183, 0.45);
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+    }
+    .update-banner.visible { display: flex; }
+    .update-text { font-size: 12.5px; line-height: 1.4; }
+    .update-text strong { color: var(--accent); }
+    .update-text small { display: block; color: #cbd5e1; font-size: 11px; margin-top: 2px; }
+    .ver-tag {
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 500;
+      margin-left: 6px;
+    }
+    .btn-ghost {
+      background: transparent;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .btn-ghost:hover:not(:disabled) { color: #fff; border-color: rgba(255, 255, 255, 0.25); }
   </style>
 </head>
 <body>
@@ -208,86 +240,105 @@
     <div class="brand">
       <div class="brand-icon">♫</div>
       <div>
-        <h1>LyricsMarquee</h1>
-        <p>打開 YouTube / Spotify 播歌就會自動顯示歌詞</p>
+        <h1>LyricsMarquee<span id="verTag" class="ver-tag"></span></h1>
+        <p id="appTagline">打開 YouTube / Spotify 播歌就會自動顯示歌詞</p>
       </div>
     </div>
-    <div id="liveStatus" class="status-pill">等待播歌中…</div>
+    <div style="display:flex;align-items:center;gap:6px;">
+      <button id="btnCheckUpdate" class="btn-ghost" type="button">檢查更新</button>
+      <div id="liveStatus" class="status-pill">等待播歌中…</div>
+    </div>
   </div>
 
-  <div class="guide-banner">
-    <strong>3 秒上手：</strong>
-    直接播放 Spotify、YouTube、YouTube Music 或 Apple Music 即可自動浮出歌詞；按 <strong>Ctrl + Shift + L</strong> 可隨時隱藏／顯示。之後點擊<strong>桌面圖示</strong>或右下角工作列音符（若被收合請點 <strong>^</strong>）隨時回來調整！
+  <div id="updateBanner" class="update-banner">
+    <div class="update-text">
+      <strong id="updateTitle">發現新版本！</strong>
+      <small id="updateSub">點右側按鈕自動下載並完成升級，所有設定都會保留</small>
+    </div>
+    <button id="btnInstallUpdate" class="btn btn-primary" type="button">立即更新</button>
+  </div>
+
+  <div id="guideBanner" class="guide-banner"></div>
+
+  <div class="card">
+    <div id="secLanguage" class="section-title">介面語言 / Language</div>
+    <div id="langRow" class="pill-row">
+      <button class="pill-btn" data-val="auto">Auto</button>
+      <button class="pill-btn" data-val="zh-TW">繁體中文</button>
+      <button class="pill-btn" data-val="zh-CN">简体中文</button>
+      <button class="pill-btn" data-val="en">English</button>
+      <button class="pill-btn" data-val="ja">日本語</button>
+    </div>
   </div>
 
   <div class="card">
-    <div class="section-title">歌詞顯示行數</div>
+    <div id="secLines" class="section-title">歌詞顯示行數</div>
     <div id="linesRow" class="pill-row">
-      <button class="pill-btn" data-val="1">1 行</button>
-      <button class="pill-btn" data-val="2">2 行</button>
-      <button class="pill-btn" data-val="3">3 行</button>
-      <button class="pill-btn" data-val="5">5 行（推薦）</button>
-      <button class="pill-btn" data-val="7">7 行</button>
-      <button class="pill-btn" data-val="11">11 行</button>
-      <button class="pill-btn" data-val="fullscreen">全螢幕歌詞</button>
+      <button class="pill-btn" data-val="1" data-i18n="pill1">1 行</button>
+      <button class="pill-btn" data-val="2" data-i18n="pill2">2 行</button>
+      <button class="pill-btn" data-val="3" data-i18n="pill3">3 行</button>
+      <button class="pill-btn" data-val="5" data-i18n="pill5">5 行（推薦）</button>
+      <button class="pill-btn" data-val="7" data-i18n="pill7">7 行</button>
+      <button class="pill-btn" data-val="11" data-i18n="pill11">11 行</button>
+      <button class="pill-btn" data-val="fullscreen" data-i18n="pillFullscreen">全螢幕歌詞</button>
     </div>
   </div>
 
   <div class="grid-2">
     <div class="card">
-      <div class="section-title">外觀風格</div>
+      <div id="secStyle" class="section-title">外觀風格</div>
       <div id="styleRow" class="pill-row">
-        <button class="pill-btn" data-val="frostedPill">毛玻璃</button>
-        <button class="pill-btn" data-val="fullWidthBar">全寬條</button>
-        <button class="pill-btn" data-val="transparentText">純透明字</button>
+        <button class="pill-btn" data-val="frostedPill" data-i18n="pillFrosted">毛玻璃</button>
+        <button class="pill-btn" data-val="fullWidthBar" data-i18n="pillFullWidth">全寬條</button>
+        <button class="pill-btn" data-val="transparentText" data-i18n="pillTransparent">純透明字</button>
       </div>
     </div>
     <div class="card">
-      <div class="section-title">顯示位置</div>
+      <div id="secPos" class="section-title">顯示位置</div>
       <div id="posRow" class="pill-row">
-        <button class="pill-btn" data-val="bottom">底部</button>
-        <button class="pill-btn" data-val="center">中央</button>
-        <button class="pill-btn" data-val="top">頂部</button>
+        <button class="pill-btn" data-val="bottom" data-i18n="pillBottom">底部</button>
+        <button class="pill-btn" data-val="center" data-i18n="pillCenter">中央</button>
+        <button class="pill-btn" data-val="top" data-i18n="pillTop">頂部</button>
         <button class="pill-btn" id="dragBtn" type="button">自由拖曳</button>
       </div>
     </div>
   </div>
 
   <div class="card">
-    <div class="section-title">字體大小</div>
+    <div id="secFont" class="section-title">字體大小</div>
     <div id="fontRow" class="pill-row">
-      <button class="pill-btn" data-val="17">小 (17)</button>
-      <button class="pill-btn" data-val="21">中 (21)</button>
-      <button class="pill-btn" data-val="26">大 (26)</button>
-      <button class="pill-btn" data-val="32">特大 (32)</button>
-      <button class="pill-btn" data-val="40">超大 (40)</button>
+      <button class="pill-btn" data-val="17" data-i18n="pillFont17">小 (17)</button>
+      <button class="pill-btn" data-val="21" data-i18n="pillFont21">中 (21)</button>
+      <button class="pill-btn" data-val="26" data-i18n="pillFont26">大 (26)</button>
+      <button class="pill-btn" data-val="32" data-i18n="pillFont32">特大 (32)</button>
+      <button class="pill-btn" data-val="40" data-i18n="pillFont40">超大 (40)</button>
     </div>
   </div>
 
   <div class="card">
-    <div class="section-title">貼心開關</div>
+    <div id="secToggles" class="section-title">貼心開關</div>
     <div class="toggle-list">
       <label class="toggle-row">
-        <span>開機自動啟動 LyricsMarquee<small>開電腦就自動在背景待命，不用每次手動點開</small></span>
+        <span><span id="lblAutoLaunch">開機自動啟動 LyricsMarquee</span><small id="descAutoLaunch">開電腦就自動在背景待命，不用每次手動點開</small></span>
         <input id="chkAutoLaunch" type="checkbox" />
       </label>
       <label class="toggle-row">
-        <span>看影片自動隱身（找不到歌詞／長影片自動隱藏）<small>看 YouTube 教學、VLOG、開箱時不擋字幕</small></span>
+        <span><span id="lblSmartHide">看影片自動隱身（找不到歌詞／長影片自動隱藏）</span><small id="descSmartHide">看 YouTube 教學、VLOG、開箱時不擋字幕</small></span>
         <input id="chkSmartHide" type="checkbox" />
       </label>
       <label class="toggle-row">
-        <span>全螢幕看片／玩遊戲時自動隱藏</span>
+        <span id="lblFullscreenHide">全螢幕看片／玩遊戲時自動隱藏</span>
         <input id="chkFullscreenHide" type="checkbox" />
       </label>
       <label class="toggle-row">
-        <span>YouTube MV 自動對時（自動扣除片頭／中段劇情）</span>
+        <span id="lblMvSync">YouTube MV 自動對時（自動扣除片頭／中段劇情）</span>
         <input id="chkMvSync" type="checkbox" />
       </label>
     </div>
   </div>
 
   <div class="card" id="engineCard">
-    <div class="section-title">進階 MV 音訊對齊引擎（選配）</div>
+    <div id="secEngine" class="section-title">進階 MV 音訊對齊引擎（選配）</div>
     <div class="engine-row">
       <div class="engine-desc">
         <span id="engineStatusText">檢查中…</span>

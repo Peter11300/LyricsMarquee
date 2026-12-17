@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax check
+        run: |
+          node --check src/main/index.js
+          node --check src/main/lyricsService.js
+          node --check src/main/mediaMonitor.js
+          node --check src/main/mvSyncService.js
+          node --check src/main/trackParser.js
+          node --check src/main/updateService.js
+          node --check src/shared/i18n.js
+          node --check src/preload/preload.js
+          node --check src/renderer/marquee.js
+          node --check src/renderer/welcome.js
+          node --check src/renderer/search.js
+
+      - name: Run unit tests
+        run: npm test

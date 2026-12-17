@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 const { parseTrackMetadata, isLikelyNonMusic } = require('../src/main/trackParser');
 const { LyricsService, parseLRC, findActiveLineIndex, scoreCandidate, toTraditional, toSimplified } = require('../src/main/lyricsService');
 const { MvSyncService, buildRegionsFromChunks, mapMvElapsedToSongTime, computeTitleOverlap } = require('../src/main/mvSyncService');
+const { isNewerVersion, pickInstallerAsset } = require('../src/main/updateService');
+const { MESSAGES, detectSystemLanguage, resolveLanguage, t } = require('../src/shared/i18n');
 const { createTrayIconPng } = require('../src/main/trayIcon');
 
 test('parseTrackMetadata parses YouTube CJK bracketed MV titles (tab title only)', () => {
@@ -219,4 +221,43 @@ test('computeTitleOverlap distinguishes same-artist different songs with identic
   const wrongSong = '陳綺貞 Cheer Chen【太聰明 Too smart】Official Music Video';
   assert.ok(computeTitleOverlap(rightSong, query) > computeTitleOverlap(wrongSong, query));
   assert.ok(computeTitleOverlap(rightSong, query) >= 0.5);
+});
+
+test('isNewerVersion compares semantic versions accurately', () => {
+  assert.equal(isNewerVersion('v1.2.0', '1.1.0'), true);
+  assert.equal(isNewerVersion('1.1.1', '1.1.0'), true);
+  assert.equal(isNewerVersion('2.0.0', '1.9.9'), true);
+  assert.equal(isNewerVersion('v1.2.0', '1.2.0'), false);
+  assert.equal(isNewerVersion('1.1.0', '1.2.0'), false);
+});
+
+test('pickInstallerAsset prefers Setup EXE on Windows and architecture-matched DMG on macOS', () => {
+  const assets = [
+    { name: 'LyricsMarquee-1.2.0-win.zip', browser_download_url: 'https://example.com/win.zip' },
+    { name: 'LyricsMarquee-Setup-1.2.0.exe', browser_download_url: 'https://example.com/setup.exe' },
+    { name: 'LyricsMarquee-1.2.0-arm64.dmg', browser_download_url: 'https://example.com/arm64.dmg' },
+    { name: 'LyricsMarquee-1.2.0-x64.dmg', browser_download_url: 'https://example.com/x64.dmg' }
+  ];
+  assert.equal(pickInstallerAsset(assets, 'win32', 'x64').name, 'LyricsMarquee-Setup-1.2.0.exe');
+  assert.equal(pickInstallerAsset(assets, 'darwin', 'arm64').name, 'LyricsMarquee-1.2.0-arm64.dmg');
+  assert.equal(pickInstallerAsset(assets, 'darwin', 'x64').name, 'LyricsMarquee-1.2.0-x64.dmg');
+});
+
+test('i18n dictionaries have 100% key parity across zh-TW, zh-CN, en, and ja', () => {
+  const baseKeys = Object.keys(MESSAGES['zh-TW']).sort();
+  for (const lang of ['zh-CN', 'en', 'ja']) {
+    const keys = Object.keys(MESSAGES[lang]).sort();
+    assert.deepEqual(keys, baseKeys, `Missing or extra i18n keys in ${lang}`);
+  }
+});
+
+test('i18n detects system locale and formats placeholders accurately', () => {
+  assert.equal(detectSystemLanguage('zh-TW'), 'zh-TW');
+  assert.equal(detectSystemLanguage('zh-HK'), 'zh-TW');
+  assert.equal(detectSystemLanguage('zh-CN'), 'zh-CN');
+  assert.equal(detectSystemLanguage('ja-JP'), 'ja');
+  assert.equal(detectSystemLanguage('en-US'), 'en');
+  assert.equal(resolveLanguage('ja', 'zh-TW'), 'ja');
+  assert.equal(resolveLanguage('auto', 'en-GB'), 'en');
+  assert.equal(t('en', 'trayCheckUpdate', { version: '1.2.0' }), 'Check for Updates (v1.2.0)');
 });

@@ -1,93 +1,98 @@
-# LyricsMarquee ♫ — 免費桌面動態歌詞
+<p align="center">
+  <strong>🌐 語言 / Language：</strong>
+  <a href="README.md"><strong>繁體中文</strong></a> ·
+  <a href="docs/README.en.md">English</a> ·
+  <a href="docs/README.zh-CN.md">简体中文</a> ·
+  <a href="docs/README.ja.md">日本語</a>
+</p>
+
+# LyricsMarquee ♫ — 免費跨平台桌面動態歌詞
 
 打開 **YouTube、Spotify、YouTube Music、Apple Music** 就能在桌面自動浮出同步歌詞！  
-**完全免費、免註冊登入、支援 1～11 行與全螢幕歌詞、看影片會自動隱身不擋字幕，連有片頭劇情的 YouTube MV 也能自動對齊。**
+**完全免費、免註冊登入、支援 Windows & macOS、內建繁中／簡中／英文／日文介面、1～11 行與全螢幕歌詞、看影片自動隱身不擋字幕，連有片頭劇情的 YouTube MV 也能自動對齊。**
 
-[![Download Windows](https://img.shields.io/badge/Windows%2010%2F11-%E4%B8%80%E9%8D%B5%E5%AE%89%E8%A3%9D%E6%AA%94%E4%B8%8B%E8%BC%89-10b981?style=for-the-badge&logo=windows)](https://github.com/Peter11300/LyricsMarquee/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge)](LICENSE)
+[![Download](https://img.shields.io/badge/下載最新版-Windows%20%26%20macOS-10b981?style=for-the-badge)](https://github.com/Peter11300/LyricsMarquee/releases/latest)
+[![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 ---
 
-## 📥 3 步驟開始使用（免懂程式）
+## 📥 快速下載與安裝（免懂程式）
 
-### 第 1 步：下載安裝檔
-前往 **[下載頁面（Releases）](https://github.com/Peter11300/LyricsMarquee/releases/latest)**，點選下載：
-- **`LyricsMarquee-Setup-1.1.0.exe`**（推薦！一鍵安裝，自動建好桌面捷徑，之後不想用也可從 Windows 正常解除安裝）
-- *（進階免安裝版：若不想安裝，也可下載同頁面的 `LyricsMarquee-1.1.0-win.zip`）*
+前往 **[下載頁面（Releases）](https://github.com/Peter11300/LyricsMarquee/releases/latest)** 選擇你的電腦系統：
 
-### 第 2 步：點兩下安裝
-雙擊下載好的 `LyricsMarquee-Setup-1.1.0.exe`，幾秒鐘就會自動安裝完畢並開啟 **「快速設定中心」**。
+### 🪟 Windows 10 / 11
+1. 下載 **`LyricsMarquee-Setup-1.2.0.exe`**（推薦一鍵安裝；若想免安裝可選 `LyricsMarquee-1.2.0-win.zip`）。
+2. 點兩下自動安裝（免系統管理員權限），幾秒內就會建立桌面捷徑並自動開啟 **「快速設定中心」**。
+3. **若 Windows 跳出藍色保護畫面**「Windows 已保護您的電腦」：這是個人免費開源軟體未購買商業憑證的正常現象，點 **「其他資訊」→「仍要執行」** 即可。
+4. 打開 Spotify、Chrome / Edge（YouTube / YouTube Music）或 Apple Music 播歌就會自動出現歌詞！
 
-> **💡 如果 Windows 跳出藍色警告「Windows 已保護您的電腦」怎麼辦？**  
-> 這是因為本專案為個人免費開源軟體，尚未購買付費商業憑證。請點選畫面上的 **「其他資訊」→「仍要執行」** 即可安心安裝（所有程式碼皆公開於本頁面）。
-
-### 第 3 步：直接播歌！
-打開你平常聽歌的 **Spotify、Chrome / Edge（YouTube / YouTube Music）、Apple Music** 開始播放音樂，歌詞就會自動浮出！
+### 🍎 macOS（Apple Silicon M1–M4 / Intel）
+1. 依 Mac 晶片下載對應映像檔：
+   - **M1 / M2 / M3 / M4 晶片**：下載 **`LyricsMarquee-1.2.0-arm64.dmg`**
+   - **舊款 Intel Mac**：下載 **`LyricsMarquee-1.2.0-x64.dmg`**
+2. 雙擊 `.dmg`，將 **LyricsMarquee** 拖進 **Applications（應用程式）** 資料夾。
+3. **首次開啟若遇未簽章提示**：打開「系統設定 → 隱私權與安全性」滑到底按 **「仍要打開」**（或對 App 按右鍵 → 打開）。
+4. 首次讀取 Spotify / Apple Music 時 macOS 會詢問自動化權限，請按 **「允許」**。
+   - *（選配進階：若常在 Chrome / Safari 看 YouTube，安裝 `brew install media-control` 可啟用瀏覽器精準時間軸同步。）*
 
 ---
 
 ## ✨ 為什麼好用？
 
-- **想看幾行就看幾行**：內建 **1 行、2 行、3 行、5 行、7 行、11 行** 與 **全螢幕滿版滾動歌詞**，點兩下桌面圖示開啟「快速設定中心」一鍵切換。
-- **不干擾打字與工作**：預設**滑鼠完全穿透**，不影響點網頁、玩遊戲，也不會搶走中文注音輸入法的選字焦點。
-- **看影片自動隱身**：在 YouTube 看 VLOG、開箱、教學、長影片（超過 12 分鐘）或全螢幕看劇時，會自動隱藏不擋字幕；按 **`Ctrl + Shift + L`** 也能隨時一鍵隱藏／顯示。
-- **YouTube MV 自動對時**：遇到有片頭劇情或中段插播的 Official MV，會自動扣除劇情段讓歌詞準確對齊；在「快速設定中心」按一次 **「一鍵自動安裝」** 進階音訊引擎，連冷門華語 MV 也能自動聽聲音對齊！
-- **開機自動啟動**：在「快速設定中心」打勾即可，每次開電腦自動在背景待命。
-- **繁體中文友善**：簡體歌詞自動轉成繁體中文，支援每首歌各自記住微調秒數。
+- **多語言介面（自動偵測系統語言）**：內建 **繁體中文、简体中文、English、日本語**，在設定中心可隨時一鍵切換。
+- **想看幾行就看幾行**：自由切換 **1 / 2 / 3 / 5 / 7 / 11 行** 與 **全螢幕滿版滾動歌詞**，點兩下桌面圖示（Windows）或右上角選單列音符（macOS）隨時調整。
+- **不干擾打字與工作**：預設**滑鼠穿透**，不影響點網頁、玩遊戲，也不搶中文輸入法選字焦點。
+- **看影片自動隱身**：在 YouTube 看 VLOG、開箱、教學、超過 12 分鐘長影片或全螢幕看劇時自動隱藏不擋字幕；快捷鍵 **`Ctrl + Shift + L`**（macOS 為 **`⌘ + ⇧ + L`**）隨時開關。
+- **YouTube MV 自動對時**：遇到有片頭劇情或中段插播的 Official MV，自動扣除劇情段讓歌詞準確對齊；在 Windows 快速設定中心按一下 **「一鍵自動安裝」** 進階音訊引擎（macOS 執行 `brew install yt-dlp ffmpeg`），連冷門華語 MV 也能自動聽聲音對齊。
+- **自動檢查更新 & 開機自啟**：有新版時會自動提醒，點一下就能下載升級並保留所有設定與快取。
 
 ---
 
 ## ❓ 常見問題
 
-**Q：視窗關掉之後，要怎麼重新調整字體大小或行數？**  
-A：直接**點兩下桌面上的 LyricsMarquee 圖示**（或點電腦右下角工作列的小音符圖示，若被收合可點一下 `^` 箭頭），就會重新開啟「快速設定中心」。
+**Q：視窗關掉之後，要怎麼重新打開設定畫面？**  
+- **Windows**：直接點兩下桌面的 **LyricsMarquee** 圖示，或點右下角工作列音符（若被收合請點 `^`）。
+- **macOS**：點螢幕右上角選單列的小音符圖示 → `開啟快速設定中心…`。
 
-**Q：有些歌找不到歌詞怎麼辦？**  
-A：可以在「快速設定中心」點 **「手動搜尋歌詞」** 直接輸入歌名或歌手。
+**Q：某些冷門歌找不到歌詞怎麼辦？**  
+在設定中心點 **「手動搜尋歌詞」** 直接輸入歌名或歌手即可。
 
 **Q：不想用了怎麼移除？**  
-A：到 Windows「設定 → 應用程式 → 已安裝的應用程式」找到 **LyricsMarquee** 按解除安裝即可完全移除。
+- **Windows**：到「設定 → 應用程式 → 已安裝的應用程式」找到 LyricsMarquee 解除安裝。
+- **macOS**：從 Applications 資料夾把 LyricsMarquee 拖進垃圾桶即可。
 
 ---
 
 <details>
-<summary>🛠️ 給開發者：技術原理、自行開發與打包（點擊展開）</summary>
+<summary>🛠️ 給開發者：架構說明與本機開發（點擊展開）</summary>
 
-### 系統架構
-| 模組 | 說明 |
+### 專案架構
+| 模組 | 職責 |
 | --- | --- |
+| `src/shared/i18n.js` | 四國語言（`zh-TW` / `zh-CN` / `en` / `ja`）單一字典與系統語系偵測 |
 | `src/main/windowsGsmtc.ps1` | Windows 原生 WinRT GSMTC 背景輪詢與全螢幕偵測 |
-| `src/main/mediaMonitor.js` | 跨平台媒體偵測（Windows GSMTC / macOS `media-control` & AppleScript） |
-| `src/main/trackParser.js` | YouTube／瀏覽器雜訊標題清洗、中英雙語拆解、非音樂影片過濾 |
+| `src/main/mediaMonitor.js` | 跨平台媒體監聽（Windows GSMTC / macOS `media-control` & AppleScript） |
+| `src/main/trackParser.js` | YouTube／瀏覽器雜訊標題清洗、雙語拆解、非音樂影片過濾 |
 | `src/main/lyricsService.js` | LRCLIB 查詢、多候補評分、OpenCC 繁簡轉換、磁碟快取與 `429` 限流保護 |
-| `src/main/mvSyncService.js` | 三層 YouTube MV 自動對時（SponsorBlock / 手動 CC / 8 頻段音訊頻譜互相關對齊）與一鍵引擎下載器 |
-| `src/main/index.js` | Electron 主程序、零搶焦點懸浮視窗、系統匣選單、快速設定中心與每曲偏移記憶 |
-| `src/renderer/marquee.js` | 60fps 時間插值、MV 分段時間軸映射、多行／全螢幕居中捲動與橫向跑馬燈 |
-| `src/renderer/welcome.html` / `welcome.js` | 新手引導與視覺化快速設定中心 |
+| `src/main/mvSyncService.js` | 三層 YouTube MV 自動對時（SponsorBlock / 手動 CC / 8 頻段音訊頻譜對齊） |
+| `src/main/updateService.js` | GitHub Releases 自動版本檢查、PE/DMG 驗證與一鍵更新 |
+| `src/main/index.js` | Electron 主程序、零搶焦點懸浮視窗、系統匣選單、快速設定中心 |
+| `src/renderer/` | 60fps 跑馬燈／多行／全螢幕渲染、快速設定中心、手動搜尋視窗 |
 
 ### 本機開發與打包
 ```bash
 git clone https://github.com/Peter11300/LyricsMarquee.git
 cd LyricsMarquee
 npm install
-
-# 執行單元測試
-npm test
-
-# 啟動開發模式
-npm start
-
-# 打包 Windows 一鍵安裝檔 (.exe) 與免安裝版 (.zip)
-npm run build:win
-
-# 打包 macOS .dmg（需在 macOS 執行）
-npm run build:mac
+npm test        # 執行全部單元測試
+npm start       # 啟動開發模式
+npm run build:win   # 打包 Windows 安裝檔 (.exe) 與免安裝版 (.zip)
+npm run build:mac   # 打包 macOS Apple Silicon + Intel (.dmg)
 ```
 
-### 致謝與資料來源
-- 歌詞資料庫：[LRCLIB](https://lrclib.net/)
-- MV 非音樂片段資料：[SponsorBlock](https://sponsor.ajay.app/)
-- 繁簡轉換：[opencc-js](https://github.com/nk2028/opencc-js)
+### 致謝
+- [LRCLIB](https://lrclib.net/) · [SponsorBlock](https://sponsor.ajay.app/) · [opencc-js](https://github.com/nk2028/opencc-js)
 
 </details>
 

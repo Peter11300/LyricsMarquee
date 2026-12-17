@@ -2,11 +2,33 @@
 
 (() => {
   const els = {
+    verTag: document.getElementById('verTag'),
+    appTagline: document.getElementById('appTagline'),
+    btnCheckUpdate: document.getElementById('btnCheckUpdate'),
+    updateBanner: document.getElementById('updateBanner'),
+    updateTitle: document.getElementById('updateTitle'),
+    updateSub: document.getElementById('updateSub'),
+    btnInstallUpdate: document.getElementById('btnInstallUpdate'),
     liveStatus: document.getElementById('liveStatus'),
+    guideBanner: document.getElementById('guideBanner'),
+    secLanguage: document.getElementById('secLanguage'),
+    langRow: document.getElementById('langRow'),
+    secLines: document.getElementById('secLines'),
     linesRow: document.getElementById('linesRow'),
+    secStyle: document.getElementById('secStyle'),
     styleRow: document.getElementById('styleRow'),
+    secPos: document.getElementById('secPos'),
     posRow: document.getElementById('posRow'),
+    secFont: document.getElementById('secFont'),
     fontRow: document.getElementById('fontRow'),
+    secToggles: document.getElementById('secToggles'),
+    lblAutoLaunch: document.getElementById('lblAutoLaunch'),
+    descAutoLaunch: document.getElementById('descAutoLaunch'),
+    lblSmartHide: document.getElementById('lblSmartHide'),
+    descSmartHide: document.getElementById('descSmartHide'),
+    lblFullscreenHide: document.getElementById('lblFullscreenHide'),
+    lblMvSync: document.getElementById('lblMvSync'),
+    secEngine: document.getElementById('secEngine'),
     dragBtn: document.getElementById('dragBtn'),
     chkAutoLaunch: document.getElementById('chkAutoLaunch'),
     chkSmartHide: document.getElementById('chkSmartHide'),
@@ -21,7 +43,20 @@
     btnDone: document.getElementById('btnDone')
   };
 
+  let latestState = null;
+  let latestEngineStatus = null;
   let isInstallingEngine = false;
+  let isUpdatingApp = false;
+
+  function tr(key, vars = null) {
+    let str = (latestState && latestState.i18n && latestState.i18n[key]) || key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+      }
+    }
+    return str;
+  }
 
   function markActive(container, val) {
     for (const btn of container.querySelectorAll('.pill-btn[data-val]')) {
@@ -29,9 +64,65 @@
     }
   }
 
+  function applyTranslations(state) {
+    if (!state || !state.i18n) return;
+    document.title = tr('controlCenterTitle');
+    els.appTagline.textContent = tr('appTagline');
+    els.guideBanner.innerHTML = state.platform === 'darwin' ? tr('guideMac') : tr('guideWin');
+    els.secLanguage.textContent = tr('secLanguage');
+    els.secLines.textContent = tr('secLines');
+    els.secStyle.textContent = tr('secStyle');
+    els.secPos.textContent = tr('secPos');
+    els.secFont.textContent = tr('secFont');
+    els.secToggles.textContent = tr('secToggles');
+    els.secEngine.textContent = tr('secEngine');
+
+    for (const btn of document.querySelectorAll('[data-i18n]')) {
+      btn.textContent = tr(btn.dataset.i18n);
+    }
+    const autoBtn = els.langRow.querySelector('[data-val="auto"]');
+    if (autoBtn) autoBtn.textContent = tr('langAuto');
+
+    els.lblAutoLaunch.textContent = tr('toggleAutoLaunchTitle');
+    els.descAutoLaunch.textContent = tr('toggleAutoLaunchDesc');
+    els.lblSmartHide.textContent = tr('toggleSmartHideTitle');
+    els.descSmartHide.textContent = tr('toggleSmartHideDesc');
+    els.lblFullscreenHide.textContent = tr('toggleFullscreenHideTitle');
+    els.lblMvSync.textContent = tr('toggleMvSyncTitle');
+
+    els.btnSearch.textContent = tr('btnManualSearch');
+    els.btnDone.textContent = tr('btnMinimizeTray');
+    if (!els.btnCheckUpdate.disabled) {
+      els.btnCheckUpdate.textContent = tr('btnCheckUpdate');
+    }
+  }
+
+  function renderUpdateBanner(info) {
+    if (!info || !info.ok || !info.hasUpdate) {
+      els.updateBanner.classList.remove('visible');
+      return;
+    }
+    els.updateBanner.classList.add('visible');
+    if (!isUpdatingApp) {
+      els.updateTitle.textContent = tr('updateBannerTitle', { version: info.latestVersion });
+      els.updateSub.textContent = tr('updateBannerSub');
+      els.btnInstallUpdate.disabled = false;
+      const canAuto = Boolean(info.installerAsset?.isWindowsExe || info.installerAsset?.isMacDmg);
+      els.btnInstallUpdate.textContent = canAuto ? tr('btnUpdateNow') : tr('btnDownloadRelease');
+    }
+  }
+
   function renderState(state) {
     if (!state || !state.settings) return;
+    latestState = state;
     const s = state.settings;
+
+    applyTranslations(state);
+
+    if (state.appVersion) {
+      els.verTag.textContent = `v${state.appVersion}`;
+    }
+    renderUpdateBanner(state.updateInfo);
 
     if (state.track) {
       const label = state.track.artist
@@ -39,70 +130,95 @@
         : `♪ ${state.track.title}`;
       els.liveStatus.textContent = label;
     } else {
-      els.liveStatus.textContent = '等待播歌中…';
+      els.liveStatus.textContent = tr('waitingShort');
     }
 
+    markActive(els.langRow, s.language || 'auto');
     markActive(els.linesRow, s.visibleLines || 5);
     markActive(els.styleRow, s.visualStyle || 'frostedPill');
     markActive(els.posRow, s.position || 'bottom');
     markActive(els.fontRow, s.fontSize || 21);
 
     els.dragBtn.classList.toggle('active', Boolean(state.isUnlockedForDrag));
-    els.dragBtn.textContent = state.isUnlockedForDrag ? '🔒 鎖定位置' : '自由拖曳';
+    els.dragBtn.textContent = state.isUnlockedForDrag ? tr('pillLockDrag') : tr('pillDrag');
 
     els.chkAutoLaunch.checked = Boolean(state.autoLaunchEnabled);
     els.chkSmartHide.checked = Boolean(s.hideWhenNotFound && s.filterNonMusic);
     els.chkFullscreenHide.checked = Boolean(s.hideWhenFullscreen);
     els.chkMvSync.checked = Boolean(s.autoMvSync);
-    els.btnToggleVis.textContent = s.isVisible ? '暫時隱藏歌詞' : '顯示歌詞';
+    els.btnToggleVis.textContent = s.isVisible ? tr('btnHideLyrics') : tr('btnShowLyrics');
+
+    if (latestEngineStatus) {
+      renderEngineStatus(latestEngineStatus);
+    }
   }
 
   function renderEngineStatus(status) {
     if (!status) return;
-    if (status.platform !== 'win32') {
-      els.engineCard.style.display = 'none';
-      return;
-    }
+    latestEngineStatus = status;
     els.engineActionWrap.innerHTML = '';
 
     if (status.ready) {
-      els.engineStatusText.textContent = '音訊自動對齊引擎已就緒';
-      els.engineSubText.textContent = '冷門 MV 與中段劇情插播皆可自動對齊（無需任何手動設定）';
+      els.engineStatusText.textContent = tr('engineReadyTitle');
+      els.engineSubText.textContent = tr('engineReadyDesc');
       const badge = document.createElement('span');
       badge.className = 'badge-ok';
-      badge.textContent = '✓ 已啟用';
+      badge.textContent = tr('engineReadyBadge');
       els.engineActionWrap.appendChild(badge);
-    } else {
-      els.engineStatusText.textContent = '尚未安裝進階音訊對齊引擎';
-      els.engineSubText.textContent = '一般熱門 MV 已內建 SponsorBlock 自動對齊；按右側一鍵下載即可支援冷門華語 MV';
+      return;
+    }
+
+    if (status.platform === 'darwin') {
+      els.engineStatusText.textContent = tr('engineMissingTitle');
+      els.engineSubText.textContent = tr('engineMissingDescMac');
       const btn = document.createElement('button');
       btn.className = 'btn btn-primary';
-      btn.textContent = isInstallingEngine ? '下載安裝中…' : '一鍵自動安裝';
-      btn.disabled = isInstallingEngine;
+      btn.textContent = tr('btnCopyBrew');
       btn.addEventListener('click', async () => {
-        if (isInstallingEngine) return;
-        isInstallingEngine = true;
-        btn.disabled = true;
-        btn.textContent = '準備下載…';
-        const res = await window.lyricsAPI.installAudioEngine();
-        isInstallingEngine = false;
-        if (res && res.ok) {
-          refreshEngineStatus();
-        } else {
-          els.engineStatusText.textContent = '下載未完成，請稍後再試';
-          els.engineSubText.textContent = (res && res.message) || '請確認網路連線正常';
-          btn.disabled = false;
-          btn.textContent = '重新安裝';
-        }
+        try {
+          await navigator.clipboard.writeText('brew install yt-dlp ffmpeg media-control');
+          btn.textContent = tr('btnCopied');
+          setTimeout(() => { btn.textContent = tr('btnCopyBrew'); }, 2500);
+        } catch (_) {}
       });
       els.engineActionWrap.appendChild(btn);
+      return;
     }
+
+    els.engineStatusText.textContent = tr('engineMissingTitle');
+    els.engineSubText.textContent = tr('engineMissingDescWin');
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-primary';
+    btn.textContent = isInstallingEngine ? tr('btnInstallingEngine') : tr('btnInstallEngine');
+    btn.disabled = isInstallingEngine;
+    btn.addEventListener('click', async () => {
+      if (isInstallingEngine) return;
+      isInstallingEngine = true;
+      btn.disabled = true;
+      btn.textContent = tr('btnInstallingEngine');
+      const res = await window.lyricsAPI.installAudioEngine();
+      isInstallingEngine = false;
+      if (res && res.ok) {
+        refreshEngineStatus();
+      } else {
+        els.engineSubText.textContent = (res && res.message) || tr('dlgNetworkErrDetail');
+        btn.disabled = false;
+        btn.textContent = tr('btnReinstallEngine');
+      }
+    });
+    els.engineActionWrap.appendChild(btn);
   }
 
   async function refreshEngineStatus() {
     const status = await window.lyricsAPI.getEngineStatus();
     renderEngineStatus(status);
   }
+
+  els.langRow.addEventListener('click', (e) => {
+    const btn = e.target.closest('.pill-btn[data-val]');
+    if (!btn) return;
+    window.lyricsAPI.updateSetting('language', btn.dataset.val, false);
+  });
 
   els.linesRow.addEventListener('click', (e) => {
     const btn = e.target.closest('.pill-btn[data-val]');
@@ -164,6 +280,53 @@
     window.lyricsAPI.closeWelcomeWindow();
   });
 
+  els.btnCheckUpdate.addEventListener('click', async () => {
+    els.btnCheckUpdate.disabled = true;
+    els.btnCheckUpdate.textContent = tr('btnChecking');
+    const info = await window.lyricsAPI.checkForUpdates();
+    els.btnCheckUpdate.disabled = false;
+    if (info && info.ok && info.hasUpdate) {
+      els.btnCheckUpdate.textContent = tr('btnHasUpdate', { version: info.latestVersion });
+      renderUpdateBanner(info);
+    } else if (info && info.ok) {
+      els.btnCheckUpdate.textContent = tr('btnUpToDate');
+      setTimeout(() => { els.btnCheckUpdate.textContent = tr('btnCheckUpdate'); }, 3000);
+    } else {
+      els.btnCheckUpdate.textContent = tr('btnCheckFailed');
+      setTimeout(() => { els.btnCheckUpdate.textContent = tr('btnCheckUpdate'); }, 3000);
+    }
+  });
+
+  els.btnInstallUpdate.addEventListener('click', async () => {
+    if (isUpdatingApp) return;
+    isUpdatingApp = true;
+    els.btnInstallUpdate.disabled = true;
+    els.btnInstallUpdate.textContent = tr('btnDownloadingPct', { pct: 0 });
+    const res = await window.lyricsAPI.installUpdate();
+    if (!res || !res.ok) {
+      isUpdatingApp = false;
+      els.btnInstallUpdate.disabled = false;
+      els.btnInstallUpdate.textContent = tr('btnRetryUpdate');
+      if (res && res.message) {
+        els.updateSub.textContent = res.message;
+      }
+    } else if (res.openedBrowser || res.openedDmg) {
+      isUpdatingApp = false;
+      els.btnInstallUpdate.disabled = false;
+      els.btnInstallUpdate.textContent = tr('btnUpdateNow');
+    }
+  });
+
+  window.lyricsAPI.onUpdateProgress((info) => {
+    if (!info) return;
+    if (info.text) els.updateSub.textContent = info.text;
+    if (typeof info.pct === 'number' && info.state === 'downloading') {
+      els.btnInstallUpdate.textContent = tr('btnDownloadingPct', { pct: info.pct });
+    } else if (info.state === 'installing') {
+      els.btnInstallUpdate.textContent = tr('btnInstalling');
+    }
+  });
+
   window.lyricsAPI.onStateUpdate(renderState);
   window.lyricsAPI.onEngineProgress((info) => {
     if (!info) return;
@@ -171,6 +334,8 @@
     if (info.subText) els.engineSubText.textContent = info.subText;
   });
 
-  window.lyricsAPI.requestInitialState().then(renderState);
-  refreshEngineStatus();
+  window.lyricsAPI.requestInitialState().then((initial) => {
+    if (initial) renderState(initial);
+    refreshEngineStatus();
+  });
 })();

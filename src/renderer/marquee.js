@@ -284,6 +284,16 @@
     requestAnimationFrame(applyCenter);
   }
 
+  function tr(key, fallback = '', vars = null) {
+    let str = (appState && appState.i18n && appState.i18n[key]) || fallback || key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+      }
+    }
+    return str;
+  }
+
   function applyStaticUI(state) {
     const { settings, track, lyricsStatus, lyricsData, isUnlockedForDrag } = state;
     const useTicker = shouldUseTickerMode(state);
@@ -301,19 +311,22 @@
     document.documentElement.style.setProperty('--bg-opacity', String(settings.opacity));
 
     els.dragBanner.classList.toggle('hidden', !isUnlockedForDrag);
+    const dragHintEl = els.dragBanner.querySelector('span');
+    if (dragHintEl) dragHintEl.textContent = tr('dragHint', '✋ Drag to move');
+    els.lockBtn.textContent = tr('lockBtn', '🔒 Lock');
     els.trackBadge.classList.toggle('hidden', !settings.showTrackBadge);
 
     // Track badge metadata
     if (!track) {
-      els.trackTitle.textContent = '等待播歌中…';
-      els.trackSub.textContent = 'Spotify / YouTube / 系統播放';
+      els.trackTitle.textContent = tr('waitingShort', 'Waiting for music…');
+      els.trackSub.textContent = tr('waitingSub', 'Spotify / YouTube');
       els.eqIcon.classList.add('paused');
     } else {
-      els.trackTitle.textContent = track.title || '未知歌曲';
+      els.trackTitle.textContent = track.title || tr('unknownSong', 'Unknown Track');
       const subParts = [];
       if (track.artist) subParts.push(track.artist);
       if (track.source) subParts.push(track.source);
-      els.trackSub.textContent = subParts.join(' · ') || '播放中';
+      els.trackSub.textContent = subParts.join(' · ') || tr('playingLabel', 'Playing');
       els.eqIcon.classList.toggle('paused', !track.isPlaying);
     }
 
@@ -329,7 +342,6 @@
         els.tickerCopyA.textContent = text;
         els.tickerCopyB.textContent = text;
         tickerOffset = 0;
-        // Measure after layout
         requestAnimationFrame(() => {
           tickerCopyWidth = els.tickerCopyA.getBoundingClientRect().width;
         });
@@ -337,16 +349,17 @@
       return;
     }
 
+    const locKey = state.locale || 'en';
     if (useMultiLine) {
       if (!track) {
-        renderMultiLineItems(['播放任何歌曲，歌詞將自動顯示'], 'status', `idle::${settings.fontSize}`);
+        renderMultiLineItems([tr('waitingMultiOverlay', 'Play any song to display lyrics')], 'status', `idle::${settings.fontSize}::${locKey}`);
       } else if (lyricsStatus === 'searching') {
-        renderMultiLineItems([`正在搜尋「${track.title}」的歌詞…`, track.artist || ''].filter(Boolean), 'status', `search::${track.title}::${settings.fontSize}`);
+        renderMultiLineItems([tr('searchingLyricsFor', 'Searching…', { title: track.title }), track.artist || ''].filter(Boolean), 'status', `search::${track.title}::${settings.fontSize}::${locKey}`);
       } else if (lyricsStatus === 'instrumental') {
-        renderMultiLineItems(['♪ 純音樂演奏中 ♪', track.artist ? `${track.title} — ${track.artist}` : track.title], 'status', `inst::${track.title}::${settings.fontSize}`);
+        renderMultiLineItems([tr('instrumentalPlaying', '♪ Instrumental ♪'), track.artist ? `${track.title} — ${track.artist}` : track.title], 'status', `inst::${track.title}::${settings.fontSize}::${locKey}`);
       } else if (lyricsStatus === 'notFound') {
         const label = track.artist ? `${track.title} — ${track.artist}` : track.title;
-        renderMultiLineItems([`♪ ${label}`, '找不到對應歌詞（可從工作列圖示手動搜尋）'], 'status', `nf::${label}::${settings.fontSize}`);
+        renderMultiLineItems([`♪ ${label}`, tr('notFoundHint', 'Lyrics not found')], 'status', `nf::${label}::${settings.fontSize}::${locKey}`);
       } else if (lyricsStatus === 'synced' && lyricsData?.syncedLines?.length > 0 && track.hasAccurateTimestamp) {
         const lines = lyricsData.syncedLines.map((l) => l.text);
         const sig = `synced::${track.artist}::${track.title}::${lines.length}::${settings.fontSize}::${settings.visibleLines}`;
@@ -364,14 +377,14 @@
 
     // Compact 1-2 line static states
     if (!track) {
-      setSyncedDisplay('播放任何歌曲，歌詞跑馬燈將自動顯示', '', true, 'idle');
+      setSyncedDisplay(tr('waitingOverlay', 'Play any song to display lyrics'), '', true, `idle::${locKey}`);
     } else if (lyricsStatus === 'searching') {
-      setSyncedDisplay(`正在搜尋「${track.title}」的歌詞…`, track.artist || '', true, `search::${track.title}`);
+      setSyncedDisplay(tr('searchingLyricsFor', 'Searching…', { title: track.title }), track.artist || '', true, `search::${track.title}::${locKey}`);
     } else if (lyricsStatus === 'instrumental') {
-      setSyncedDisplay('♪ 純音樂演奏中 ♪', track.artist ? `${track.title} — ${track.artist}` : track.title, true, `inst::${track.title}`);
+      setSyncedDisplay(tr('instrumentalPlaying', '♪ Instrumental ♪'), track.artist ? `${track.title} — ${track.artist}` : track.title, true, `inst::${track.title}::${locKey}`);
     } else if (lyricsStatus === 'notFound') {
       const label = track.artist ? `${track.title} — ${track.artist}` : track.title;
-      setSyncedDisplay(`♪ ${label}`, '找不到對應歌詞（可從工作列圖示手動搜尋）', true, `nf::${label}`);
+      setSyncedDisplay(`♪ ${label}`, tr('notFoundHint', 'Lyrics not found'), true, `nf::${label}::${locKey}`);
     }
   }
 
@@ -460,10 +473,10 @@
         if (inOfftopic) {
           const upcoming = lines.find((l, i) => i > idx && l.text)?.text || '';
           setSyncedDisplay(
-            '♪ MV 劇情片段 ♪',
+            tr('mvInterlude', '♪ MV Interlude ♪'),
             allowNextLine ? upcoming : '',
             true,
-            `offtopic::${idx}::${allowNextLine}`
+            `offtopic::${idx}::${allowNextLine}::${appState.locale || ''}`
           );
           activeSyncedIndex = -3;
         } else if (idx !== activeSyncedIndex || lastRenderedLineKey.endsWith(`::${!allowNextLine}`)) {

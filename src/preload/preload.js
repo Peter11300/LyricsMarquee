@@ -27,5 +27,13 @@ contextBridge.exposeInMainWorld('lyricsAPI', {
     ipcRenderer.on('engine:progress', handler);
     return () => ipcRenderer.removeListener('engine:progress', handler);
   },
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  onUpdateProgress: (callback) => {
+    const handler = (_event, info) => callback(info);
+    ipcRenderer.on('update:progress', handler);
+    return () => ipcRenderer.removeListener('update:progress', handler);
+  },
+  openExternalUrl: (url) => ipcRenderer.send('shell:openExternal', url),
   closeWelcomeWindow: () => ipcRenderer.send('welcome:close')
 });

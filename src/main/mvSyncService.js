@@ -424,9 +424,20 @@ class MvSyncService {
     }
   }
 
+  _findMacBrewBin(name) {
+    if (process.platform !== 'darwin') return null;
+    for (const dir of ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']) {
+      const p = path.join(dir, name);
+      if (fs.existsSync(p)) return p;
+    }
+    return null;
+  }
+
   async _getFfmpegCmd() {
     const local = this._localBinPath('ffmpeg');
     if (local) return local;
+    const macBin = this._findMacBrewBin('ffmpeg');
+    if (macBin) return macBin;
     return 'ffmpeg';
   }
 
@@ -434,14 +445,17 @@ class MvSyncService {
     const list = [];
     const local = this._localBinPath('yt-dlp');
     if (local) list.push([local, extraArgs]);
+    const macBin = this._findMacBrewBin('yt-dlp');
+    if (macBin) list.push([macBin, extraArgs]);
     list.push(['yt-dlp', extraArgs]);
     list.push(['python', ['-m', 'yt_dlp', ...extraArgs]]);
+    list.push(['python3', ['-m', 'yt_dlp', ...extraArgs]]);
     return list;
   }
 
   async checkAudioEngineStatus() {
-    const localFfmpeg = this._localBinPath('ffmpeg');
-    const localYtDlp = this._localBinPath('yt-dlp');
+    const localFfmpeg = this._localBinPath('ffmpeg') || this._findMacBrewBin('ffmpeg');
+    const localYtDlp = this._localBinPath('yt-dlp') || this._findMacBrewBin('yt-dlp');
 
     const hasFfmpeg = Boolean(localFfmpeg) || await this._checkCmdWorks('ffmpeg', ['-version']);
     let hasYtDlp = Boolean(localYtDlp);
@@ -450,6 +464,9 @@ class MvSyncService {
     }
     if (!hasYtDlp) {
       hasYtDlp = await this._checkCmdWorks('python', ['-m', 'yt_dlp', '--version']);
+    }
+    if (!hasYtDlp && process.platform !== 'win32') {
+      hasYtDlp = await this._checkCmdWorks('python3', ['-m', 'yt_dlp', '--version']);
     }
 
     return {
