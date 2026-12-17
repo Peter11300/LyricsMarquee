@@ -33,7 +33,8 @@
     },
     "files": [
       "src/**/*",
-      "assets/**/*",
+      "assets/icon.png",
+      "assets/icon.ico",
       "package.json"
     ],
     "extraResources": [

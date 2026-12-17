@@ -15,6 +15,10 @@
 [![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
+<p align="center">
+  <img src="../assets/demo.gif" alt="LyricsMarquee 演示 — 桌面悬浮／全屏歌词与 YouTube MV 自动对时" width="840" />
+</p>
+
 ---
 
 ## 📥 3 步快速开始（无需懂编程）

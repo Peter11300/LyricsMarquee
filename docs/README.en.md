@@ -15,6 +15,10 @@ Play music on **YouTube, Spotify, YouTube Music, or Apple Music** and enjoy sync
 [![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
+<p align="center">
+  <img src="../assets/demo.gif" alt="LyricsMarquee Demo — Floating & Full-Screen Lyrics with YouTube MV Auto-Sync" width="840" />
+</p>
+
 ---
 
 ## 📥 Easy Install (No Coding Required)

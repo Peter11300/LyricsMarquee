@@ -15,6 +15,10 @@
 [![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
+<p align="center">
+  <img src="../assets/demo.gif" alt="LyricsMarquee デモ — デスクトップ同期歌詞＆YouTube MV 自動補正" width="840" />
+</p>
+
 ---
 
 ## 📥 かんたんインストール（プログラミング知識不要）
