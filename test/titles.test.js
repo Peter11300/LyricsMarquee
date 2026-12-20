@@ -209,8 +209,19 @@ test('a record with singer and song swapped does not win over the correct ones',
   svc._fetchJson = async (url) => (url.includes('/get?') ? swapped : [swapped, correct, correct, correct]);
   svc._fetchFallbackJson = async () => ({});
   const title = 'If I Lose Myself - OneRepublic (Lyrics) 🎵';
+  // The second look must not cost a second wait
+  let open = 0;
+  let waits = 0;
+  const answer = svc._fetchJson;
+  svc._fetchJson = async (url) => {
+    if (open++ === 0) waits++;
+    await new Promise((resolve) => setImmediate(resolve));
+    open--;
+    return answer(url);
+  };
   const found = await svc.fetchLyrics({ ...parseTrackMetadata(title, 'Pillow'), rawTitle: title, rawArtist: 'Pillow', duration: 242 });
   assert.equal(found.trackName, 'If I Lose Myself');
+  assert.equal(waits, 1);
   assert.deepEqual(found.reading, { artist: 'OneRepublic', title: 'If I Lose Myself' });
 });
 

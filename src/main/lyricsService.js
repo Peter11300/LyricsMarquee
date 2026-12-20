@@ -465,32 +465,6 @@ class LyricsService {
       if (cached !== undefined) return cached ? present(cached) : null;
     }
 
-    // Stage 1: Exact /api/get when both title & artist exist
-    if (primaryQuery.title && primaryQuery.artist) {
-      const params = new URLSearchParams({
-        track_name: primaryQuery.title,
-        artist_name: primaryQuery.artist
-      });
-      if (track.album) params.set('album_name', track.album);
-      if (track.duration && track.duration > 0) params.set('duration', String(Math.round(track.duration)));
-
-      try {
-        const exact = await this._fetchJson(`${LRCLIB_BASE}/get?${params.toString()}`, signal);
-        if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) {
-          // "A - B" may be read either way, and some records have the two names swapped: look at more than this one
-          const eitherWay = primaryQuery.alternates.some((alt) => alt.artist === primaryQuery.title && alt.title === primaryQuery.artist)
-            && normalizeForCompare(primaryQuery.artist) !== normalizeForCompare(primaryQuery.uploader);
-          if (exact.syncedLyrics && !eitherWay) {
-            this._writeCache(key, exact);
-            return present(exact);
-          }
-          bestRecord = exact;
-        }
-      } catch (err) {
-        noteLrclibFailure(err);
-      }
-    }
-
     // One search per reading of the title, in both scripts (LRCLIB does not match 簡體 with 繁體)
     const seen = new Set();
     const attemptsFor = (pairs) => pairs.flatMap(({ artist, title }) => {
@@ -499,7 +473,14 @@ class LyricsService {
       return [text, toSimplified(text), toTraditional(text)];
     }).filter((q) => q && !seen.has(q) && seen.add(q));
 
-    let bestScore = bestRecord ? scoreCandidate(bestRecord, primaryQuery) : -Infinity;
+    let bestScore = -Infinity;
+    const consider = (record, bonus = 0) => {
+      const score = scoreCandidate(record, primaryQuery) + bonus;
+      if (score > bestScore) {
+        bestScore = score;
+        bestRecord = record;
+      }
+    };
     let searches = 0;
     const searchLrclib = async (texts, goodEnough, atOnce) => {
       for (let i = 0; i < texts.length && lrclibReachable && searches < MAX_LRCLIB_SEARCHES; i += atOnce) {
@@ -513,11 +494,7 @@ class LyricsService {
           const agreeing = (item) => items.filter((other) => normalizeForCompare(other.artistName) === normalizeForCompare(item.artistName)
             && normalizeForCompare(other.trackName) === normalizeForCompare(item.trackName)).length;
           for (const item of items) {
-            const score = scoreCandidate(item, primaryQuery) + Math.min(agreeing(item), 5) / 10;
-            if (score > bestScore) {
-              bestScore = score;
-              bestRecord = item;
-            }
+            consider(item, Math.min(agreeing(item), 5) / 10);
           }
         }
         if (bestRecord && bestRecord.syncedLyrics && bestScore >= goodEnough) break;
@@ -533,7 +510,28 @@ class LyricsService {
     const pairs = [{ artist: primaryQuery.artist, title: primaryQuery.title }, ...primaryQuery.alternates].filter((p) => p && p.title);
     const distinctPairs = pairs.filter((p, i) => pairs.findIndex((o) => `${o.artist}|${o.title}` === `${p.artist}|${p.title}`) === i);
 
-    await searchLrclib(attemptsFor(distinctPairs.slice(0, QUICK_PAIRS)), CONFIDENT_SCORE, 1);
+    const quick = attemptsFor(distinctPairs.slice(0, QUICK_PAIRS));
+    // "A - B" may be read either way, and some records have the two names swapped: then the exact lookup alone is not
+    // trusted, and the first search goes out together with it so that it costs no extra waiting
+    const eitherWay = normalizeForCompare(primaryQuery.artist) !== normalizeForCompare(primaryQuery.uploader)
+      && primaryQuery.alternates.some((alt) => alt.artist === primaryQuery.title && alt.title === primaryQuery.artist);
+    const lookUpExact = async () => {
+      const params = new URLSearchParams({ track_name: primaryQuery.title, artist_name: primaryQuery.artist });
+      if (track.album) params.set('album_name', track.album);
+      if (track.duration > 0) params.set('duration', String(Math.round(track.duration)));
+      try {
+        return await this._fetchJson(`${LRCLIB_BASE}/get?${params}`, signal);
+      } catch (err) {
+        noteLrclibFailure(err);
+        return null;
+      }
+    };
+    if (primaryQuery.title && primaryQuery.artist) {
+      const [exact] = await Promise.all([lookUpExact(), eitherWay ? searchLrclib(quick.splice(0, 1), CONFIDENT_SCORE, 1) : null]);
+      if (exact && exact.syncedLyrics && !eitherWay) return finish(exact);
+      if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) consider(exact);
+    }
+    if (!(bestRecord && bestRecord.syncedLyrics && bestScore >= CONFIDENT_SCORE)) await searchLrclib(quick, CONFIDENT_SCORE, 1);
     const settled = Boolean(bestRecord && bestScore >= GOOD_SCORE && (bestRecord.syncedLyrics || bestRecord.instrumental));
     // A cover found under the original singer has the right words but the wrong timing
     const isOtherRecording = settled && primaryQuery.isCover && primaryQuery.duration > 0 && bestRecord.duration > 0
