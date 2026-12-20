@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [Unreleased]
+## [1.4.0] - 2026-12-20
 ### Added
 - **Custom look**: six one-click color themes plus your own colors, background strength, corner radius, text weight and any installed font, with a live sample in the settings window. The outline around the letters follows the text color, and a hint appears when text and background are too similar.
 - Short confirmation on the lyrics bar when the lyrics timing is adjusted.
