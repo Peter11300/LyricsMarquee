@@ -516,25 +516,25 @@ class MvSyncService {
 
     try {
       if (!status.hasYtDlp) {
-        onProgress({ statusText: '正在下載 yt-dlp (1/2)…', subText: '從官方 GitHub Release 下載約 17 MB' });
+        onProgress({ key: 'engineDlStep1', vars: { pct: 0 } });
         const ytDest = path.join(this.binDir, 'yt-dlp.exe');
         await this._downloadToFile(
           'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe',
           ytDest,
-          (pct) => onProgress({ statusText: `正在下載 yt-dlp… ${pct}%`, subText: '無須任何手動操作，完成後會自動啟用' })
+          (pct) => onProgress({ key: 'engineDlStep1', vars: { pct } })
         );
       }
 
       if (!status.hasFfmpeg) {
-        onProgress({ statusText: '正在下載 ffmpeg (2/2)…', subText: '從官方精簡包下載中，約需 15～30 秒' });
+        onProgress({ key: 'engineDlStep2', vars: { pct: 0 } });
         const tmpZip = path.join(this.binDir, 'ffmpeg-tmp.zip');
         const ffDest = path.join(this.binDir, 'ffmpeg.exe');
         await this._downloadToFile(
           'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
           tmpZip,
-          (pct) => onProgress({ statusText: `正在下載 ffmpeg… ${pct}%`, subText: '下載完成後會自動擷取執行檔並清理暫存檔' })
+          (pct) => onProgress({ key: 'engineDlStep2', vars: { pct } })
         );
-        onProgress({ statusText: '正在解壓縮 ffmpeg.exe…', subText: '即將完成！' });
+        onProgress({ key: 'engineFinishing' });
         const psExtract = `
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::OpenRead('${tmpZip.replace(/'/g, "''")}')
@@ -551,10 +551,7 @@ try {
       }
 
       const finalStatus = await this.checkAudioEngineStatus();
-      if (finalStatus.ready) {
-        onProgress({ statusText: '音訊自動對齊引擎已就緒', subText: '之後播放冷門 MV 都會自動對齊！' });
-        return { ok: true };
-      }
+      if (finalStatus.ready) return { ok: true };
       return { ok: false, message: '安裝完成但無法執行，請確認防毒軟體未攔截' };
     } catch (err) {
       return { ok: false, message: err ? err.message : '下載失敗' };

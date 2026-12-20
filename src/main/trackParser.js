@@ -8,8 +8,9 @@
 const PLATFORM_SUFFIX_RE = /\s*[-–—|•·]\s*(YouTube Music|YouTube|Spotify|SoundCloud|KKBOX|Apple Music|Bilibili|嗶哩嗶哩|哔哩哔哩)\s*$/i;
 const NOTIFICATION_COUNT_RE = /^\(\d+\+?\)\s*/;
 
-// Noise tags commonly found in MV / lyric video titles
-const NOISE_BRACKET_RE = /[\(\[（【](?:[^()\[\]（）【】]*?\b(?:official|music\s*video|m\/?v|lyric\s*video|lyrics?|audio|live|hd|4k|uhd|hq|full\s*ver\.?|short\s*ver\.?|ver\.?|version|visualizer|color\s*coded|sub|eng|chn|jpn|rom|han|cc|topic|remaster(?:ed)?|explicit|clean|acoustic|piano|cover|ost|bgm|theme|動態歌詞|純享版?|完整版|官方|高音質|無損|中字|歌詞版?|翻唱|現場)[^()\[\]（）【】]*?)[\)\]）】]/gi;
+// Noise tags commonly found in MV / lyric video titles.
+// \b only works next to Latin letters, so CJK keywords sit outside it (otherwise "【動態歌詞】" never matches).
+const NOISE_BRACKET_RE = /[\(\[（【](?:[^()\[\]（）【】]*?(?:\b(?:official|music\s*video|m\/?v|lyric\s*video|lyrics?|audio|live|hd|4k|uhd|hq|full\s*ver\.?|short\s*ver\.?|ver\.?|version|visualizer|color\s*coded|sub|eng|chn|jpn|rom|han|cc|topic|remaster(?:ed)?|explicit|clean|acoustic|piano|cover|ost|bgm|theme)|動態歌詞|純享版?|完整版|官方|高音質|無損|中字|歌詞版?|翻唱|現場)[^()\[\]（）【】]*?)[\)\]）】]/gi;
 
 const TRAILING_NOISE_RE = /\s*(?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|official\s*m\/?v|\bm\/?v\b|\bhd\b|\b4k\b|歌詞版?|動態歌詞|完整版|官方版?|高音質)\s*$/gi;
 
@@ -194,7 +195,14 @@ function parseTrackMetadata(rawTitle, rawArtist = '') {
   // Step A: Detect embedded CJK bracketed song pattern EVEN WHEN rawArtist is present!
   // (Crucial for YouTube via media-control / Windows GSMTC, where title is
   // "艾怡良 Eve Ai《給朱利安》Official Music Video" and artist is "艾怡良 Eve Ai" or "杰威爾音樂 JVR Music")
-  const bracketMatch = extractBracketedSong(stripped);
+  let bracketMatch = extractBracketedSong(stripped);
+  let titleText = stripped;
+  // Lyric-video channels write "陳粒 - 果實『一句歌詞』": the part before the bracket is already a full
+  // "Artist - Song", so the bracket is a lyric quote. 《》 is a real title mark and is always trusted.
+  if (bracketMatch && !/《[^《》]+》/.test(stripped) && splitArtistTitle(bracketMatch.artist)) {
+    titleText = bracketMatch.artist;
+    bracketMatch = null;
+  }
   if (bracketMatch) {
     const primaryArtist = extractPrimaryLanguagePart(bracketMatch.artist);
     const primaryTitle = extractPrimaryLanguagePart(bracketMatch.title);
@@ -217,7 +225,7 @@ function parseTrackMetadata(rawTitle, rawArtist = '') {
   }
 
   // Step B: Detect embedded "Artist - Song" or "Song - Artist" inside title
-  const dashSplit = splitArtistTitle(stripped);
+  const dashSplit = splitArtistTitle(titleText);
   if (dashSplit) {
     const rawLeft = unwrapOuterBrackets(dashSplit.artist);
     const rawRight = unwrapOuterBrackets(dashSplit.title);
@@ -314,7 +322,7 @@ function parseTrackMetadata(rawTitle, rawArtist = '') {
   }
 
   // Step C: Standard metadata (Spotify, Apple Music, YouTube Music, or clean title)
-  const unwrappedTitle = unwrapOuterBrackets(stripped || cleanedRawTitle);
+  const unwrappedTitle = unwrapOuterBrackets(titleText || cleanedRawTitle);
   const primaryTitle = extractPrimaryLanguagePart(unwrappedTitle);
   const primaryArtist = cleanedArtist ? extractPrimaryLanguagePart(cleanedArtist) : '';
   const titleNoFeat = collapseSpaces(primaryTitle.replace(FEAT_RE, ' '));
@@ -333,7 +341,18 @@ function parseTrackMetadata(rawTitle, rawArtist = '') {
   };
 }
 
+/**
+ * Manually searched lyrics belong to the song that was playing when the user searched.
+ * They stay while that song (or nothing: paused, tab closed) is detected, and are released as soon as
+ * a different song starts, so the following songs are detected automatically again.
+ * Keys are `artist::title` identity keys; '' means nothing is playing.
+ */
+function manualLockReleased(lockedKey, detectedKey) {
+  return Boolean(detectedKey) && detectedKey !== lockedKey;
+}
+
 module.exports = {
+  manualLockReleased,
   parseTrackMetadata,
   stripPlatformSuffix,
   stripNoise,

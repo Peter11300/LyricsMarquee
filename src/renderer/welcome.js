@@ -22,12 +22,8 @@
     secFont: document.getElementById('secFont'),
     fontRow: document.getElementById('fontRow'),
     secToggles: document.getElementById('secToggles'),
-    lblAutoLaunch: document.getElementById('lblAutoLaunch'),
-    descAutoLaunch: document.getElementById('descAutoLaunch'),
-    lblSmartHide: document.getElementById('lblSmartHide'),
-    descSmartHide: document.getElementById('descSmartHide'),
-    lblFullscreenHide: document.getElementById('lblFullscreenHide'),
-    lblMvSync: document.getElementById('lblMvSync'),
+    moreSettings: document.getElementById('moreSettings'),
+    moreSummary: document.getElementById('moreSummary'),
     secEngine: document.getElementById('secEngine'),
     dragBtn: document.getElementById('dragBtn'),
     chkAutoLaunch: document.getElementById('chkAutoLaunch'),
@@ -47,7 +43,11 @@
 
   let latestState = null;
   let latestEngineStatus = null;
-  let isInstallingEngine = false;
+  let engineProgress = null; // 安裝中的最新進度 { key, vars }
+  let engineError = '';
+  // 首次啟動：只顯示必要內容，其餘設定收合（之後從工作列圖示開啟時則預設展開）
+  const isFirstRun = new URLSearchParams(window.location.search).has('first');
+  els.moreSettings.open = !isFirstRun;
   let isUpdatingApp = false;
 
   function tr(key, vars = null) {
@@ -85,15 +85,9 @@
     const autoBtn = els.langRow.querySelector('[data-val="auto"]');
     if (autoBtn) autoBtn.textContent = tr('langAuto');
 
-    els.lblAutoLaunch.textContent = tr('toggleAutoLaunchTitle');
-    els.descAutoLaunch.textContent = tr('toggleAutoLaunchDesc');
-    els.lblSmartHide.textContent = tr('toggleSmartHideTitle');
-    els.descSmartHide.textContent = tr('toggleSmartHideDesc');
-    els.lblFullscreenHide.textContent = tr('toggleFullscreenHideTitle');
-    els.lblMvSync.textContent = tr('toggleMvSyncTitle');
-
+    els.moreSummary.textContent = tr('moreSettings');
     els.btnSearch.textContent = tr('btnManualSearch');
-    els.btnDone.textContent = tr('btnMinimizeTray');
+    els.btnDone.textContent = tr(isFirstRun ? 'btnStart' : 'btnMinimizeTray');
     if (els.linkStar) els.linkStar.textContent = tr('linkStarGitHub');
     if (els.linkIssue) els.linkIssue.textContent = tr('linkReportIssue');
     if (!els.btnCheckUpdate.disabled) {
@@ -172,11 +166,20 @@
       return;
     }
 
+    if (status.installing) {
+      els.engineStatusText.textContent = engineProgress
+        ? tr(engineProgress.key, engineProgress.vars)
+        : tr('engineInstallingTitle');
+      els.engineSubText.textContent = tr('engineInstallingSub');
+      return;
+    }
+
+    els.engineStatusText.textContent = tr('engineMissingTitle');
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-primary';
+
     if (status.platform === 'darwin') {
-      els.engineStatusText.textContent = tr('engineMissingTitle');
       els.engineSubText.textContent = tr('engineMissingDescMac');
-      const btn = document.createElement('button');
-      btn.className = 'btn btn-primary';
       btn.textContent = tr('btnCopyBrew');
       btn.addEventListener('click', async () => {
         try {
@@ -185,31 +188,17 @@
           setTimeout(() => { btn.textContent = tr('btnCopyBrew'); }, 2500);
         } catch (_) {}
       });
-      els.engineActionWrap.appendChild(btn);
-      return;
+    } else {
+      els.engineSubText.textContent = engineError || tr('engineMissingDescWin');
+      btn.textContent = engineError ? tr('btnReinstallEngine') : tr('btnInstallEngine');
+      btn.addEventListener('click', () => {
+        engineError = '';
+        engineProgress = null;
+        renderEngineStatus({ ...status, installing: true });
+        // 結果由 engine:progress 的 done 事件統一處理（自動安裝與手動安裝走同一條路）
+        window.lyricsAPI.installAudioEngine();
+      });
     }
-
-    els.engineStatusText.textContent = tr('engineMissingTitle');
-    els.engineSubText.textContent = tr('engineMissingDescWin');
-    const btn = document.createElement('button');
-    btn.className = 'btn btn-primary';
-    btn.textContent = isInstallingEngine ? tr('btnInstallingEngine') : tr('btnInstallEngine');
-    btn.disabled = isInstallingEngine;
-    btn.addEventListener('click', async () => {
-      if (isInstallingEngine) return;
-      isInstallingEngine = true;
-      btn.disabled = true;
-      btn.textContent = tr('btnInstallingEngine');
-      const res = await window.lyricsAPI.installAudioEngine();
-      isInstallingEngine = false;
-      if (res && res.ok) {
-        refreshEngineStatus();
-      } else {
-        els.engineSubText.textContent = (res && res.message) || tr('dlgNetworkErrDetail');
-        btn.disabled = false;
-        btn.textContent = tr('btnReinstallEngine');
-      }
-    });
     els.engineActionWrap.appendChild(btn);
   }
 
@@ -346,9 +335,24 @@
   window.lyricsAPI.onStateUpdate(renderState);
   window.lyricsAPI.onEngineProgress((info) => {
     if (!info) return;
-    if (info.statusText) els.engineStatusText.textContent = info.statusText;
-    if (info.subText) els.engineSubText.textContent = info.subText;
+    if (info.done) {
+      engineProgress = null;
+      engineError = info.ok ? '' : (info.message || tr('dlgNetworkErrDetail'));
+      // 先用已知結果立刻更新畫面，再向主程序確認實際狀態（確認要跑幾個指令，會慢幾秒）
+      renderEngineStatus({ ...(latestEngineStatus || {}), ready: Boolean(info.ok), installing: false });
+      refreshEngineStatus();
+      return;
+    }
+    if (info.key) {
+      engineProgress = { key: info.key, vars: info.vars || null };
+      renderEngineStatus({ ...(latestEngineStatus || {}), ready: false, installing: true });
+    }
   });
+
+  // 視窗高度跟著內容走：收合時小小一塊，展開「更多設定」才變高
+  new ResizeObserver(() => {
+    window.lyricsAPI.fitWelcomeHeight(Math.ceil(document.body.getBoundingClientRect().height));
+  }).observe(document.body);
 
   window.lyricsAPI.requestInitialState().then((initial) => {
     if (initial) renderState(initial);

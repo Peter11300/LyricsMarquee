@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { parseTrackMetadata, isLikelyNonMusic } = require('../src/main/trackParser');
+const { parseTrackMetadata, isLikelyNonMusic, stripNoise } = require('../src/main/trackParser');
 const { LyricsService, parseLRC, findActiveLineIndex, scoreCandidate, toTraditional, toSimplified } = require('../src/main/lyricsService');
 const { MvSyncService, buildRegionsFromChunks, mapMvElapsedToSongTime, computeTitleOverlap } = require('../src/main/mvSyncService');
 const { isNewerVersion, pickInstallerAsset } = require('../src/main/updateService');
@@ -260,4 +260,225 @@ test('i18n detects system locale and formats placeholders accurately', () => {
   assert.equal(resolveLanguage('ja', 'zh-TW'), 'ja');
   assert.equal(resolveLanguage('auto', 'en-GB'), 'en');
   assert.equal(t('en', 'trayCheckUpdate', { version: '1.2.0' }), 'Check for Updates (v1.2.0)');
+});
+
+test('settings window only references i18n keys that exist, and every toggle explains both on and off', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+  const html = read('src/renderer/welcome.html');
+  const used = new Set([
+    ...[...html.matchAll(/data-i18n="(\w+)"/g)].map((m) => m[1]),
+    ...[...read('src/renderer/welcome.js').matchAll(/\btr\(\s*'(\w+)'/g)].map((m) => m[1]),
+    ...[...read('src/main/mvSyncService.js').matchAll(/onProgress\(\{ key: '(\w+)'/g)].map((m) => m[1])
+  ]);
+  assert.ok(used.size > 30, 'expected to find i18n keys in the settings window');
+  for (const key of used) {
+    assert.ok(key in MESSAGES['zh-TW'], `settings window uses missing i18n key: ${key}`);
+  }
+  const toggles = [...html.matchAll(/data-i18n="(toggle\w+)Title"/g)].map((m) => m[1]);
+  assert.equal(toggles.length, (html.match(/<input[^>]*type="checkbox"/g) || []).length);
+  for (const name of toggles) {
+    assert.ok(html.includes(`data-i18n="${name}On"`), `${name} is missing its "when on" explanation`);
+    assert.ok(html.includes(`data-i18n="${name}Off"`), `${name} is missing its "when off" explanation`);
+  }
+});
+
+test('parseTrackMetadata treats 『lyric quote』 after "Artist - Song" as a quote, not the song title (lyric-video channels)', () => {
+  const res = parseTrackMetadata(
+    '陳粒 - 果實『一個一個拼湊簡單的詞語 一秒一秒穿過混亂的世紀』【動態歌詞】',
+    'Music in the Air'
+  );
+  assert.equal(res.artist, '陳粒');
+  assert.equal(res.title, '果實');
+});
+
+test('stripNoise removes CJK-only noise tags in brackets, so they are never mistaken for the song title', () => {
+  assert.equal(stripNoise('果實【動態歌詞】'), '果實');
+  assert.equal(stripNoise('果實（官方完整版）'), '果實');
+  const res = parseTrackMetadata('果實【動態歌詞】', '陳粒');
+  assert.equal(res.artist, '陳粒');
+  assert.equal(res.title, '果實');
+});
+
+test('parseTrackMetadata still trusts 《》 as the song title even when a dash precedes it', () => {
+  const res = parseTrackMetadata('杰威爾音樂 - 周杰倫《晴天》Official MV');
+  assert.equal(res.title, '晴天');
+});
+
+// --- Fallback providers for synced lyrics (fixture lines are made up, not real lyrics) ---
+const { stripCreditLines } = require('../src/main/lyricsProviders');
+
+const FALLBACK_FIXTURE_LRC = [
+  '[00:00.00]果实 - 陈粒',
+  '[00:00.50] 作词 : 某人',
+  '[00:01.00]制作人/编曲Produced &Music Arranged by：某人',
+  '[00:04.50]第一句歌词',
+  '[00:07.98]第二句歌词',
+  '[00:11.49]他说：第三句歌词',
+  '[00:13.26]第四句歌词',
+  '[00:18.60]第五句歌词',
+  '[04:21.14]混音制作Mixed by：某人',
+  '[04:21.38] OP/SP/出品 : 某公司',
+  '[04:21.62] ©️版权所有 未经许可请勿使用'
+].join('\n');
+
+const EXPECTED_FALLBACK_LINES = [
+  [4.5, '第一句歌詞'], [7.98, '第二句歌詞'], [11.49, '他說：第三句歌詞'], [13.26, '第四句歌詞'], [18.6, '第五句歌詞']
+];
+
+function makePlainOnlyLrclibService() {
+  const svc = new LyricsService();
+  svc._fetchJson = async (url) => (url.includes('/get?')
+    ? { trackName: '果实', artistName: '陈粒', duration: 262, plainLyrics: '纯文字一\n纯文字二', syncedLyrics: null }
+    : []);
+  return svc;
+}
+
+// Fake network: `routes` maps a host substring to a handler; any other provider answers "nothing found".
+function stubFallbackNetwork(svc, routes) {
+  const calls = [];
+  svc._fetchFallbackJson = async (url) => {
+    calls.push(url);
+    for (const [host, handler] of Object.entries(routes)) {
+      if (url.includes(host)) return handler(url);
+    }
+    return {};
+  };
+  return calls;
+}
+
+const QUERY_TRACK = { title: '果實', artist: '陳粒', duration: 265, alternates: [] };
+
+test('stripCreditLines drops credit runs at both ends but keeps a mid-song lyric line containing a colon', () => {
+  const kept = stripCreditLines(FALLBACK_FIXTURE_LRC, '果实').split('\n');
+  assert.equal(kept.length, 5);
+  assert.equal(kept[0], '[00:04.50]第一句歌词');
+  assert.equal(kept[2], '[00:11.49]他说：第三句歌词');
+  assert.equal(kept[4], '[00:18.60]第五句歌词');
+});
+
+test('LyricsService falls back to NetEase synced lyrics when LRCLIB only has plain lyrics', async () => {
+  const svc = makePlainOnlyLrclibService();
+  const calls = stubFallbackNetwork(svc, {
+    'music.163.com': (url) => (url.includes('/search/get')
+      ? { result: { songs: [
+        { id: 9, name: '果实', artists: [{ name: '别的歌手' }], duration: 262000 },
+        { id: 7, name: '果实', artists: [{ name: '陈粒' }], duration: 262000 }
+      ] } }
+      : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
+  });
+  const res = await svc.fetchLyrics(QUERY_TRACK);
+  assert.equal(res.hasSynced, true);
+  assert.ok(calls[1].includes('id=7'), `should fetch lyrics of the artist-matching song, got ${calls[1]}`);
+  assert.equal(calls.length, 2, 'must stop at the first provider that answers');
+  assert.deepEqual(res.syncedLines.map((l) => [l.time, l.text]), EXPECTED_FALLBACK_LINES,
+    'credit lines must be dropped and text converted to Traditional');
+});
+
+test('LyricsService moves on to QQ Music when NetEase fails', async () => {
+  const svc = makePlainOnlyLrclibService();
+  const calls = stubFallbackNetwork(svc, {
+    'music.163.com': () => { throw new Error('HTTP 500'); },
+    'c.y.qq.com': (url) => (url.includes('smartbox')
+      ? { data: { song: { itemlist: [{ mid: 'abc123', name: '果实', singer: '陈粒' }] } } }
+      : { retcode: 0, lyric: FALLBACK_FIXTURE_LRC })
+  });
+  const res = await svc.fetchLyrics(QUERY_TRACK);
+  assert.equal(res.hasSynced, true);
+  assert.ok(calls.some((u) => u.includes('songmid=abc123')), 'should fetch QQ lyrics by songmid');
+  assert.deepEqual(res.syncedLines.map((l) => [l.time, l.text]), EXPECTED_FALLBACK_LINES);
+});
+
+test('LyricsService rejects fallback lyrics from another artist or longer than the track, and keeps LRCLIB plain lyrics', async () => {
+  const wrongArtist = makePlainOnlyLrclibService();
+  const wrongCalls = stubFallbackNetwork(wrongArtist, {
+    'music.163.com': (url) => (url.includes('/search/get')
+      ? { result: { songs: [{ id: 9, name: '果实', artists: [{ name: '别的歌手' }], duration: 262000 }] } }
+      : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
+  });
+  const a = await wrongArtist.fetchLyrics(QUERY_TRACK);
+  assert.equal(a.hasSynced, false);
+  assert.equal(a.hasPlain, true);
+  assert.ok(!wrongCalls.some((u) => u.includes('/song/lyric')), 'must not take synced lyrics from a different artist');
+
+  // Same title and artist, but the lyric timeline runs far past the end of a 100 s track: a different recording.
+  const tooLong = makePlainOnlyLrclibService();
+  stubFallbackNetwork(tooLong, {
+    'c.y.qq.com': (url) => (url.includes('smartbox')
+      ? { data: { song: { itemlist: [{ mid: 'abc123', name: '果实', singer: '陈粒' }] } } }
+      : { retcode: 0, lyric: '[00:10.00]甲\n[00:50.00]乙\n[01:30.00]丙\n[02:10.00]丁\n[02:50.00]戊\n[03:30.00]己' })
+  });
+  const b = await tooLong.fetchLyrics({ ...QUERY_TRACK, duration: 100 });
+  assert.equal(b.hasSynced, false);
+  assert.equal(b.hasPlain, true);
+
+  const broken = makePlainOnlyLrclibService();
+  stubFallbackNetwork(broken, { 'music.163.com': () => { throw new Error('HTTP 500'); }, 'c.y.qq.com': () => { throw new Error('HTTP 500'); } });
+  const c = await broken.fetchLyrics(QUERY_TRACK);
+  assert.equal(c.hasSynced, false);
+  assert.equal(c.hasPlain, true);
+});
+
+test('LyricsService does not call any fallback provider when LRCLIB already has synced lyrics', async () => {
+  const svc = new LyricsService();
+  // /get misses, /search finds the synced record: exercises the same code path that decides on the fallback
+  svc._fetchJson = async (url) => (url.includes('/get?')
+    ? null
+    : [{ trackName: '果实', artistName: '陈粒', duration: 262, syncedLyrics: '[00:01.00]甲\n[00:02.00]乙' }]);
+  const calls = stubFallbackNetwork(svc, {});
+  const res = await svc.fetchLyrics(QUERY_TRACK);
+  assert.equal(res.hasSynced, true);
+  assert.equal(calls.length, 0);
+});
+
+// --- Lyrics bar width (pulled by the side handles) ---
+const { resizeFromEdge, clampOverlayWidth, MIN_OVERLAY_WIDTH } = require('../src/main/overlayGeometry');
+
+test('resizeFromEdge moves only the pulled side for a custom-dragged bar', () => {
+  const bounds = { x: 500, width: 1000 }; // right edge at 1500
+  const opts = { keepCentered: false, areaWidth: 2560 };
+  assert.deepEqual(resizeFromEdge(bounds, 'right', 1300, opts), { x: 500, width: 800 });
+  assert.deepEqual(resizeFromEdge(bounds, 'left', 700, opts), { x: 700, width: 800 }, 'right edge must stay at 1500');
+  // Pulled past the right edge: the width stops at the minimum and the right edge still must not move
+  assert.deepEqual(resizeFromEdge(bounds, 'left', 1600, opts), { x: 1500 - MIN_OVERLAY_WIDTH, width: MIN_OVERLAY_WIDTH });
+  assert.deepEqual(resizeFromEdge(bounds, 'right', 100, opts), { x: 500, width: MIN_OVERLAY_WIDTH });
+});
+
+test('resizeFromEdge keeps a preset-position bar centred and clamps to min / screen width', () => {
+  const bounds = { x: 500, width: 1000 }; // centre at 1000
+  const opts = { keepCentered: true, areaWidth: 2560 };
+  assert.deepEqual(resizeFromEdge(bounds, 'right', 1400, opts), { x: 600, width: 800 });
+  assert.deepEqual(resizeFromEdge(bounds, 'left', 400, opts), { x: 400, width: 1200 });
+  // Pulled past the other side / far outside the screen: never narrower than the minimum, never wider than the screen
+  assert.equal(resizeFromEdge(bounds, 'right', 1001, opts).width, MIN_OVERLAY_WIDTH);
+  assert.equal(resizeFromEdge(bounds, 'left', 1600, { keepCentered: false, areaWidth: 2560 }).width, MIN_OVERLAY_WIDTH);
+  assert.equal(resizeFromEdge(bounds, 'right', 99999, { keepCentered: false, areaWidth: 1920 }).width, 1920);
+  assert.equal(clampOverlayWidth(Number('800.4'), 1920), 800);
+});
+
+// --- Manual search lock ---
+const { manualLockReleased } = require('../src/main/trackParser');
+
+test('manual search lock is kept for the same song or silence, and released when another song starts', () => {
+  assert.equal(manualLockReleased('陳粒::果實', '陳粒::果實'), false, 'same song keeps the manual lyrics');
+  assert.equal(manualLockReleased('陳粒::果實', ''), false, 'paused / nothing detected keeps the manual lyrics');
+  assert.equal(manualLockReleased('陳粒::果實', '周杰倫::晴天'), true, 'a different song goes back to automatic detection');
+  assert.equal(manualLockReleased('', '周杰倫::晴天'), true, 'searched with nothing playing: the first detected song takes over');
+  assert.equal(manualLockReleased('', ''), false);
+});
+
+// --- Every text key the app asks for must exist (a missing key shows the raw key name or an English fallback) ---
+test('every i18n key used by the main process and the windows exists in all languages', () => {
+  const read = (rel) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', rel), 'utf8');
+  const keysIn = (rel, pattern) => [...read(rel).matchAll(pattern)].map((m) => m[1]);
+  const used = [...new Set([
+    ...keysIn('main/index.js', /this\._t\('([A-Za-z0-9_]+)'/g),
+    ...['renderer/marquee.js', 'renderer/welcome.js', 'renderer/search.js'].flatMap((rel) => keysIn(rel, /\btr\('([A-Za-z0-9_]+)'/g))
+  ])];
+  assert.ok(used.length > 80, `expected to find many keys, found ${used.length}`);
+  for (const lang of ['zh-TW', 'zh-CN', 'en', 'ja']) {
+    const missing = used.filter((key) => typeof MESSAGES[lang][key] !== 'string' || MESSAGES[lang][key] === '');
+    assert.deepEqual(missing, [], `${lang} is missing keys used by the app`);
+  }
 });

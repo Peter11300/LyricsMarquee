@@ -45,10 +45,47 @@ html, body {
   outline-offset: -2px;
 }
 
+/* Width handles: only while unlocked, never for the full-width style or full-screen lyrics */
+.resize-handle {
+  display: none;
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  width: 18px;
+  z-index: 21;
+  -webkit-app-region: no-drag;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.resize-left { left: 0; }
+.resize-right { right: 0; }
+
+.marquee-shell.unlocked .resize-handle { display: block; }
+.marquee-shell.style-fullWidthBar .resize-handle,
+.marquee-shell.is-fullscreen .resize-handle { display: none; }
+
+.resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 44px;
+  max-height: 70%;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px rgba(5, 46, 22, 0.75);
+  transition: transform 0.12s ease;
+}
+
+.resize-handle:hover::after { transform: translate(-50%, -50%) scaleX(1.5); }
+
 .drag-banner {
   position: absolute;
   top: 2px;
-  right: 14px;
+  right: 26px;
   z-index: 20;
   display: flex;
   align-items: center;

@@ -52,6 +52,27 @@
     window.lyricsAPI.lockPosition();
   });
 
+  // Pull either side handle to change the width. Pointer capture keeps the moves coming even when the
+  // cursor leaves the (shrinking) window; the main process reads the real cursor position itself.
+  for (const handle of document.querySelectorAll('.resize-handle')) {
+    const finish = (e) => {
+      if (!handle.hasPointerCapture(e.pointerId)) return;
+      handle.releasePointerCapture(e.pointerId);
+      window.lyricsAPI.endOverlayResize();
+    };
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      handle.setPointerCapture(e.pointerId);
+      window.lyricsAPI.startOverlayResize(handle.dataset.edge);
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (handle.hasPointerCapture(e.pointerId)) window.lyricsAPI.moveOverlayResize();
+    });
+    handle.addEventListener('pointerup', finish);
+    handle.addEventListener('pointercancel', finish);
+    handle.addEventListener('dblclick', () => window.lyricsAPI.resetOverlayWidth());
+  }
+
   window.addEventListener('resize', () => {
     if (multiLineModeKind === 'synced') {
       requestAnimationFrame(() => updateMultiLineActive(multiActiveIndex, true));
@@ -326,7 +347,11 @@
       const subParts = [];
       if (track.artist) subParts.push(track.artist);
       if (track.source) subParts.push(track.source);
-      els.trackSub.textContent = subParts.join(' · ') || tr('playingLabel', 'Playing');
+      // Say why the lyrics are not following the music instead of leaving the user guessing
+      const syncNote = lyricsStatus === 'plain'
+        ? tr('notePlainLyrics', 'Plain lyrics · not time-synced')
+        : (lyricsStatus === 'synced' && !track.hasAccurateTimestamp ? tr('noteNoTimeline', 'No timeline · scrolling all lyrics') : '');
+      els.trackSub.textContent = syncNote || subParts.join(' · ') || tr('playingLabel', 'Playing');
       els.eqIcon.classList.toggle('paused', !track.isPlaying);
     }
 

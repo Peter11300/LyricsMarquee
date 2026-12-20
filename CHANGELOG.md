@@ -2,6 +2,21 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [1.3.0] - 2026-12-20
+### Added
+- **Synced-lyrics fallback sources**: when LRCLIB has no time-synced version (common for Mandarin songs), NetEase Cloud Music and QQ Music are queried in turn; production-credit lines are stripped and results are checked against the track's artist and length.
+- **Adjustable lyrics bar width**: while unlocked, pull either side handle to resize (double-click a handle to return to automatic width); the width is remembered.
+
+### Changed
+- **Simpler first run**: one screen with a single "Start" button; every other option is folded under "More settings" and each switch states what happens when it is on and off.
+- **"Lyrics not found" is now shown for a few seconds** before the bar hides itself, and the track badge says so when lyrics are plain text or the player gives no playback position (instead of silently scrolling the whole song).
+- **Manual search no longer stays locked forever**: the manually found lyrics apply to the current song and automatic detection resumes with the next one.
+- **Shorter tray menu**: everyday actions on top, all appearance / behaviour options under "More Options"; the two overlapping auto-hide switches are merged into the same single switch the settings window uses.
+- **MV sync components install automatically** in the background on Windows (retried on later launches if the download fails) instead of being an optional button.
+
+### Fixed
+- Titles such as `Artist - Song『lyric quote』【動態歌詞】` were parsed as the song "動態歌詞", so no lyrics were found.
+
 ## [1.2.0] - 2026-12-17
 ### Added
 - **Auto-Updater**: Automatic background update checks against GitHub Releases (startup + every 6 hours) and manual check button; 1-click download & upgrade on Windows (PE verification + auto-relaunch) and architecture-matched `.dmg` download on macOS.

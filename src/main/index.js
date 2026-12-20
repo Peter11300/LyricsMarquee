@@ -19,8 +19,9 @@ const fs = require('fs');
 const { MediaMonitor } = require('./mediaMonitor');
 const { LyricsService } = require('./lyricsService');
 const { MvSyncService } = require('./mvSyncService');
+const { clampOverlayWidth, resizeFromEdge } = require('./overlayGeometry');
 const { UpdateService } = require('./updateService');
-const { parseTrackMetadata, isLikelyNonMusic } = require('./trackParser');
+const { parseTrackMetadata, isLikelyNonMusic, manualLockReleased } = require('./trackParser');
 const { createTrayIconPng } = require('./trayIcon');
 const { SUPPORTED_LANGUAGES, resolveLanguage, getBundle, t } = require('../shared/i18n');
 
@@ -29,6 +30,9 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 }
+
+const ENGINE_AUTO_INSTALL_MAX_TRIES = 3;
+const NOT_FOUND_NOTICE_MS = 4000; // how long "lyrics not found" stays up before the bar hides itself
 
 const DEFAULT_SETTINGS = {
   language: 'auto',               // 'auto' | 'zh-TW' | 'zh-CN' | 'en' | 'ja'
@@ -51,9 +55,11 @@ const DEFAULT_SETTINGS = {
   autoCheckUpdates: true,
   dismissedUpdateVersion: '',
   hasSeenWelcome: false,
+  engineAutoInstallTries: 0,      // background installs of the MV sync components attempted so far
   ignoredSources: [],
   lyricOffsetSec: 0,
-  customBounds: null              // { x, y }
+  customBounds: null,             // { x, y }
+  customWidth: null               // lyrics bar width set by pulling its side handles; null = automatic
 };
 
 const KNOWN_SOURCES = ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Music', 'Safari', 'Arc', 'Brave'];
@@ -65,6 +71,7 @@ class LyricsMarqueeApp {
     this.settings = this._loadSettings();
     this.trackOffsets = this._loadTrackOffsets();
     this.isUnlockedForDrag = false;
+    this.overlayResize = null; // { edge, offset } while a side handle is being pulled
 
     this.overlayWindow = null;
     this.searchWindow = null;
@@ -88,6 +95,9 @@ class LyricsMarqueeApp {
 
     this.currentTrack = null;
     this.manualTrack = null;
+    this.manualLockedKey = ''; // identity of the song that was playing when the user searched manually
+    this.notFoundNoticeUntil = 0;
+    this.notFoundNoticeTimer = null;
     this.currentTrackKey = '';
     this.lyricsStatus = 'idle'; // 'idle' | 'searching' | 'synced' | 'plain' | 'instrumental' | 'notFound'
     this.lyricsData = null;
@@ -95,6 +105,7 @@ class LyricsMarqueeApp {
     this.mvSyncStatus = 'none'; // 'none' | 'analyzing' | 'active'
     this.mvSyncMap = null;
     this.activeMvSyncController = null;
+    this.engineInstallPromise = null;
     this.updateInfo = null;
     this.isDownloadingUpdate = false;
     this.updateStartupTimer = null;
@@ -196,7 +207,21 @@ class LyricsMarqueeApp {
     if (!this.settings.hasSeenWelcome) {
       this.settings.hasSeenWelcome = true;
       this._saveSettings();
-      this._openWelcomeWindow();
+      this._openWelcomeWindow({ firstRun: true });
+    }
+
+    // MV 對時元件是核心功能，不再讓使用者自己決定裝不裝：Windows 首次啟動（含舊版升級後第一次）自動在背景安裝。
+    // ponytail: 只自動嘗試一次；失敗後由設定中心的「重試安裝」處理，要自動重試時再加退避。
+    // The MV sync components are not optional: fetch them in the background. A failed download
+    // (offline, blocked network) is retried on the next launches, a few times at most.
+    const engineTries = Number(this.settings.engineAutoInstallTries) || 0;
+    if (process.platform === 'win32' && engineTries < ENGINE_AUTO_INSTALL_MAX_TRIES) {
+      this.mvSyncService.checkAudioEngineStatus().then((status) => {
+        if (status.ready) return;
+        this.settings.engineAutoInstallTries = engineTries + 1;
+        this._saveSettings();
+        this._installAudioEngine();
+      }).catch(() => {});
     }
 
     // Automatic background update checks (6s after startup, then every 6 hours)
@@ -411,11 +436,14 @@ class LyricsMarqueeApp {
       height = Math.min(area.height - 24, headerHeight + verticalPad + lineCount * lineStep);
     }
 
+    const customWidth = Number(this.settings.customWidth);
     const width = isFullWidth
       ? area.width
-      : lineCount >= 3
-        ? Math.min(Math.round(area.width * 0.76), 1080)
-        : Math.min(Math.round(area.width * 0.72), 980);
+      : customWidth > 0
+        ? clampOverlayWidth(customWidth, area.width)
+        : lineCount >= 3
+          ? Math.min(Math.round(area.width * 0.76), 1080)
+          : Math.min(Math.round(area.width * 0.72), 980);
 
     let x = Math.round(area.x + (area.width - width) / 2);
     let y;
@@ -475,7 +503,7 @@ class LyricsMarqueeApp {
     this.overlayWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
     this.overlayWindow.on('moved', () => {
-      if (!this.isUnlockedForDrag || !this.overlayWindow) return;
+      if (!this.isUnlockedForDrag || !this.overlayWindow || this.overlayResize) return;
       const [x, y] = this.overlayWindow.getPosition();
       this.settings.position = 'custom';
       this.settings.customBounds = { x, y };
@@ -632,6 +660,14 @@ class LyricsMarqueeApp {
     if (this.settings.hideWhenNotFound && !this.manualTrack) {
       if (this.lyricsStatus === 'notFound' || this.lyricsStatus === 'idle') {
         this._clearPauseHideTimer();
+        // Tell the user once that nothing was found, then get out of the way
+        if (this.lyricsStatus === 'notFound' && Date.now() < this.notFoundNoticeUntil) {
+          if (!this.overlayWindow.isVisible()) {
+            this.overlayWindow.showInactive();
+            this._applyOverlayBehavior(true);
+          }
+          return;
+        }
         if (this.overlayWindow.isVisible()) {
           this.overlayWindow.hide();
         }
@@ -649,6 +685,23 @@ class LyricsMarqueeApp {
       this.overlayWindow.showInactive();
       this._applyOverlayBehavior(true);
     }
+  }
+
+  _clearNotFoundNotice() {
+    this.notFoundNoticeUntil = 0;
+    if (this.notFoundNoticeTimer) {
+      clearTimeout(this.notFoundNoticeTimer);
+      this.notFoundNoticeTimer = null;
+    }
+  }
+
+  _startNotFoundNotice() {
+    this._clearNotFoundNotice();
+    this.notFoundNoticeUntil = Date.now() + NOT_FOUND_NOTICE_MS;
+    this.notFoundNoticeTimer = setTimeout(() => {
+      this.notFoundNoticeTimer = null;
+      this._updateVisibility();
+    }, NOT_FOUND_NOTICE_MS + 50);
   }
 
   _clearPauseHideTimer() {
@@ -756,77 +809,17 @@ class LyricsMarqueeApp {
       },
       { type: 'separator' },
       {
-        label: this._t('trayVisibleLines', { value: linesValStr }),
-        submenu: [
-          { label: this._t('lineOpt1'), type: 'radio', checked: s.visibleLines === 1, click: () => this._updateSetting('visibleLines', 1, true) },
-          { label: this._t('lineOpt2'), type: 'radio', checked: s.visibleLines === 2, click: () => this._updateSetting('visibleLines', 2, true) },
-          { label: this._t('lineOpt3'), type: 'radio', checked: s.visibleLines === 3, click: () => this._updateSetting('visibleLines', 3, true) },
-          { label: this._t('lineOpt5'), type: 'radio', checked: s.visibleLines === 5 || !s.visibleLines, click: () => this._updateSetting('visibleLines', 5, true) },
-          { label: this._t('lineOpt7'), type: 'radio', checked: s.visibleLines === 7, click: () => this._updateSetting('visibleLines', 7, true) },
-          { label: this._t('lineOpt11'), type: 'radio', checked: s.visibleLines === 11, click: () => this._updateSetting('visibleLines', 11, true) },
-          { type: 'separator' },
-          { label: this._t('lineOptFullscreen'), type: 'radio', checked: s.visibleLines === 'fullscreen', click: () => this._updateSetting('visibleLines', 'fullscreen', true) }
-        ]
+        label: this._t('trayManualSearch'),
+        click: () => this._openSearchWindow()
       },
+      ...(this.manualTrack ? [{
+        label: this._t('trayClearManual'),
+        click: () => this._clearManualOverride()
+      }] : []),
       {
-        label: this._t('trayDisplayMode'),
-        submenu: [
-          {
-            label: this._t('modeSynced'),
-            type: 'radio',
-            checked: s.displayMode === 'synced',
-            click: () => this._updateSetting('displayMode', 'synced')
-          },
-          {
-            label: this._t('modeTicker'),
-            type: 'radio',
-            checked: s.displayMode === 'continuousTicker',
-            click: () => this._updateSetting('displayMode', 'continuousTicker')
-          }
-        ]
-      },
-      {
-        label: this._t('trayVisualStyle'),
-        submenu: [
-          { label: this._t('styleFrosted'), type: 'radio', checked: s.visualStyle === 'frostedPill', click: () => this._updateSetting('visualStyle', 'frostedPill', true) },
-          { label: this._t('styleFullWidth'), type: 'radio', checked: s.visualStyle === 'fullWidthBar', click: () => this._updateSetting('visualStyle', 'fullWidthBar', true) },
-          { label: this._t('styleTransparent'), type: 'radio', checked: s.visualStyle === 'transparentText', click: () => this._updateSetting('visualStyle', 'transparentText', true) }
-        ]
-      },
-      {
-        label: this._t('trayPosition'),
-        submenu: [
-          { label: this._t('posBottom'), type: 'radio', checked: s.position === 'bottom', click: () => this._updateSetting('position', 'bottom', true) },
-          { label: this._t('posCenter'), type: 'radio', checked: s.position === 'center', click: () => this._updateSetting('position', 'center', true) },
-          { label: this._t('posTop'), type: 'radio', checked: s.position === 'top', click: () => this._updateSetting('position', 'top', true) },
-          { label: this._t('posCustom'), type: 'radio', enabled: Boolean(s.customBounds), checked: s.position === 'custom', click: () => this._updateSetting('position', 'custom', true) }
-        ]
-      },
-      {
-        label: this._t('trayFontSize'),
-        submenu: [
-          { label: this._t('fontSmall'), type: 'radio', checked: s.fontSize === 17, click: () => this._updateSetting('fontSize', 17, true) },
-          { label: this._t('fontMedium'), type: 'radio', checked: s.fontSize === 21, click: () => this._updateSetting('fontSize', 21, true) },
-          { label: this._t('fontLarge'), type: 'radio', checked: s.fontSize === 26, click: () => this._updateSetting('fontSize', 26, true) },
-          { label: this._t('fontXLarge'), type: 'radio', checked: s.fontSize === 32, click: () => this._updateSetting('fontSize', 32, true) },
-          { label: this._t('fontHuge'), type: 'radio', checked: s.fontSize === 40, click: () => this._updateSetting('fontSize', 40, true) }
-        ]
-      },
-      {
-        label: this._t('trayOpacity'),
-        submenu: [
-          { label: this._t('opacityLight'), type: 'radio', checked: s.opacity === 0.55, click: () => this._updateSetting('opacity', 0.55) },
-          { label: this._t('opacityMedium'), type: 'radio', checked: s.opacity === 0.84, click: () => this._updateSetting('opacity', 0.84) },
-          { label: this._t('opacityHigh'), type: 'radio', checked: s.opacity === 0.95, click: () => this._updateSetting('opacity', 0.95) }
-        ]
-      },
-      {
-        label: this._t('traySpeed'),
-        submenu: [
-          { label: this._t('speedSlow'), type: 'radio', checked: s.marqueeSpeed === 'slow', click: () => this._updateSetting('marqueeSpeed', 'slow') },
-          { label: this._t('speedMedium'), type: 'radio', checked: s.marqueeSpeed === 'medium', click: () => this._updateSetting('marqueeSpeed', 'medium') },
-          { label: this._t('speedFast'), type: 'radio', checked: s.marqueeSpeed === 'fast', click: () => this._updateSetting('marqueeSpeed', 'fast') }
-        ]
+        label: this._t('trayRefetch'),
+        enabled: Boolean(this._getEffectiveTrack()),
+        click: () => this._refetchCurrentLyrics(true)
       },
       {
         label: this._t('trayOffset', { offset: offsetStr }),
@@ -841,151 +834,200 @@ class LyricsMarqueeApp {
       },
       { type: 'separator' },
       {
-        label: this._t('trayPreferences'),
+        label: this._t('trayMore'),
         submenu: [
           {
-            label: this._t('prefTraditional'),
-            type: 'checkbox',
-            checked: s.convertTraditional,
-            click: () => {
-              this._updateSetting('convertTraditional', !s.convertTraditional);
-              this._refetchCurrentLyrics(false);
-            }
+            label: this._t('trayVisibleLines', { value: linesValStr }),
+            submenu: [
+              { label: this._t('lineOpt1'), type: 'radio', checked: s.visibleLines === 1, click: () => this._updateSetting('visibleLines', 1, true) },
+              { label: this._t('lineOpt2'), type: 'radio', checked: s.visibleLines === 2, click: () => this._updateSetting('visibleLines', 2, true) },
+              { label: this._t('lineOpt3'), type: 'radio', checked: s.visibleLines === 3, click: () => this._updateSetting('visibleLines', 3, true) },
+              { label: this._t('lineOpt5'), type: 'radio', checked: s.visibleLines === 5 || !s.visibleLines, click: () => this._updateSetting('visibleLines', 5, true) },
+              { label: this._t('lineOpt7'), type: 'radio', checked: s.visibleLines === 7, click: () => this._updateSetting('visibleLines', 7, true) },
+              { label: this._t('lineOpt11'), type: 'radio', checked: s.visibleLines === 11, click: () => this._updateSetting('visibleLines', 11, true) },
+              { type: 'separator' },
+              { label: this._t('lineOptFullscreen'), type: 'radio', checked: s.visibleLines === 'fullscreen', click: () => this._updateSetting('visibleLines', 'fullscreen', true) }
+            ]
           },
           {
-            label: this._t('prefTrackBadge'),
-            type: 'checkbox',
-            checked: s.showTrackBadge,
-            click: () => this._updateSetting('showTrackBadge', !s.showTrackBadge, true)
-          },
-          {
-            label: this._t('prefNextLine'),
-            type: 'checkbox',
-            checked: s.showNextLine,
-            click: () => this._updateSetting('showNextLine', !s.showNextLine)
-          },
-          {
-            label: this._t('prefHidePaused'),
-            type: 'checkbox',
-            checked: s.hideWhenPaused,
-            click: () => {
-              this._updateSetting('hideWhenPaused', !s.hideWhenPaused);
-              this._updateVisibility();
-            }
-          },
-          {
-            label: this._t('prefHideNotFound'),
-            type: 'checkbox',
-            checked: s.hideWhenNotFound,
-            click: () => {
-              this._updateSetting('hideWhenNotFound', !s.hideWhenNotFound);
-              this._updateVisibility();
-            }
-          },
-          {
-            label: this._t('prefFilterNonMusic'),
-            type: 'checkbox',
-            checked: s.filterNonMusic,
-            click: () => {
-              this._updateSetting('filterNonMusic', !s.filterNonMusic);
-              this.currentTrackKey = '';
-              this.skippedReason = null;
-              if (this.currentTrack && !this.manualTrack) {
-                this._handleDetectedTrack(this.currentTrack);
+            label: this._t('trayDisplayMode'),
+            submenu: [
+              {
+                label: this._t('modeSynced'),
+                type: 'radio',
+                checked: s.displayMode === 'synced',
+                click: () => this._updateSetting('displayMode', 'synced')
+              },
+              {
+                label: this._t('modeTicker'),
+                type: 'radio',
+                checked: s.displayMode === 'continuousTicker',
+                click: () => this._updateSetting('displayMode', 'continuousTicker')
               }
-            }
+            ]
           },
           {
-            label: this._t('prefHideFullscreen'),
-            type: 'checkbox',
-            checked: s.hideWhenFullscreen,
-            click: () => {
-              this._updateSetting('hideWhenFullscreen', !s.hideWhenFullscreen);
-              this._updateVisibility();
-            }
+            label: this._t('trayVisualStyle'),
+            submenu: [
+              { label: this._t('styleFrosted'), type: 'radio', checked: s.visualStyle === 'frostedPill', click: () => this._updateSetting('visualStyle', 'frostedPill', true) },
+              { label: this._t('styleFullWidth'), type: 'radio', checked: s.visualStyle === 'fullWidthBar', click: () => this._updateSetting('visualStyle', 'fullWidthBar', true) },
+              { label: this._t('styleTransparent'), type: 'radio', checked: s.visualStyle === 'transparentText', click: () => this._updateSetting('visualStyle', 'transparentText', true) }
+            ]
           },
           {
-            label: this._t('prefAutoMvSync'),
-            type: 'checkbox',
-            checked: s.autoMvSync,
-            click: () => {
-              this._updateSetting('autoMvSync', !s.autoMvSync);
-              if (this.settings.autoMvSync && this.currentTrack && this.lyricsData?.hasSynced && !this.manualTrack) {
-                this._resolveMvSync(this.currentTrack, this.lyricsData, false);
-              } else if (!this.settings.autoMvSync) {
-                this._cancelMvSync();
-                this._rebuildTrayMenu();
-                this._broadcastState();
-              }
-            }
+            label: this._t('trayPosition'),
+            submenu: [
+              { label: this._t('posBottom'), type: 'radio', checked: s.position === 'bottom', click: () => this._updateSetting('position', 'bottom', true) },
+              { label: this._t('posCenter'), type: 'radio', checked: s.position === 'center', click: () => this._updateSetting('position', 'center', true) },
+              { label: this._t('posTop'), type: 'radio', checked: s.position === 'top', click: () => this._updateSetting('position', 'top', true) },
+              { label: this._t('posCustom'), type: 'radio', enabled: Boolean(s.customBounds), checked: s.position === 'custom', click: () => this._updateSetting('position', 'custom', true) }
+            ]
+          },
+          {
+            label: this._t('trayFontSize'),
+            submenu: [
+              { label: this._t('fontSmall'), type: 'radio', checked: s.fontSize === 17, click: () => this._updateSetting('fontSize', 17, true) },
+              { label: this._t('fontMedium'), type: 'radio', checked: s.fontSize === 21, click: () => this._updateSetting('fontSize', 21, true) },
+              { label: this._t('fontLarge'), type: 'radio', checked: s.fontSize === 26, click: () => this._updateSetting('fontSize', 26, true) },
+              { label: this._t('fontXLarge'), type: 'radio', checked: s.fontSize === 32, click: () => this._updateSetting('fontSize', 32, true) },
+              { label: this._t('fontHuge'), type: 'radio', checked: s.fontSize === 40, click: () => this._updateSetting('fontSize', 40, true) }
+            ]
+          },
+          {
+            label: this._t('trayOpacity'),
+            submenu: [
+              { label: this._t('opacityLight'), type: 'radio', checked: s.opacity === 0.55, click: () => this._updateSetting('opacity', 0.55) },
+              { label: this._t('opacityMedium'), type: 'radio', checked: s.opacity === 0.84, click: () => this._updateSetting('opacity', 0.84) },
+              { label: this._t('opacityHigh'), type: 'radio', checked: s.opacity === 0.95, click: () => this._updateSetting('opacity', 0.95) }
+            ]
+          },
+          {
+            label: this._t('traySpeed'),
+            submenu: [
+              { label: this._t('speedSlow'), type: 'radio', checked: s.marqueeSpeed === 'slow', click: () => this._updateSetting('marqueeSpeed', 'slow') },
+              { label: this._t('speedMedium'), type: 'radio', checked: s.marqueeSpeed === 'medium', click: () => this._updateSetting('marqueeSpeed', 'medium') },
+              { label: this._t('speedFast'), type: 'radio', checked: s.marqueeSpeed === 'fast', click: () => this._updateSetting('marqueeSpeed', 'fast') }
+            ]
           },
           { type: 'separator' },
           {
-            label: this._t('prefAutoLaunch'),
-            type: 'checkbox',
-            checked: this._getAutoLaunchEnabled(),
-            click: () => this._setAutoLaunchEnabled(!this._getAutoLaunchEnabled())
+            label: this._t('trayPreferences'),
+            submenu: [
+              {
+                label: this._t('prefTraditional'),
+                type: 'checkbox',
+                checked: s.convertTraditional,
+                click: () => {
+                  this._updateSetting('convertTraditional', !s.convertTraditional);
+                  this._refetchCurrentLyrics(false);
+                }
+              },
+              {
+                label: this._t('prefTrackBadge'),
+                type: 'checkbox',
+                checked: s.showTrackBadge,
+                click: () => this._updateSetting('showTrackBadge', !s.showTrackBadge, true)
+              },
+              {
+                label: this._t('prefNextLine'),
+                type: 'checkbox',
+                checked: s.showNextLine,
+                click: () => this._updateSetting('showNextLine', !s.showNextLine)
+              },
+              {
+                label: this._t('prefHidePaused'),
+                type: 'checkbox',
+                checked: s.hideWhenPaused,
+                click: () => {
+                  this._updateSetting('hideWhenPaused', !s.hideWhenPaused);
+                  this._updateVisibility();
+                }
+              },
+              {
+                label: this._t('toggleSmartHideTitle'),
+                type: 'checkbox',
+                checked: Boolean(s.hideWhenNotFound && s.filterNonMusic),
+                click: () => this._setSmartHide(!(s.hideWhenNotFound && s.filterNonMusic))
+              },
+              {
+                label: this._t('prefHideFullscreen'),
+                type: 'checkbox',
+                checked: s.hideWhenFullscreen,
+                click: () => {
+                  this._updateSetting('hideWhenFullscreen', !s.hideWhenFullscreen);
+                  this._updateVisibility();
+                }
+              },
+              {
+                label: this._t('prefAutoMvSync'),
+                type: 'checkbox',
+                checked: s.autoMvSync,
+                click: () => {
+                  this._updateSetting('autoMvSync', !s.autoMvSync);
+                  if (this.settings.autoMvSync && this.currentTrack && this.lyricsData?.hasSynced && !this.manualTrack) {
+                    this._resolveMvSync(this.currentTrack, this.lyricsData, false);
+                  } else if (!this.settings.autoMvSync) {
+                    this._cancelMvSync();
+                    this._rebuildTrayMenu();
+                    this._broadcastState();
+                  }
+                }
+              },
+              { type: 'separator' },
+              {
+                label: this._t('prefAutoLaunch'),
+                type: 'checkbox',
+                checked: this._getAutoLaunchEnabled(),
+                click: () => this._setAutoLaunchEnabled(!this._getAutoLaunchEnabled())
+              },
+              {
+                label: this._t('prefAutoUpdate'),
+                type: 'checkbox',
+                checked: s.autoCheckUpdates,
+                click: () => {
+                  this._updateSetting('autoCheckUpdates', !s.autoCheckUpdates);
+                  this._scheduleUpdateChecks();
+                }
+              }
+            ]
           },
           {
-            label: this._t('prefAutoUpdate'),
-            type: 'checkbox',
-            checked: s.autoCheckUpdates,
-            click: () => {
-              this._updateSetting('autoCheckUpdates', !s.autoCheckUpdates);
-              this._scheduleUpdateChecks();
-            }
+            label: this._t('traySources'),
+            submenu: (() => {
+              const baseSources = process.platform === 'win32'
+                ? ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Music', '系統播放']
+                : KNOWN_SOURCES;
+              const activeSource = this.currentTrack ? this._normalizeSourceKey(this.currentTrack.source) : '';
+              const list = activeSource && !baseSources.includes(activeSource)
+                ? [...baseSources, activeSource]
+                : baseSources;
+              return list.map((src) => ({
+                label: src,
+                type: 'checkbox',
+                checked: !this._isSourceIgnored(src),
+                click: () => this._toggleIgnoredSource(src)
+              }));
+            })()
+          },
+          {
+            label: this._t('trayLanguage'),
+            submenu: [
+              {
+                label: this._t('langAuto'),
+                type: 'radio',
+                checked: !s.language || s.language === 'auto',
+                click: () => this._updateSetting('language', 'auto')
+              },
+              { type: 'separator' },
+              ...SUPPORTED_LANGUAGES.map((l) => ({
+                label: l.label,
+                type: 'radio',
+                checked: s.language === l.code,
+                click: () => this._updateSetting('language', l.code)
+              }))
+            ]
           }
         ]
-      },
-      {
-        label: this._t('traySources'),
-        submenu: (() => {
-          const baseSources = process.platform === 'win32'
-            ? ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Music', '系統播放']
-            : KNOWN_SOURCES;
-          const activeSource = this.currentTrack ? this._normalizeSourceKey(this.currentTrack.source) : '';
-          const list = activeSource && !baseSources.includes(activeSource)
-            ? [...baseSources, activeSource]
-            : baseSources;
-          return list.map((src) => ({
-            label: src,
-            type: 'checkbox',
-            checked: !this._isSourceIgnored(src),
-            click: () => this._toggleIgnoredSource(src)
-          }));
-        })()
-      },
-      {
-        label: this._t('trayLanguage'),
-        submenu: [
-          {
-            label: this._t('langAuto'),
-            type: 'radio',
-            checked: !s.language || s.language === 'auto',
-            click: () => this._updateSetting('language', 'auto')
-          },
-          { type: 'separator' },
-          ...SUPPORTED_LANGUAGES.map((l) => ({
-            label: l.label,
-            type: 'radio',
-            checked: s.language === l.code,
-            click: () => this._updateSetting('language', l.code)
-          }))
-        ]
-      },
-      { type: 'separator' },
-      {
-        label: this._t('trayManualSearch'),
-        click: () => this._openSearchWindow()
-      },
-      ...(this.manualTrack ? [{
-        label: this._t('trayClearManual'),
-        click: () => this._clearManualOverride()
-      }] : []),
-      {
-        label: this._t('trayRefetch'),
-        enabled: Boolean(this._getEffectiveTrack()),
-        click: () => this._refetchCurrentLyrics(true)
       }
     ];
 
@@ -1014,6 +1056,23 @@ class LyricsMarqueeApp {
     );
 
     this.tray.setContextMenu(Menu.buildFromTemplate(template));
+  }
+
+  // One switch for "stay out of the way when it is not a song": hide when no lyrics are found and skip
+  // non-music / long videos. The settings window shows the same switch, so the two can never disagree.
+  _setSmartHide(enabled) {
+    this.settings.hideWhenNotFound = enabled;
+    this.settings.filterNonMusic = enabled;
+    this._saveSettings();
+    this.currentTrackKey = '';
+    this.skippedReason = null;
+    if (this.currentTrack && !this.manualTrack) {
+      this._handleDetectedTrack(this.currentTrack);
+    } else {
+      this._updateVisibility();
+      this._rebuildTrayMenu();
+      this._broadcastState();
+    }
   }
 
   _updateSetting(key, value, relayout = false) {
@@ -1125,7 +1184,56 @@ class LyricsMarqueeApp {
     this._broadcastState();
   }
 
+  // Side handles are only offered for the floating bar: the full-width style and full-screen lyrics have a fixed width.
+  _canResizeOverlay() {
+    return Boolean(this.isUnlockedForDrag && this.overlayWindow && !this.overlayWindow.isDestroyed()
+      && this.settings.visualStyle !== 'fullWidthBar' && this.settings.visibleLines !== 'fullscreen');
+  }
+
+  _startOverlayResize(edge) {
+    if (!this._canResizeOverlay() || (edge !== 'left' && edge !== 'right')) return;
+    const b = this.overlayWindow.getBounds();
+    const edgeX = edge === 'left' ? b.x : b.x + b.width;
+    // Remember where inside the handle it was grabbed, so the bar does not jump on the first move.
+    this.overlayResize = { edge, offset: edgeX - screen.getCursorScreenPoint().x };
+  }
+
+  _moveOverlayResize() {
+    if (!this.overlayResize || !this._canResizeOverlay()) return;
+    const b = this.overlayWindow.getBounds();
+    const { edge, offset } = this.overlayResize;
+    const next = resizeFromEdge(b, edge, screen.getCursorScreenPoint().x + offset, {
+      keepCentered: this.settings.position !== 'custom',
+      areaWidth: screen.getDisplayMatching(b).workArea.width
+    });
+    if (next.x !== b.x || next.width !== b.width) {
+      this.overlayWindow.setBounds({ x: next.x, y: b.y, width: next.width, height: b.height }, false);
+    }
+  }
+
+  _endOverlayResize() {
+    if (!this.overlayResize) return;
+    this.overlayResize = null;
+    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return;
+    const b = this.overlayWindow.getBounds();
+    this.settings.customWidth = b.width;
+    if (this.settings.position === 'custom') {
+      this.settings.customBounds = { x: b.x, y: b.y };
+    }
+    this._saveSettings();
+    this._applyWindowLayout();
+  }
+
+  _resetOverlayWidth() {
+    if (!this._canResizeOverlay()) return;
+    this.overlayResize = null;
+    this.settings.customWidth = null;
+    this._saveSettings();
+    this._applyWindowLayout();
+  }
+
   _toggleUnlockDrag() {
+    this.overlayResize = null;
     this.isUnlockedForDrag = !this.isUnlockedForDrag;
     if (this.isUnlockedForDrag && !this.settings.isVisible) {
       this.settings.isVisible = true;
@@ -1154,6 +1262,12 @@ class LyricsMarqueeApp {
       }
     });
 
+    // Width handles on the lyrics bar. The renderer only says which side; the cursor position is read here.
+    ipcMain.on('overlay:resizeStart', (_event, edge) => this._startOverlayResize(edge));
+    ipcMain.on('overlay:resizeMove', () => this._moveOverlayResize());
+    ipcMain.on('overlay:resizeEnd', () => this._endOverlayResize());
+    ipcMain.on('overlay:resizeReset', () => this._resetOverlayWidth());
+
     ipcMain.handle('lyrics:manualSearch', async (_event, { title, artist }) => {
       const parsed = parseTrackMetadata(title || '', artist || '');
       if (!parsed.title) return { ok: false, message: this._t('searchNeedTitle') };
@@ -1175,6 +1289,7 @@ class LyricsMarqueeApp {
       };
 
       this.manualTrack = manual;
+      this.manualLockedKey = this._trackIdentityKey(this.currentTrack);
       this.currentTrackKey = `manual::${manual.artist}::${manual.title}`;
       this.settings.isVisible = true;
       this._saveSettings();
@@ -1235,18 +1350,25 @@ class LyricsMarqueeApp {
       return { ok: true, enabled: this._getAutoLaunchEnabled() };
     });
 
-    ipcMain.handle('engine:status', () => this.mvSyncService.checkAudioEngineStatus());
+    ipcMain.handle('engine:status', async () => ({
+      ...(await this.mvSyncService.checkAudioEngineStatus()),
+      installing: Boolean(this.engineInstallPromise)
+    }));
 
-    ipcMain.handle('engine:install', async () => {
-      const res = await this.mvSyncService.installWindowsAudioEngine((progress) => {
-        if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
-          this.welcomeWindow.webContents.send('engine:progress', progress);
-        }
-      });
-      if (res && res.ok && this.currentTrack && this.lyricsData?.hasSynced && !this.manualTrack) {
-        this._resolveMvSync(this.currentTrack, this.lyricsData, true);
-      }
-      return res;
+    ipcMain.handle('engine:install', () => this._installAudioEngine());
+
+    // 設定中心依內容高度自動調整視窗（首次只顯示必要內容，展開「更多設定」才變高）
+    ipcMain.on('welcome:fitHeight', (_event, contentHeight) => {
+      const win = this.welcomeWindow;
+      if (!win || win.isDestroyed() || !Number.isFinite(contentHeight)) return;
+      const area = screen.getDisplayMatching(win.getBounds()).workArea;
+      const height = Math.round(Math.max(240, Math.min(contentHeight, area.height - 60)));
+      const [width, current] = win.getContentSize();
+      if (height === current) return;
+      win.setContentSize(width, height);
+      const b = win.getBounds();
+      const overflow = b.y + b.height - (area.y + area.height);
+      if (overflow > 0) win.setPosition(b.x, Math.max(area.y, b.y - overflow));
     });
 
     ipcMain.on('welcome:close', () => {
@@ -1266,7 +1388,28 @@ class LyricsMarqueeApp {
     });
   }
 
-  _openWelcomeWindow() {
+  // 自動安裝與手動「重試」共用同一個進行中的安裝，避免同時下載兩份
+  _installAudioEngine() {
+    if (this.engineInstallPromise) return this.engineInstallPromise;
+    const sendProgress = (progress) => {
+      if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
+        this.welcomeWindow.webContents.send('engine:progress', progress);
+      }
+    };
+    this.engineInstallPromise = this.mvSyncService.installWindowsAudioEngine(sendProgress)
+      .catch((err) => ({ ok: false, message: err ? err.message : '' }))
+      .then((res) => {
+        this.engineInstallPromise = null;
+        if (res && res.ok && this.currentTrack && this.lyricsData?.hasSynced && !this.manualTrack) {
+          this._resolveMvSync(this.currentTrack, this.lyricsData, true);
+        }
+        sendProgress({ done: true, ok: Boolean(res && res.ok), message: (res && res.message) || '' });
+        return res;
+      });
+    return this.engineInstallPromise;
+  }
+
+  _openWelcomeWindow({ firstRun = false } = {}) {
     if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
       this.welcomeWindow.show();
       this.welcomeWindow.focus();
@@ -1276,7 +1419,7 @@ class LyricsMarqueeApp {
     const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
     this.welcomeWindow = new BrowserWindow({
       width: 575,
-      height: 740,
+      height: firstRun ? 420 : 740,
       resizable: false,
       minimizable: true,
       maximizable: false,
@@ -1291,7 +1434,10 @@ class LyricsMarqueeApp {
     });
 
     this.welcomeWindow.setMenuBarVisibility(false);
-    this.welcomeWindow.loadFile(path.join(__dirname, '..', 'renderer', 'welcome.html'));
+    this.welcomeWindow.loadFile(
+      path.join(__dirname, '..', 'renderer', 'welcome.html'),
+      firstRun ? { query: { first: '1' } } : undefined
+    );
     this.welcomeWindow.webContents.on('did-finish-load', () => {
       this._broadcastState();
     });
@@ -1352,8 +1498,10 @@ class LyricsMarqueeApp {
   _handleDetectedTrack(track) {
     this.currentTrack = track;
     if (this.manualTrack) {
-      // Keep manual override active until user clears it
-      return;
+      // Manual lyrics stay for the song they were searched for; the next song is detected automatically again
+      if (!manualLockReleased(this.manualLockedKey, this._trackIdentityKey(track))) return;
+      this.manualTrack = null;
+      this.currentTrackKey = '';
     }
 
     const newKey = this._trackIdentityKey(track);
@@ -1460,6 +1608,7 @@ class LyricsMarqueeApp {
       this.activeFetchController.abort();
     }
     this._cancelMvSync();
+    this._clearNotFoundNotice();
     const controller = new AbortController();
     this.activeFetchController = controller;
 
@@ -1508,6 +1657,7 @@ class LyricsMarqueeApp {
       this.lyricsData = null;
     }
 
+    if (this.lyricsStatus === 'notFound') this._startNotFoundNotice();
     this._updateVisibility();
     this._rebuildTrayMenu();
     this._broadcastState();
@@ -1558,6 +1708,7 @@ class LyricsMarqueeApp {
     if (this.updateIntervalTimer) clearInterval(this.updateIntervalTimer);
     this._cancelMvSync();
     globalShortcut.unregisterAll();
+    this._clearNotFoundNotice();
     this.monitor.stop();
   }
 }
@@ -1577,6 +1728,9 @@ process.on('uncaughtException', (err) => logFatalError('uncaughtException', err)
 process.on('unhandledRejection', (err) => logFatalError('unhandledRejection', err));
 
 // If user double-clicks Desktop/Start Menu shortcut while already running, open the friendly Quick Control Center!
+// Lets a debugger reach the running app when verifying behaviour by hand (never set in normal use)
+if (process.env.LYRICSMARQUEE_DEBUG === '1') globalThis.__lyricsMarquee = instance;
+
 app.on('second-instance', () => {
   instance._openWelcomeWindow();
 });

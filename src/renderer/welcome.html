@@ -122,25 +122,57 @@
     .toggle-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
     }
     .toggle-row {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
-      gap: 10px;
+      gap: 14px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 9px 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .toggle-row:first-child { border-top: none; padding-top: 2px; }
+    .toggle-row:last-child { padding-bottom: 2px; }
+    .toggle-row small {
+      display: flex;
+      gap: 7px;
+      font-size: 11.5px;
+      font-weight: 400;
+      line-height: 1.45;
+      color: #cbd5e1;
+      margin-top: 4px;
+    }
+    /* 每個開關都寫出「勾了會怎樣／不勾會怎樣」 */
+    .toggle-row small b {
+      flex-shrink: 0;
+      min-width: 2.6em;
+      text-align: center;
+      align-self: flex-start;
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 0 5px;
+      border-radius: 4px;
+    }
+    .toggle-row .when-on b { background: var(--accent-soft); color: var(--accent); }
+    .toggle-row .when-off b { background: rgba(148, 163, 184, 0.16); color: var(--muted); }
+    .toggle-row .when-off { color: var(--muted); }
+    .btn-block { display: block; width: 100%; padding: 10px 13px; font-size: 13.5px; }
+    details > summary {
       cursor: pointer;
       font-size: 12.5px;
-    }
-    .toggle-row small {
-      display: block;
-      font-size: 11px;
       color: var(--muted);
-      margin-top: 1px;
+      padding: 12px 2px 10px;
+      border-radius: 6px;
     }
+    details > summary:hover { color: var(--text); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .toggle-row input[type="checkbox"] {
-      width: 16px;
-      height: 16px;
+      width: 17px;
+      height: 17px;
+      margin-top: 1px;
       accent-color: var(--accent);
       cursor: pointer;
       flex-shrink: 0;
@@ -263,10 +295,7 @@
         <p id="appTagline">打開 YouTube / Spotify 播歌就會自動顯示歌詞</p>
       </div>
     </div>
-    <div style="display:flex;align-items:center;gap:6px;">
-      <button id="btnCheckUpdate" class="btn-ghost" type="button">檢查更新</button>
-      <div id="liveStatus" class="status-pill">等待播歌中…</div>
-    </div>
+    <div id="liveStatus" class="status-pill">等待播歌中…</div>
   </div>
 
   <div id="updateBanner" class="update-banner">
@@ -279,106 +308,129 @@
 
   <div id="guideBanner" class="guide-banner"></div>
 
-  <div class="card">
-    <div id="secLanguage" class="section-title">介面語言 / Language</div>
-    <div id="langRow" class="pill-row">
-      <button class="pill-btn" data-val="auto">Auto</button>
-      <button class="pill-btn" data-val="zh-TW">繁體中文</button>
-      <button class="pill-btn" data-val="zh-CN">简体中文</button>
-      <button class="pill-btn" data-val="en">English</button>
-      <button class="pill-btn" data-val="ja">日本語</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <div id="secLines" class="section-title">歌詞顯示行數</div>
-    <div id="linesRow" class="pill-row">
-      <button class="pill-btn" data-val="1" data-i18n="pill1">1 行</button>
-      <button class="pill-btn" data-val="2" data-i18n="pill2">2 行</button>
-      <button class="pill-btn" data-val="3" data-i18n="pill3">3 行</button>
-      <button class="pill-btn" data-val="5" data-i18n="pill5">5 行（推薦）</button>
-      <button class="pill-btn" data-val="7" data-i18n="pill7">7 行</button>
-      <button class="pill-btn" data-val="11" data-i18n="pill11">11 行</button>
-      <button class="pill-btn" data-val="fullscreen" data-i18n="pillFullscreen">全螢幕歌詞</button>
-    </div>
-  </div>
-
-  <div class="grid-2">
-    <div class="card">
-      <div id="secStyle" class="section-title">外觀風格</div>
-      <div id="styleRow" class="pill-row">
-        <button class="pill-btn" data-val="frostedPill" data-i18n="pillFrosted">毛玻璃</button>
-        <button class="pill-btn" data-val="fullWidthBar" data-i18n="pillFullWidth">全寬條</button>
-        <button class="pill-btn" data-val="transparentText" data-i18n="pillTransparent">純透明字</button>
-      </div>
-    </div>
-    <div class="card">
-      <div id="secPos" class="section-title">顯示位置</div>
-      <div id="posRow" class="pill-row">
-        <button class="pill-btn" data-val="bottom" data-i18n="pillBottom">底部</button>
-        <button class="pill-btn" data-val="center" data-i18n="pillCenter">中央</button>
-        <button class="pill-btn" data-val="top" data-i18n="pillTop">頂部</button>
-        <button class="pill-btn" id="dragBtn" type="button">自由拖曳</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div id="secFont" class="section-title">字體大小</div>
-    <div id="fontRow" class="pill-row">
-      <button class="pill-btn" data-val="17" data-i18n="pillFont17">小 (17)</button>
-      <button class="pill-btn" data-val="21" data-i18n="pillFont21">中 (21)</button>
-      <button class="pill-btn" data-val="26" data-i18n="pillFont26">大 (26)</button>
-      <button class="pill-btn" data-val="32" data-i18n="pillFont32">特大 (32)</button>
-      <button class="pill-btn" data-val="40" data-i18n="pillFont40">超大 (40)</button>
-    </div>
-  </div>
-
-  <div class="card">
-    <div id="secToggles" class="section-title">貼心開關</div>
-    <div class="toggle-list">
-      <label class="toggle-row">
-        <span><span id="lblAutoLaunch">開機自動啟動 LyricsMarquee</span><small id="descAutoLaunch">開電腦就自動在背景待命，不用每次手動點開</small></span>
-        <input id="chkAutoLaunch" type="checkbox" />
-      </label>
-      <label class="toggle-row">
-        <span><span id="lblSmartHide">看影片自動隱身（找不到歌詞／長影片自動隱藏）</span><small id="descSmartHide">看 YouTube 教學、VLOG、開箱時不擋字幕</small></span>
-        <input id="chkSmartHide" type="checkbox" />
-      </label>
-      <label class="toggle-row">
-        <span id="lblFullscreenHide">全螢幕看片／玩遊戲時自動隱藏</span>
-        <input id="chkFullscreenHide" type="checkbox" />
-      </label>
-      <label class="toggle-row">
-        <span id="lblMvSync">YouTube MV 自動對時（自動扣除片頭／中段劇情）</span>
-        <input id="chkMvSync" type="checkbox" />
-      </label>
-    </div>
-  </div>
-
+  <!-- 必要內容只有這一塊：對時元件自動安裝，其餘全部用預設值 -->
   <div class="card" id="engineCard">
-    <div id="secEngine" class="section-title">進階 MV 音訊對齊引擎（選配）</div>
+    <div id="secEngine" class="section-title">MV 歌詞對時元件</div>
     <div class="engine-row">
-      <div class="engine-desc">
+      <div class="engine-desc" aria-live="polite">
         <span id="engineStatusText">檢查中…</span>
-        <small id="engineSubText">讓冷門華語 MV（無 SponsorBlock 標記）也能靠聲音波形自動對齊</small>
+        <small id="engineSubText"></small>
       </div>
       <div id="engineActionWrap"></div>
     </div>
   </div>
 
-  <div class="footer">
-    <div class="footer-left">
-      <button id="btnSearch" class="btn" type="button">手動搜尋歌詞</button>
-      <button id="btnToggleVis" class="btn" type="button">隱藏／顯示歌詞</button>
-    </div>
-    <button id="btnDone" class="btn btn-primary" type="button">縮小至背景常駐</button>
-  </div>
+  <button id="btnDone" class="btn btn-primary btn-block" type="button">開始使用</button>
 
-  <div class="sub-footer">
-    <button id="linkStar" class="sub-link" type="button">⭐ 喜歡的話幫我們按個 GitHub Star</button>
-    <button id="linkIssue" class="sub-link" type="button">回報問題 / MV 對時</button>
-  </div>
+  <details id="moreSettings" open>
+    <summary id="moreSummary">更多設定</summary>
+
+    <div class="card">
+      <div id="secLines" class="section-title">歌詞顯示行數</div>
+      <div id="linesRow" class="pill-row">
+        <button class="pill-btn" data-val="1" data-i18n="pill1">1 行</button>
+        <button class="pill-btn" data-val="2" data-i18n="pill2">2 行</button>
+        <button class="pill-btn" data-val="3" data-i18n="pill3">3 行</button>
+        <button class="pill-btn" data-val="5" data-i18n="pill5">5 行（推薦）</button>
+        <button class="pill-btn" data-val="7" data-i18n="pill7">7 行</button>
+        <button class="pill-btn" data-val="11" data-i18n="pill11">11 行</button>
+        <button class="pill-btn" data-val="fullscreen" data-i18n="pillFullscreen">全螢幕歌詞</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div id="secStyle" class="section-title">外觀風格</div>
+        <div id="styleRow" class="pill-row">
+          <button class="pill-btn" data-val="frostedPill" data-i18n="pillFrosted">毛玻璃</button>
+          <button class="pill-btn" data-val="fullWidthBar" data-i18n="pillFullWidth">全寬條</button>
+          <button class="pill-btn" data-val="transparentText" data-i18n="pillTransparent">純透明字</button>
+        </div>
+      </div>
+      <div class="card">
+        <div id="secPos" class="section-title">顯示位置</div>
+        <div id="posRow" class="pill-row">
+          <button class="pill-btn" data-val="bottom" data-i18n="pillBottom">底部</button>
+          <button class="pill-btn" data-val="center" data-i18n="pillCenter">中央</button>
+          <button class="pill-btn" data-val="top" data-i18n="pillTop">頂部</button>
+          <button class="pill-btn" id="dragBtn" type="button">自由拖曳</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="secFont" class="section-title">字體大小</div>
+      <div id="fontRow" class="pill-row">
+        <button class="pill-btn" data-val="17" data-i18n="pillFont17">小 (17)</button>
+        <button class="pill-btn" data-val="21" data-i18n="pillFont21">中 (21)</button>
+        <button class="pill-btn" data-val="26" data-i18n="pillFont26">大 (26)</button>
+        <button class="pill-btn" data-val="32" data-i18n="pillFont32">特大 (32)</button>
+        <button class="pill-btn" data-val="40" data-i18n="pillFont40">超大 (40)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="secToggles" class="section-title">貼心開關</div>
+      <div class="toggle-list">
+        <label class="toggle-row">
+          <span>
+            <span data-i18n="toggleAutoLaunchTitle"></span>
+            <small class="when-on"><b data-i18n="whenOn"></b><span data-i18n="toggleAutoLaunchOn"></span></small>
+            <small class="when-off"><b data-i18n="whenOff"></b><span data-i18n="toggleAutoLaunchOff"></span></small>
+          </span>
+          <input id="chkAutoLaunch" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>
+            <span data-i18n="toggleSmartHideTitle"></span>
+            <small class="when-on"><b data-i18n="whenOn"></b><span data-i18n="toggleSmartHideOn"></span></small>
+            <small class="when-off"><b data-i18n="whenOff"></b><span data-i18n="toggleSmartHideOff"></span></small>
+          </span>
+          <input id="chkSmartHide" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>
+            <span data-i18n="toggleFullscreenHideTitle"></span>
+            <small class="when-on"><b data-i18n="whenOn"></b><span data-i18n="toggleFullscreenHideOn"></span></small>
+            <small class="when-off"><b data-i18n="whenOff"></b><span data-i18n="toggleFullscreenHideOff"></span></small>
+          </span>
+          <input id="chkFullscreenHide" type="checkbox" />
+        </label>
+        <label class="toggle-row">
+          <span>
+            <span data-i18n="toggleMvSyncTitle"></span>
+            <small class="when-on"><b data-i18n="whenOn"></b><span data-i18n="toggleMvSyncOn"></span></small>
+            <small class="when-off"><b data-i18n="whenOff"></b><span data-i18n="toggleMvSyncOff"></span></small>
+          </span>
+          <input id="chkMvSync" type="checkbox" />
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="secLanguage" class="section-title">介面語言 / Language</div>
+      <div id="langRow" class="pill-row">
+        <button class="pill-btn" data-val="auto">Auto</button>
+        <button class="pill-btn" data-val="zh-TW">繁體中文</button>
+        <button class="pill-btn" data-val="zh-CN">简体中文</button>
+        <button class="pill-btn" data-val="en">English</button>
+        <button class="pill-btn" data-val="ja">日本語</button>
+      </div>
+    </div>
+
+    <div class="footer">
+      <div class="footer-left">
+        <button id="btnSearch" class="btn" type="button">手動搜尋歌詞</button>
+        <button id="btnToggleVis" class="btn" type="button">隱藏／顯示歌詞</button>
+      </div>
+      <button id="btnCheckUpdate" class="btn-ghost" type="button">檢查更新</button>
+    </div>
+
+    <div class="sub-footer">
+      <button id="linkStar" class="sub-link" type="button">⭐ 喜歡的話幫我們按個 GitHub Star</button>
+      <button id="linkIssue" class="sub-link" type="button">回報問題 / MV 對時</button>
+    </div>
+  </details>
 
   <script src="welcome.js"></script>
 </body>

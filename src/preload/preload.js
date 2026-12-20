@@ -10,6 +10,10 @@ contextBridge.exposeInMainWorld('lyricsAPI', {
   },
   requestInitialState: () => ipcRenderer.invoke('state:get'),
   lockPosition: () => ipcRenderer.send('window:lock'),
+  startOverlayResize: (edge) => ipcRenderer.send('overlay:resizeStart', edge),
+  moveOverlayResize: () => ipcRenderer.send('overlay:resizeMove'),
+  endOverlayResize: () => ipcRenderer.send('overlay:resizeEnd'),
+  resetOverlayWidth: () => ipcRenderer.send('overlay:resizeReset'),
   submitManualSearch: (query) => ipcRenderer.invoke('lyrics:manualSearch', query),
   clearManualOverride: () => ipcRenderer.send('lyrics:clearManual'),
   closeSearchWindow: () => ipcRenderer.send('search:close'),
@@ -35,5 +39,6 @@ contextBridge.exposeInMainWorld('lyricsAPI', {
     return () => ipcRenderer.removeListener('update:progress', handler);
   },
   openExternalUrl: (url) => ipcRenderer.send('shell:openExternal', url),
-  closeWelcomeWindow: () => ipcRenderer.send('welcome:close')
+  closeWelcomeWindow: () => ipcRenderer.send('welcome:close'),
+  fitWelcomeHeight: (height) => ipcRenderer.send('welcome:fitHeight', height)
 });

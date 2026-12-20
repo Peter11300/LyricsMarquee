@@ -4,9 +4,15 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { splitBilingualParts } = require('./trackParser');
+const { PROVIDERS, fetchProviderJson, stripCreditLines } = require('./lyricsProviders');
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
-const USER_AGENT = 'LyricsMarquee/1.2.0 (https://github.com/Peter11300/LyricsMarquee)';
+const USER_AGENT = `LyricsMarquee/${require('../../package.json').version} (https://github.com/Peter11300/LyricsMarquee)`;
+
+// Fallback providers (see lyricsProviders.js) are tried in order when LRCLIB has no synced lyrics.
+const FALLBACK_MIN_LINES = 5;
+const FALLBACK_BUDGET_MS = 12000; // total time allowed for all fallback providers on one track
+const FALLBACK_MAX_OVERRUN_SEC = 15; // synced lyrics may not run this much past the end of the track
 
 let toTraditionalFn = (s) => s;
 let toSimplifiedFn = (s) => s;
@@ -233,7 +239,7 @@ class LyricsService {
   }
 
   _cacheKey(track) {
-    const raw = `v2::${(track.artist || '').toLowerCase()}::${(track.title || '').toLowerCase()}::${Math.round((track.duration || 0) / 10)}`;
+    const raw = `v3::${(track.artist || '').toLowerCase()}::${(track.title || '').toLowerCase()}::${Math.round((track.duration || 0) / 10)}`;
     return crypto.createHash('sha1').update(raw).digest('hex');
   }
 
@@ -295,6 +301,72 @@ class LyricsService {
       throw new Error(`LRCLIB HTTP ${res.status}`);
     }
     return res.json();
+  }
+
+  // Seam for tests: every fallback-provider request goes through here.
+  _fetchFallbackJson(url, options) {
+    return fetchProviderJson(url, options);
+  }
+
+  /**
+   * Ask one fallback provider for synced lyrics. Returns an LRCLIB-shaped record or null.
+   * Candidates pass the same scoreCandidate gate as LRCLIB (a same-title song by another artist is rejected),
+   * then the fetched lyrics themselves are checked: enough timed lines, and not longer than the track.
+   */
+  async _fetchProviderSynced(provider, query, signal, deadline) {
+    const getJson = (url, headers) => this._fetchFallbackJson(url, { headers, signal });
+    const pairs = [{ artist: query.artist, title: query.title }, ...(query.alternates || [])]
+      .filter((pair) => pair && pair.title)
+      .slice(0, 3);
+    const seen = new Set();
+
+    for (const pair of pairs) {
+      if (Date.now() > deadline) return null;
+      const keyword = toSimplified(`${pair.artist || ''} ${pair.title}`.trim());
+      if (seen.has(keyword)) continue;
+      seen.add(keyword);
+
+      let best = null;
+      for (const candidate of await provider.search(keyword, getJson)) {
+        // Search results carry no lyrics yet; score title / artist / duration as a synced candidate
+        // (scoreCandidate rejects lyric-less records) and verify the real lyrics after fetching them.
+        const score = scoreCandidate({ ...candidate, syncedLyrics: '[pending]' }, query);
+        if (score >= 30 && (!best || score > best.score)) best = { ...candidate, score };
+      }
+      if (!best) continue;
+
+      const syncedLyrics = stripCreditLines(await provider.lyric(best, getJson), best.trackName);
+      const parsed = parseLRC(syncedLyrics);
+      if (parsed.length < FALLBACK_MIN_LINES) continue;
+      const lastTime = parsed[parsed.length - 1].time;
+      if (query.duration && lastTime > query.duration + FALLBACK_MAX_OVERRUN_SEC) continue;
+
+      return {
+        trackName: best.trackName,
+        artistName: best.artistName,
+        duration: best.duration,
+        instrumental: false,
+        syncedLyrics,
+        plainLyrics: null
+      };
+    }
+    return null;
+  }
+
+  async _fetchFallbackSynced(query, signal) {
+    const deadline = Date.now() + FALLBACK_BUDGET_MS;
+    for (const provider of PROVIDERS) {
+      if (Date.now() > deadline) break;
+      try {
+        const record = await this._fetchProviderSynced(provider, query, signal, deadline);
+        if (record) return record;
+      } catch (err) {
+        // The caller cancelled (track changed): propagate. Anything else (timeout, HTTP error,
+        // changed API shape) just means this provider has no answer; try the next one.
+        if (signal && signal.aborted) throw err;
+      }
+    }
+    return null;
   }
 
   async fetchLyrics(track, { convertTraditional = true, bypassCache = false, signal } = {}) {
@@ -408,9 +480,20 @@ class LyricsService {
       }
     }
 
-    if (bestRecord && bestScore >= 30) {
-      this._writeCache(key, bestRecord);
-      return formatLyricsResult(bestRecord, convertTraditional);
+    const lrclibHit = bestRecord && bestScore >= 30 ? bestRecord : null;
+
+    // LRCLIB has nothing, or only untimed text: try the fallback providers for a synced version before settling.
+    if (!lrclibHit || (!lrclibHit.syncedLyrics && !lrclibHit.instrumental)) {
+      const fallback = await this._fetchFallbackSynced(primaryQuery, signal);
+      if (fallback) {
+        this._writeCache(key, fallback);
+        return formatLyricsResult(fallback, convertTraditional);
+      }
+    }
+
+    if (lrclibHit) {
+      this._writeCache(key, lrclibHit);
+      return formatLyricsResult(lrclibHit, convertTraditional);
     }
 
     this.memoryCache.set(key, null);
