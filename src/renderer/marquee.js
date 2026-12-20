@@ -1,6 +1,8 @@
 'use strict';
 
 (() => {
+  const { findActiveLineIndex, mapMvElapsedToSongTime } = window.LyricsTimeline;
+
   const SPEED_MAP = {
     slow: 46,
     medium: 78,
@@ -79,60 +81,6 @@
       requestAnimationFrame(() => updateMultiLineActive(multiActiveIndex, true));
     }
   });
-
-  function findActiveLineIndex(lines, currentSec) {
-    if (!lines || lines.length === 0 || currentSec == null) return -1;
-    let lo = 0;
-    let hi = lines.length - 1;
-    let ans = -1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (lines[mid].time <= currentSec + 0.08) {
-        ans = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
-    }
-    return ans;
-  }
-
-  function mapMvElapsedToSongTime(mvSec, syncMap) {
-    if (mvSec == null || !syncMap) {
-      return { songSec: mvSec, inOfftopic: false };
-    }
-    if (syncMap.kind === 'sponsorblock' && Array.isArray(syncMap.segments) && syncMap.segments.length > 0) {
-      let subtracted = 0;
-      let inOfftopic = false;
-      for (const seg of syncMap.segments) {
-        const start = Number(seg[0]);
-        const end = Number(seg[1]);
-        if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-        if (mvSec >= end) {
-          subtracted += (end - start);
-        } else if (mvSec >= start && mvSec < end) {
-          subtracted += (mvSec - start);
-          inOfftopic = true;
-          break;
-        } else {
-          break;
-        }
-      }
-      return { songSec: Math.max(0, mvSec - subtracted), inOfftopic };
-    }
-    if (Array.isArray(syncMap.regions) && syncMap.regions.length > 0) {
-      let activeIdx = 0;
-      for (let i = 0; i < syncMap.regions.length; i++) {
-        if (mvSec >= syncMap.regions[i].fromMvSec) activeIdx = i;
-        else break;
-      }
-      const curr = syncMap.regions[activeIdx];
-      const songSec = Math.max(0, mvSec - curr.offsetSec);
-      const inIntro = activeIdx === 0 && curr.offsetSec > 2.5 && mvSec < curr.offsetSec - 0.5;
-      return { songSec, inOfftopic: inIntro };
-    }
-    return { songSec: mvSec, inOfftopic: false };
-  }
 
   function computeLiveElapsedInfo(track, settings, state) {
     if (!track || track.elapsedTime == null) return { songSec: null, inOfftopic: false };

@@ -233,79 +233,31 @@ function buildRegionsFromChunks(chunks) {
   const solid = clusters.filter((cl) => cl.items.length >= 2 || (cl.maxZ >= 6.5 && cl.maxCorr >= 0.45));
   if (solid.length === 0) return null;
 
-  // Enforce monotonic non-decreasing offset across mid-song cuts (MV skits only add time, rarely cut time;
-  // allow small negative jitter <= 1s, ignore bogus backward jumps)
+  // A video only adds time (intro, story scenes), so offsets may never shrink. Keep the chain of clusters with the
+  // most support and drop the rest: one wrong match at the start must not decide the timing of the whole song.
+  const SAME_OFFSET_SEC = 0.6;
+  const chains = [];
+  for (const cl of solid) {
+    const before = chains
+      .filter((c) => c.last.avgOffset <= cl.avgOffset + SAME_OFFSET_SEC)
+      .sort((a, b) => b.support - a.support)[0];
+    chains.push({ last: cl, support: cl.items.length + (before ? before.support : 0), clusters: [...(before ? before.clusters : []), cl] });
+  }
+  const { clusters: chain } = chains.reduce((best, c) => (c.support > best.support ? c : best));
+
   const regions = [];
-  for (let i = 0; i < solid.length; i++) {
-    const cl = solid[i];
+  for (const cl of chain) {
     const offsetSec = Math.round(cl.avgOffset * 100) / 100;
-    const firstItem = cl.items[0];
-    if (regions.length === 0) {
+    const prev = regions[regions.length - 1];
+    if (!prev) {
       regions.push({ fromMvSec: 0, offsetSec });
-    } else {
-      const prev = regions[regions.length - 1];
-      if (Math.abs(offsetSec - prev.offsetSec) <= 0.6) {
-        continue;
-      }
-      // Mid-song cut: transition starts where the new region's first matched MV timestamp begins
-      regions.push({
-        fromMvSec: Math.max(0, Math.round(firstItem.mvStartSec * 100) / 100),
-        offsetSec
-      });
+    } else if (offsetSec - prev.offsetSec > SAME_OFFSET_SEC) {
+      // Mid-song cut: the new region starts where its first matched piece of the video begins
+      regions.push({ fromMvSec: Math.max(0, Math.round((cl.items[0].stStartSec + offsetSec) * 100) / 100), offsetSec });
     }
   }
 
   return regions;
-}
-
-/**
- * Pure timeline mapper shared conceptually with renderer marquee.js:
- * Maps raw MV elapsed seconds -> { songSec, inOfftopic }.
- */
-function mapMvElapsedToSongTime(mvSec, syncMap) {
-  if (mvSec == null || !syncMap) {
-    return { songSec: mvSec, inOfftopic: false };
-  }
-
-  // 1. SponsorBlock non-music segments
-  if (syncMap.kind === 'sponsorblock' && Array.isArray(syncMap.segments) && syncMap.segments.length > 0) {
-    let subtracted = 0;
-    let inOfftopic = false;
-    for (const seg of syncMap.segments) {
-      const start = Number(seg[0]);
-      const end = Number(seg[1]);
-      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-      if (mvSec >= end) {
-        subtracted += (end - start);
-      } else if (mvSec >= start && mvSec < end) {
-        subtracted += (mvSec - start);
-        inOfftopic = true;
-        break;
-      } else {
-        break;
-      }
-    }
-    return { songSec: Math.max(0, mvSec - subtracted), inOfftopic };
-  }
-
-  // 2. Piecewise regions (from multi-chunk audio alignment or CC alignment)
-  if (Array.isArray(syncMap.regions) && syncMap.regions.length > 0) {
-    let activeIdx = 0;
-    for (let i = 0; i < syncMap.regions.length; i++) {
-      if (mvSec >= syncMap.regions[i].fromMvSec) {
-        activeIdx = i;
-      } else {
-        break;
-      }
-    }
-    const curr = syncMap.regions[activeIdx];
-    const songSec = Math.max(0, mvSec - curr.offsetSec);
-    // Check if we're in an intro before song starts (songSec == 0 while mvSec < curr.offsetSec - 1)
-    const inIntro = activeIdx === 0 && curr.offsetSec > 2.5 && mvSec < curr.offsetSec - 0.5;
-    return { songSec, inOfftopic: inIntro };
-  }
-
-  return { songSec: mvSec, inOfftopic: false };
 }
 
 function parseDurationText(durText) {
@@ -346,49 +298,22 @@ function computeTitleOverlap(candTitle, queryTitle) {
   return (2 * inter) / (sa.size + sb.size);
 }
 
-function execFileBuf(cmd, args, { timeoutMs = 25000, signal } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = execFile(
-      cmd,
-      args,
-      { encoding: 'buffer', maxBuffer: 30 * 1024 * 1024, timeout: timeoutMs, windowsHide: true },
-      (err, stdout) => {
-        if (err) return reject(err);
-        resolve(stdout);
-      }
-    );
-    if (signal) {
-      if (signal.aborted) {
-        try { child.kill(); } catch (_) {}
-        return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-      }
-      signal.addEventListener('abort', () => {
-        try { child.kill(); } catch (_) {}
-      }, { once: true });
-    }
-  });
-}
+const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
 
-function execFileText(cmd, args, { timeoutMs = 20000, signal } = {}) {
+/** Run a program and return its output. Stopping it through `signal` is reported as AbortError, not as a failure. */
+function runProgram(cmd, args, { timeoutMs = 20000, encoding = 'utf8', signal } = {}) {
   return new Promise((resolve, reject) => {
-    const child = execFile(
-      cmd,
-      args,
-      { encoding: 'utf8', maxBuffer: 15 * 1024 * 1024, timeout: timeoutMs, windowsHide: true },
-      (err, stdout) => {
-        if (err) return reject(err);
-        resolve((stdout || '').trim());
-      }
-    );
-    if (signal) {
-      if (signal.aborted) {
-        try { child.kill(); } catch (_) {}
-        return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-      }
-      signal.addEventListener('abort', () => {
-        try { child.kill(); } catch (_) {}
-      }, { once: true });
-    }
+    if (signal && signal.aborted) return reject(abortError());
+    const child = execFile(cmd, args, { encoding, maxBuffer: 30 * 1024 * 1024, timeout: timeoutMs, windowsHide: true }, (err, stdout) => {
+      if (signal) signal.removeEventListener('abort', stop);
+      if (signal && signal.aborted) return reject(abortError());
+      if (err) return reject(err);
+      resolve(encoding === 'buffer' ? stdout : (stdout || '').trim());
+    });
+    const stop = () => {
+      try { child.kill(); } catch (_) {}
+    };
+    if (signal) signal.addEventListener('abort', stop, { once: true });
   });
 }
 
@@ -417,7 +342,7 @@ class MvSyncService {
 
   async _checkCmdWorks(cmd, args) {
     try {
-      await execFileText(cmd, args, { timeoutMs: 4000 });
+      await runProgram(cmd, args, { timeoutMs: 4000 });
       return true;
     } catch (_) {
       return false;
@@ -546,7 +471,7 @@ try {
   $zip.Dispose()
 }
 `;
-        await execFileText('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psExtract], { timeoutMs: 30000 });
+        await runProgram('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psExtract], { timeoutMs: 30000 });
         try { fs.unlinkSync(tmpZip); } catch (_) {}
       }
 
@@ -583,8 +508,11 @@ try {
     if (!fs.existsSync(file)) return undefined;
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-      this.memoryCache.set(key, parsed);
-      return parsed;
+      // Up to 1.3.0 any failure was stored as null, so null says nothing; a real "no sync needed" is { none: true }
+      if (!parsed) return undefined;
+      const map = parsed.none ? null : parsed;
+      this.memoryCache.set(key, map);
+      return map;
     } catch (_) {
       return undefined;
     }
@@ -594,7 +522,7 @@ try {
     this.memoryCache.set(key, data);
     if (!this.cacheDir) return;
     try {
-      fs.writeFileSync(path.join(this.cacheDir, `${key}.json`), JSON.stringify(data), 'utf8');
+      fs.writeFileSync(path.join(this.cacheDir, `${key}.json`), JSON.stringify(data || { none: true }), 'utf8');
     } catch (_) {}
   }
 
@@ -608,17 +536,11 @@ try {
       headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9' },
       signal
     });
-    if (!res.ok) return null;
+    if (!res.ok) throw new Error(`YouTube HTTP ${res.status}`);
     const html = await res.text();
     const m = html.match(/var ytInitialData = (\{.+?\});<\/script>/);
-    if (!m) return null;
-
-    let data;
-    try {
-      data = JSON.parse(m[1]);
-    } catch (_) {
-      return null;
-    }
+    if (!m) throw new Error('YouTube results page not understood');
+    const data = JSON.parse(m[1]);
 
     const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
     const results = [];
@@ -673,7 +595,7 @@ try {
       }),
       signal
     });
-    if (!res.ok) return null;
+    if (!res.ok) throw new Error(`YouTube Music HTTP ${res.status}`);
     const data = await res.json();
 
     const items = [];
@@ -719,8 +641,8 @@ try {
   async fetchSponsorBlockOfftopic(videoId, signal) {
     const url = `https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&category=music_offtopic`;
     const res = await fetch(url, { signal });
-    if (res.status === 404) return [];
-    if (!res.ok) return [];
+    if (res.status === 404) return []; // the documented "no segments" answer
+    if (!res.ok) throw new Error(`SponsorBlock HTTP ${res.status}`);
     const arr = await res.json();
     if (!Array.isArray(arr)) return [];
     return arr
@@ -733,7 +655,7 @@ try {
     const args = ['--skip-download', '--dump-single-json', '--no-warnings', `https://www.youtube.com/watch?v=${videoId}`];
     for (const [cmd, cmdArgs] of this._getYtDlpCandidates(args)) {
       try {
-        const out = await execFileText(cmd, cmdArgs, { timeoutMs: 20000, signal });
+        const out = await runProgram(cmd, cmdArgs, { timeoutMs: 20000, signal });
         if (out && out.startsWith('{')) {
           return JSON.parse(out);
         }
@@ -741,91 +663,81 @@ try {
         if (err && err.name === 'AbortError') throw err;
       }
     }
-    return null;
+    throw new Error('yt-dlp is not available');
   }
 
   async fetchManualCaptionLines(videoId, { preferLangs = ['zh-Hant', 'zh-TW', 'zh', 'zh-Hans', 'en', 'ja', 'ko'], signal } = {}) {
-    try {
-      const info = await this._fetchYtDlpMetadata(videoId, signal);
-      const subtitles = info && info.subtitles ? info.subtitles : {};
-      const langs = Object.keys(subtitles).filter((k) => k !== 'live_chat');
-      if (langs.length === 0) return null;
+    const info = await this._fetchYtDlpMetadata(videoId, signal);
+    const subtitles = info && info.subtitles ? info.subtitles : {};
+    const langs = Object.keys(subtitles).filter((k) => k !== 'live_chat');
+    if (langs.length === 0) return null;
 
-      // Pick best matching language
-      let chosenLang = null;
-      for (const pref of preferLangs) {
-        chosenLang = langs.find((l) => l.toLowerCase() === pref.toLowerCase() || l.toLowerCase().startsWith(pref.toLowerCase() + '-'));
-        if (chosenLang) break;
-      }
-      if (!chosenLang) chosenLang = langs[0];
-
-      const formats = Array.isArray(subtitles[chosenLang]) ? subtitles[chosenLang] : [];
-      const json3Fmt = formats.find((f) => f && f.ext === 'json3' && f.url);
-      if (!json3Fmt) return null;
-
-      const capRes = await fetch(json3Fmt.url, { signal });
-      if (!capRes.ok) return null;
-      const cap = await capRes.json();
-      const lines = (cap.events || [])
-        .map((e) => ({
-          time: Math.round(((e.tStartMs || 0) / 1000) * 100) / 100,
-          text: (e.segs || []).map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim()
-        }))
-        .filter((x) => x.text);
-
-      return lines.length >= 3 ? { lang: chosenLang, lines } : null;
-    } catch (err) {
-      if (err && err.name === 'AbortError') throw err;
-      return null;
+    // Pick best matching language
+    let chosenLang = null;
+    for (const pref of preferLangs) {
+      chosenLang = langs.find((l) => l.toLowerCase() === pref.toLowerCase() || l.toLowerCase().startsWith(pref.toLowerCase() + '-'));
+      if (chosenLang) break;
     }
+    if (!chosenLang) chosenLang = langs[0];
+
+    const formats = Array.isArray(subtitles[chosenLang]) ? subtitles[chosenLang] : [];
+    const json3Fmt = formats.find((f) => f && f.ext === 'json3' && f.url);
+    if (!json3Fmt) return null;
+
+    const capRes = await fetch(json3Fmt.url, { signal });
+    if (!capRes.ok) throw new Error(`Captions HTTP ${capRes.status}`);
+    const cap = await capRes.json();
+    const lines = (cap.events || [])
+      .map((e) => ({
+        time: Math.round(((e.tStartMs || 0) / 1000) * 100) / 100,
+        text: (e.segs || []).map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim()
+      }))
+      .filter((x) => x.text);
+
+    return lines.length >= 3 ? { lang: chosenLang, lines } : null;
   }
 
   async alignViaYouTubeManualCaptions(videoId, syncedLines, signal) {
     if (!Array.isArray(syncedLines) || syncedLines.length < 3) return null;
-    try {
-      const cc = await this.fetchManualCaptionLines(videoId, { signal });
-      if (!cc || cc.lines.length < 3) return null;
+    const cc = await this.fetchManualCaptionLines(videoId, { signal });
+    if (!cc || cc.lines.length < 3) return null;
 
-      const capLines = cc.lines
-        .map((c) => ({ time: c.time, norm: normalizeForMatch(c.text) }))
-        .filter((x) => x.norm.length >= 4);
+    const capLines = cc.lines
+      .map((c) => ({ time: c.time, norm: normalizeForMatch(c.text) }))
+      .filter((x) => x.norm.length >= 4);
 
-      if (capLines.length < 3) return null;
+    if (capLines.length < 3) return null;
 
-      // Compare first 20 non-empty LRC lines against manual CC lines to find consistent offset median
-      const diffs = [];
-      const lrcSample = syncedLines
-        .map((l) => ({ time: l.time, norm: normalizeForMatch(l.text) }))
-        .filter((x) => x.norm.length >= 4)
-        .slice(0, 20);
+    // Compare first 20 non-empty LRC lines against manual CC lines to find consistent offset median
+    const diffs = [];
+    const lrcSample = syncedLines
+      .map((l) => ({ time: l.time, norm: normalizeForMatch(l.text) }))
+      .filter((x) => x.norm.length >= 4)
+      .slice(0, 20);
 
-      for (const lrc of lrcSample) {
-        const hit = capLines.find((c) => c.norm === lrc.norm || (c.norm.length >= 6 && lrc.norm.length >= 6 && (c.norm.includes(lrc.norm) || lrc.norm.includes(c.norm))));
-        if (hit) {
-          const d = hit.time - lrc.time;
-          if (d >= -15 && d <= 90) diffs.push(d);
-        }
+    for (const lrc of lrcSample) {
+      const hit = capLines.find((c) => c.norm === lrc.norm || (c.norm.length >= 6 && lrc.norm.length >= 6 && (c.norm.includes(lrc.norm) || lrc.norm.includes(c.norm))));
+      if (hit) {
+        const d = hit.time - lrc.time;
+        if (d >= -15 && d <= 90) diffs.push(d);
       }
-
-      if (diffs.length < 3) return null;
-      diffs.sort((a, b) => a - b);
-      const median = diffs[Math.floor(diffs.length / 2)];
-      const agreeing = diffs.filter((d) => Math.abs(d - median) <= 1.2);
-      if (agreeing.length < 3) return null;
-
-      const avg = agreeing.reduce((a, b) => a + b, 0) / agreeing.length;
-      const offsetSec = Math.round(avg * 100) / 100;
-      return {
-        kind: 'regions',
-        method: 'youtube-cc',
-        videoId,
-        regions: [{ fromMvSec: 0, offsetSec }],
-        summaryOffsetSec: offsetSec
-      };
-    } catch (err) {
-      if (err && err.name === 'AbortError') throw err;
-      return null;
     }
+
+    if (diffs.length < 3) return null;
+    diffs.sort((a, b) => a - b);
+    const median = diffs[Math.floor(diffs.length / 2)];
+    const agreeing = diffs.filter((d) => Math.abs(d - median) <= 1.2);
+    if (agreeing.length < 3) return null;
+
+    const avg = agreeing.reduce((a, b) => a + b, 0) / agreeing.length;
+    const offsetSec = Math.round(avg * 100) / 100;
+    return {
+      kind: 'regions',
+      method: 'youtube-cc',
+      videoId,
+      regions: [{ fromMvSec: 0, offsetSec }],
+      summaryOffsetSec: offsetSec
+    };
   }
 
   /**
@@ -870,7 +782,7 @@ try {
 
     for (const [cmd, args] of this._getYtDlpCandidates(urlsArgs)) {
       try {
-        const out = await execFileText(cmd, args, { timeoutMs: 20000, signal });
+        const out = await runProgram(cmd, args, { timeoutMs: 20000, signal });
         const lines = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
         if (lines.length >= 2) {
           return { mvUrl: lines[0], studioUrl: lines[1] };
@@ -879,12 +791,11 @@ try {
         if (err && err.name === 'AbortError') throw err;
       }
     }
-    return null;
+    throw new Error('yt-dlp returned no audio address');
   }
 
   async alignViaAudioSpectral(mvVideoId, studioVideoId, mvDuration, studioDuration, signal) {
     const urls = await this._resolveAudioUrls(mvVideoId, studioVideoId, signal);
-    if (!urls) return null;
 
     const ffmpegCmd = await this._getFfmpegCmd();
     const maxIntroGuess = Math.max(45, Math.min(110, Math.round((mvDuration - studioDuration) + 35)));
@@ -892,20 +803,20 @@ try {
     const mvDecodeSec = Math.min(Math.round(mvDuration || 240), stDecodeSec + maxIntroGuess);
 
     const [mvPcm, stPcm] = await Promise.all([
-      execFileBuf(ffmpegCmd, [
+      runProgram(ffmpegCmd, [
         '-nostdin', '-loglevel', 'error',
         '-t', String(mvDecodeSec),
         '-i', urls.mvUrl,
         '-ac', '1', '-ar', String(SAMPLE_RATE),
         '-f', 'f32le', 'pipe:1'
-      ], { timeoutMs: 25000, signal }),
-      execFileBuf(ffmpegCmd, [
+      ], { timeoutMs: 25000, encoding: 'buffer', signal }),
+      runProgram(ffmpegCmd, [
         '-nostdin', '-loglevel', 'error',
         '-t', String(stDecodeSec),
         '-i', urls.studioUrl,
         '-ac', '1', '-ar', String(SAMPLE_RATE),
         '-f', 'f32le', 'pipe:1'
-      ], { timeoutMs: 25000, signal })
+      ], { timeoutMs: 25000, encoding: 'buffer', signal })
     ]);
 
     const mvFeat = extractSpectralFlux(mvPcm);
@@ -948,90 +859,74 @@ try {
       if (cached !== undefined) return cached;
     }
 
-    try {
-      // Step 1: Identify exact YouTube Video ID
-      const ytVideo = await this.findYouTubeVideo(
-        track.rawTitle || track.title,
-        track.rawArtist || track.artist,
-        track.duration,
-        signal
-      );
-      if (!ytVideo) {
-        this._writeCache(key, null);
-        return null;
+    // A step that could not be asked (offline, refused, tools not installed yet) says nothing about the video.
+    // Its failure is skipped for now, but then the outcome must not be remembered.
+    let everyStepAnswered = true;
+    const ask = async (step, whenFailed) => {
+      try {
+        return await step();
+      } catch (err) {
+        if ((signal && signal.aborted) || (err && err.name === 'AbortError')) throw abortError();
+        everyStepAnswered = false;
+        return whenFailed;
       }
+    };
+    const finish = (map) => {
+      if (everyStepAnswered || (map && map.method !== 'sponsorblock')) this._writeCache(key, map);
+      return map;
+    };
 
-      const lrcDur = Number(lyricsData.duration || 0);
-      const durDiff = lrcDur > 0 ? Math.abs(track.duration - lrcDur) : 0;
+    // Step 1: Identify exact YouTube Video ID
+    const ytVideo = await ask(() => this.findYouTubeVideo(track.rawTitle || track.title, track.rawArtist || track.artist, track.duration, signal), null);
+    if (!ytVideo) return finish(null);
 
-      // Layer 1: SponsorBlock music_offtopic
-      let sbFallback = null;
-      const sbSegments = await this.fetchSponsorBlockOfftopic(ytVideo.videoId, signal);
-      if (sbSegments.length > 0) {
-        const introSeg = sbSegments.find((s) => s[0] <= 2.0);
-        const sbResult = {
-          kind: 'sponsorblock',
-          method: 'sponsorblock',
-          videoId: ytVideo.videoId,
-          segments: sbSegments,
-          summaryOffsetSec: introSeg ? Math.round((introSeg[1] - introSeg[0]) * 100) / 100 : 0
-        };
+    const lrcDur = Number(lyricsData.duration || 0);
+    const durDiff = lrcDur > 0 ? Math.abs(track.duration - lrcDur) : 0;
 
-        const sbTotal = sbSegments.reduce((acc, s) => acc + (s[1] - s[0]), 0);
-        // Trust SponsorBlock immediately when its total duration closely explains the MV/studio difference
-        if (durDiff < 8 || Math.abs(sbTotal - durDiff) <= 12) {
-          this._writeCache(key, sbResult);
-          return sbResult;
-        }
-        sbFallback = sbResult;
-      }
+    // Layer 1: SponsorBlock music_offtopic
+    let sbFallback = null;
+    const sbSegments = await ask(() => this.fetchSponsorBlockOfftopic(ytVideo.videoId, signal), []);
+    if (sbSegments.length > 0) {
+      const introSeg = sbSegments.find((s) => s[0] <= 2.0);
+      const sbResult = {
+        kind: 'sponsorblock',
+        method: 'sponsorblock',
+        videoId: ytVideo.videoId,
+        segments: sbSegments,
+        summaryOffsetSec: introSeg ? Math.round((introSeg[1] - introSeg[0]) * 100) / 100 : 0
+      };
 
-      // Layer 2: YouTube Manual CC Subtitle Alignment
-      const ccResult = await this.alignViaYouTubeManualCaptions(ytVideo.videoId, lyricsData.syncedLines, signal);
-      if (ccResult) {
-        this._writeCache(key, ccResult);
-        return ccResult;
-      }
-
-      // Layer 3: Multi-Chunk Audio Spectral Alignment against YouTube Music Studio Master
-      if (durDiff >= 3 || MV_HINT_RE.test(track.rawTitle || '')) {
-        try {
-          const studioTrack = await this.findStudioTrackOnYTM(
-            lyricsData.trackName || track.title,
-            lyricsData.artistName || track.artist,
-            lrcDur || track.duration,
-            signal
-          );
-          if (studioTrack && studioTrack.videoId !== ytVideo.videoId) {
-            const audioResult = await this.alignViaAudioSpectral(
-              ytVideo.videoId,
-              studioTrack.videoId,
-              track.duration,
-              studioTrack.durSec || lrcDur,
-              signal
-            );
-            if (audioResult) {
-              this._writeCache(key, audioResult);
-              return audioResult;
-            }
-          }
-        } catch (err) {
-          if (err && err.name === 'AbortError') throw err;
-          // Fall through cleanly to sbFallback if audio alignment encounters a transient error
-        }
-      }
-
-      if (sbFallback) {
-        this._writeCache(key, sbFallback);
-        return sbFallback;
-      }
-
-      this._writeCache(key, null);
-      return null;
-    } catch (err) {
-      if (err && err.name === 'AbortError') throw err;
-      return null;
+      const sbTotal = sbSegments.reduce((acc, s) => acc + (s[1] - s[0]), 0);
+      // Trust SponsorBlock immediately when its total duration closely explains the MV/studio difference
+      if (durDiff < 8 || Math.abs(sbTotal - durDiff) <= 12) return finish(sbResult);
+      sbFallback = sbResult;
     }
+
+    // Layer 2: YouTube Manual CC Subtitle Alignment
+    const ccResult = await ask(() => this.alignViaYouTubeManualCaptions(ytVideo.videoId, lyricsData.syncedLines, signal), null);
+    if (ccResult) return finish(ccResult);
+
+    // Layer 3: Multi-Chunk Audio Spectral Alignment against YouTube Music Studio Master
+    if (durDiff >= 3 || MV_HINT_RE.test(track.rawTitle || '')) {
+      const studioTrack = await ask(() => this.findStudioTrackOnYTM(
+        lyricsData.trackName || track.title,
+        lyricsData.artistName || track.artist,
+        lrcDur || track.duration,
+        signal
+      ), null);
+      if (studioTrack && studioTrack.videoId !== ytVideo.videoId) {
+        const audioResult = await ask(() => this.alignViaAudioSpectral(
+          ytVideo.videoId,
+          studioTrack.videoId,
+          track.duration,
+          studioTrack.durSec || lrcDur,
+          signal
+        ), null);
+        if (audioResult) return finish(audioResult);
+      }
+    }
+
+    return finish(sbFallback);
   }
 }
 
@@ -1040,6 +935,5 @@ module.exports = {
   extractSpectralFlux,
   alignChunkSpectral,
   buildRegionsFromChunks,
-  mapMvElapsedToSongTime,
   computeTitleOverlap
 };

@@ -4,8 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { parseTrackMetadata, isLikelyNonMusic, stripNoise } = require('../src/main/trackParser');
-const { LyricsService, parseLRC, findActiveLineIndex, scoreCandidate, toTraditional, toSimplified } = require('../src/main/lyricsService');
-const { MvSyncService, buildRegionsFromChunks, mapMvElapsedToSongTime, computeTitleOverlap } = require('../src/main/mvSyncService');
+const { LyricsService, parseLRC, scoreCandidate, toTraditional, toSimplified } = require('../src/main/lyricsService');
+const { MvSyncService, buildRegionsFromChunks, computeTitleOverlap } = require('../src/main/mvSyncService');
+const { findActiveLineIndex, mapMvElapsedToSongTime } = require('../src/shared/timeline');
 const { isNewerVersion, pickInstallerAsset } = require('../src/main/updateService');
 const { MESSAGES, detectSystemLanguage, resolveLanguage, t } = require('../src/shared/i18n');
 const { createTrayIconPng } = require('../src/main/trayIcon');
