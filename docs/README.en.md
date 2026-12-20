@@ -26,15 +26,15 @@ Play music on **YouTube, Spotify, YouTube Music, or Apple Music** and enjoy sync
 Go to the **[Releases Page](https://github.com/Peter11300/LyricsMarquee/releases/latest)** and pick your platform:
 
 ### 🪟 Windows 10 / 11
-1. Download **`LyricsMarquee-Setup-1.2.0.exe`** (1-click installer, recommended; or grab `LyricsMarquee-1.2.0-win.zip` for portable use).
+1. Download **`LyricsMarquee-Setup-1.3.0.exe`** (1-click installer, recommended; or grab `LyricsMarquee-1.3.0-win.zip` for portable use).
 2. Double-click the installer (no admin prompt required). It creates a Desktop shortcut and opens the **Quick Control Center** automatically.
 3. **If Windows SmartScreen shows "Windows protected your PC"**: This is normal for unsigned open-source apps. Click **More info → Run anyway**.
 4. Play any song on Spotify, Chrome / Edge (YouTube / YouTube Music), or Apple Music — lyrics appear immediately!
 
 ### 🍎 macOS (Apple Silicon M1–M4 & Intel)
 1. Download the `.dmg` for your Mac (or install via Homebrew: `brew install --cask peter11300/tap/lyricsmarquee`):
-   - **Apple Silicon (M1 / M2 / M3 / M4)**: **`LyricsMarquee-1.2.0-arm64.dmg`**
-   - **Intel Mac**: **`LyricsMarquee-1.2.0-x64.dmg`**
+   - **Apple Silicon (M1 / M2 / M3 / M4)**: **`LyricsMarquee-1.3.0-arm64.dmg`**
+   - **Intel Mac**: **`LyricsMarquee-1.3.0-x64.dmg`**
 2. Open the `.dmg` and drag **LyricsMarquee** into your **Applications** folder.
 3. **First launch warning (unsigned app)**: Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** (or Right-click the app → Open).
 4. Allow Automation permission when prompted so LyricsMarquee can detect Spotify / Apple Music.
@@ -48,7 +48,9 @@ Go to the **[Releases Page](https://github.com/Peter11300/LyricsMarquee/releases
 - **Flexible Layouts**: Switch between **1 / 2 / 3 / 5 / 7 / 11 lines** or **Full-Screen Scrolling Lyrics** (Apple Music / Spotify style), plus 3 visual themes (Frosted Glass, Full-Width Bar, Pure Transparent Text).
 - **Zero-Distraction Overlay**: Click-through by default and never steals keyboard focus or interrupts IME typing.
 - **Smart Video Auto-Hide**: Automatically hides during vlogs, tutorials, long videos (>12 min), fullscreen movies, or games. Press **`Ctrl + Shift + L`** (macOS: **`⌘ + ⇧ + L`**) anytime to toggle.
-- **3-Layer Automatic YouTube MV Sync**: Automatically handles MV story intros and mid-song skits via **SponsorBlock**, **YouTube manual CC**, and **multi-chunk audio waveform alignment** (1-click engine installer built in on Windows; `brew install yt-dlp ffmpeg` on macOS).
+- **3-Layer Automatic YouTube MV Sync**: Automatically handles MV story intros and mid-song skits via **SponsorBlock**, **YouTube manual CC**, and **multi-chunk audio waveform alignment** (on Windows the sync components install themselves in the background on first launch; `brew install yt-dlp ffmpeg` on macOS).
+- **Synced lyrics for Mandarin songs too**: when LRCLIB has no time-synced version, NetEase Cloud Music and QQ Music are tried automatically (unofficial public endpoints; only the song title and artist are sent).
+- **Put it where you want, as wide as you want**: choose "Move / Resize" in the settings, drag the bar anywhere, pull either side to change its width (double-click a side handle for automatic width), then lock it.
 - **Auto-Updates & Launch at Startup**: Checks GitHub Releases automatically and upgrades with 1 click while preserving all settings and cached lyrics.
 
 ---
