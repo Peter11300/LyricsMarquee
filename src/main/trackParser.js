@@ -7,7 +7,8 @@
 
 const { NOISE_WORD_RE, THEME_RE, stripTrailingNoise, cleanTitle, collapseSpaces, stripNoise, stripPlatformSuffix } = require('./titleCleaner');
 
-const FEAT_RE = /\s*[(\[]?\s*\b(?:(?:feat|ft)\.\s*|(?:feat|ft|featuring|with)\s+)[^)\]]+[)\]]?/gi;
+// "with" only in brackets: "Stay With Me" is a song name
+const FEAT_RE = /\s*[(\[]\s*with\s+[^)\]]+[)\]]|\s*[(\[]?\s*\b(?:(?:feat|ft)\.\s*|(?:feat|ft|featuring)\s+)[^)\]]+[)\]]?/gi;
 
 // Uploaders that are a label, a TV channel or a lyrics channel rather than the singer
 const CHANNEL_NOISE_RE = /(?:records?|music|vevo|official|channel|entertainment|tv|studio|labels?|lyrics?|smtown|1thek|jyp|first take|sessions?|network|anime|movies?|vibes?|唱片|音樂|音乐|娛樂|娱乐|官方|頻道|频道|歌詞|歌词|華研|チャンネル|公式)/i;
@@ -128,7 +129,7 @@ function nameVariants(text) {
 
 // 3-character names that start with a surname which rarely starts a song title. Only a hint for which side of
 // "A - B" is the singer; the lookup has the last word.
-const PERSON_NAME_RE = /^[陳陈林李王張张劉刘蔡楊杨鄭郑謝谢郭洪邱曾廖賴赖徐周葉叶蘇苏莊庄呂吕羅罗蕭萧潘簡简朱鍾钟彭詹胡施沈余盧卢梁趙赵顏颜柯翁魏孫孙戴范宋鄧邓杜傅侯曹薛卓馮冯董姚鄒邹韓韩譚谭袁崔古][\u4e00-\u9fff]{2}$/;
+const PERSON_NAME_RE = /^[陳陈林李王張张劉刘蔡楊杨鄭郑謝谢郭洪邱曾廖賴赖徐周葉叶蘇苏莊庄呂吕羅罗蕭萧潘簡简朱鍾钟蔣蒋彭詹胡施沈余盧卢梁趙赵顏颜柯翁魏孫孙戴范宋鄧邓杜傅侯曹薛卓馮冯董姚鄒邹韓韩譚谭袁崔古][\u4e00-\u9fff]{2}$/;
 
 function isPersonName(text) {
   return PERSON_NAME_RE.test(languageVariants(text)[0] || '');
@@ -146,7 +147,7 @@ function splitArtistTitle(text) {
   // "蘇宥蓉-心若下車": without spaces only when a CJK name touches the dash, so "Jay-Z" stays whole
   const m = spaced || text.match(/^([^-–—]*[\u3400-\u9fff\u3040-\u30ff])[-–—]([^-–—]{2,})$/) || text.match(/^([^-–—]{2,})[-–—]([\u3400-\u9fff\u3040-\u30ff][^-–—]*)$/);
   if (!m) return null;
-  const left = stripTrailingNoise(m[1]);
+  const left = stripTrailingNoise(m[1].replace(/^(?:\s*(?:【[^【】]*】|\[[^\[\]]*\]))+(?=\s*\S)/, ''));
   const right = collapseSpaces(m[2]);
   return left && right ? { artist: left, title: right } : null;
 }
@@ -201,7 +202,13 @@ const sameName = (a, b) => {
 const NOT_A_SINGER_RE = new RegExp(`^(?:official|m/?v|p/?v|lyrics?|ost|官方|抖音|新歌|熱門|热门|經典|经典|${THEME_RE.source}|\\s)+$`, 'i');
 
 function cleanSinger(text) {
-  const s = collapseSpaces(String(text || '').replace(/^(?:\s*(?:【[^【】]*】|『[^『』]*』|\[[^\[\]]*\]))+/, '').replace(/\s*[-–—]$/, '')).replace(/[!！。…\s]+$/, (end) => (/…/.test(end) ? '…' : ''));
+  const s = collapseSpaces(String(text || '')
+    .replace(/[!！。\s]+$/, '')
+    .replace(/^.*[!！。?？](?=.*[\u3400-\u9fff])/, '') // "撕心裂肺的痛！黄霄雲"
+    .replace(/(?<=\S{2})(?:演唱|原唱)(?:(?:一首|19|20).*)?$/, '') // "悠禾演唱2026超火伤感情歌"
+    .replace(/(?<=\S{2})\s*(?:全新|深情|高燃|傾情|倾情|温柔|溫柔)*(?:演绎|演繹|对唱|對唱|合唱|献唱|獻唱)$/, '')
+    .replace(/^(?:\s*(?:【[^【】]*】|『[^『』]*』|\[[^\[\]]*\]))+/, '')
+    .replace(/\s*[-–—]$/, ''));
   if (!s || s.length > 40 || /…/.test(s) || NOT_A_SINGER_RE.test(s) || (NOISE_SEGMENT_RE.test(s) && !/[\p{Script=Latin}]{2,}\s+[\p{Script=Latin}]{2,}/u.test(s))) return '';
   return s;
 }
@@ -216,7 +223,7 @@ function isSongFirst(rawTitle) {
  * Possible readings of a cleaned title as { artist, title }, most likely first.
  * Every reading is only a search suggestion: the lyrics lookup verifies it against the title before using it.
  */
-function readTitle(cleaned, channel, { trustArtist, songFirst }) {
+function readTitle(cleaned, channel, { trustArtist, songFirst, songEnds }) {
   const readings = [];
   const add = (artist, title) => { if (title) readings.push({ artist: artist || '', title }); };
   const singer = channel && !CHANNEL_NOISE_RE.test(channel) ? channel : '';
@@ -240,7 +247,11 @@ function readTitle(cleaned, channel, { trustArtist, songFirst }) {
       marked = findMarkedSong(segment);
     }
     const dashSource = marked && marked.before ? marked.before.replace(/\s*[-–—]$/, '') : segment.split(/\s+\/\s+/)[0];
-    const dash = splitArtistTitle(dashSource);
+    // "back number-Blue Amber": without spaces only when the channel says where the singer ends
+    const glued = channel && dashSource.toLowerCase().startsWith(`${channel.toLowerCase()}-`) ? { artist: channel, title: collapseSpaces(dashSource.slice(channel.length + 1)) } : null;
+    const dash = glued || splitArtistTitle(dashSource);
+    // "The Beatles - The Beatles - Let It Be"
+    if (dash && dash.title.startsWith(`${dash.artist} - `)) dash.title = dash.title.slice(dash.artist.length + 3);
     const addDash = () => {
       if (!dash) return;
       const byChannel = (name) => Boolean(channel) && sameName(channel, name);
@@ -271,6 +282,8 @@ function readTitle(cleaned, channel, { trustArtist, songFirst }) {
     if (dash) { addDash(); return; }
 
     const slash = segment.split(/\s+\/\s+|(?<=[\u3400-\u9fff\u3040-\u30ff])\/|\/(?=[\u3400-\u9fff\u3040-\u30ff])/).map(collapseSpaces).filter(Boolean);
+    // "HOW THE WORLD GOES (Official MV) | A Message ...": a note ends the song, what follows is a description
+    if (i === 0 && songEnds && singer && !segments.some((x) => sameName(x, channel))) { add(singer, segment); return; }
     const pair = slash.length > 1 ? slash : (i === 0 && segments.length > 1 && !findMarkedSong(segments[1]) ? segments : null);
     if (pair) {
       const channelIsFirst = Boolean(channel) && sameName(channel, pair[0]);
@@ -287,6 +300,8 @@ function readTitle(cleaned, channel, { trustArtist, songFirst }) {
   if (readings.length === 0) {
     const words = plain.split(' ');
     const twoNames = words.length === 2 && words.every((w) => CJK_RE.test(w));
+    const band = twoNames && words.find((w) => /(?:樂團|乐团|樂隊|乐队|合唱團|合唱团)$/.test(w));
+    if (band) add(band, words.find((w) => w !== band));
     const named = plain.match(/^(\S[^()]*)\(([^()]+)\)\s*(\S[^()]*)\(([^()]+)\)$/); // "정승환 (Jung Seung-Hwan) 너였다면 (If It Is You)"
     if (named) add(`${named[1]}(${named[2]})`, `${named[3]}(${named[4]})`);
     // A singer's own channel: the whole title is the song. Any other channel: the singer must be in the title.
@@ -330,7 +345,7 @@ function parseTrackMetadata(rawTitle, rawArtist = '', { trustArtist = false } = 
   // Lyrics channels sign their titles: "楊丞琳 - 雨愛 歌詞 lyrics SMDlyrics"
   const signature = channel.replace(/\s+/g, '');
   if (CHANNEL_NOISE_RE.test(channel) && cleaned.endsWith(` ${signature}`)) cleaned = stripTrailingNoise(cleaned.slice(0, -signature.length));
-  const readings = readTitle(cleaned, channel, { trustArtist: (trustArtist || isTopic) && Boolean(channel), songFirst: isSongFirst(rawTitle) });
+  const readings = readTitle(cleaned, channel, { trustArtist: (trustArtist || isTopic) && Boolean(channel), songFirst: isSongFirst(rawTitle), songEnds: /^[^|｜]*[(（][^()（）]*\b(?:official|mv|video|lyrics?)\b[^()（）]*[)）]\s*[|｜]/i.test(rawTitle) });
 
   const candidates = [];
   const push = (artist, title) => {

@@ -14,7 +14,7 @@ const { sanitizeAppearance } = require('../src/shared/appearance');
 const { isNewerVersion } = require('../src/main/updateService');
 
 const SINGERS = ['陳粒', '老王樂隊', '周杰倫', '拍謝少年', '米津玄師', 'Hello Nico', 'deca joins', 'YOASOBI', 'IU', 'Taylor Swift', '9m88'];
-const SONGS = ['果實', '花', '安九', '群青', '那些失眠的夜', '望時間會留', 'Shape of You', 'Love Story', 'above the time', 'FOCUS'];
+const SONGS = ['Stay With Me', '果實', '花', '安九', '群青', '那些失眠的夜', '望時間會留', 'Shape of You', 'Love Story', 'above the time', 'FOCUS'];
 const LABELS = ['黑市音樂', '華研國際', 'HYBE LABELS', 'JYP Entertainment', 'THE FIRST TAKE', 'CST Music Channel'];
 const WORKS = ['《棋魂》片尾曲', '(電影《太空潛航者》主題曲)', 'TVアニメ『ブルーロック』主題歌', '【三立八點檔『炮仔聲』片頭曲】'];
 const NOISE = ['', ' Official Music Video', ' (Official Music Video)', '【動態歌詞Lyrics】', '【高音質 動態歌詞 Lyrics】', ' [Official MV]', ' 官方MV', ' M/V', '（官方完整版）', ' #翻唱 #新歌', ' 🎵', ' - YouTube'];
@@ -144,7 +144,24 @@ test('titles that name the song first, or the singer after it, are read the righ
     ['麋先生MIXER【廢廢Veg Out】Official Music Video / 公視迷你劇集《大債時代》片尾曲', '麋先生MIXER', '麋先生', '廢廢'],
     ['楊丞琳 Rainie Yang - 雨愛 歌詞 lyrics SMDlyrics', 'SMD lyrics', '楊丞琳', '雨愛'],
     ['[또 오해영 (Another Miss Oh) OST Part 5] 정승환 (Jung Seung-Hwan) 너였다면 (If It Is You) MV', 'STONE MUSIC', '정승환', '너였다면'],
-    ['OST | 片尾曲MV《落墨》 钟汉良深情献唱！【锦心似玉 The Sword and The Brocade】', '腾讯视频 - Get the WeTV APP', '钟汉良深情献唱', '落墨'],
+    ['OST | 片尾曲MV《落墨》 钟汉良深情献唱！【锦心似玉 The Sword and The Brocade】', '腾讯视频 - Get the WeTV APP', '钟汉良', '落墨'],
+    ['王心凌 -《一點點》Official Lyrics Video【高音質 動態歌詞 Lyrics】', 'CST Music Channel', '王心凌', '一點點'],
+    ['生命氣息樂團  生命邊緣人', 'J Stone (J.S)', '生命氣息樂團', '生命邊緣人'],
+    ['【顏社】Leo王 - 拖油瓶 (Music Video)', '顏社 KAO!INC.', 'Leo王', '拖油瓶'],
+    ['The Beatles - The Beatles - Let It Be (Official Music Video) [Remastered 2015]', 'The Beatles', 'The Beatles', 'Let It Be'],
+    ['back number-Blue Amber', 'back number', 'back number', 'Blue Amber'],
+    ['玖壹壹(Nine one one) - LOCAL 官方MV首播', '玖壹壹', '玖壹壹', 'LOCAL'],
+    ['Angela 張韶涵 - That Girl官方完整HD版MV [That Girl Official HD MV]', '張韶涵Angela Zhang', '張韶涵', 'That Girl'],
+    ['完整版——周传雄《寂寞沙洲冷》空灵女声版 ，【动态歌词lyrics】#治愈女声', 'Chole (柯唯)', '周传雄', '寂寞沙洲冷'],
+    ['蕭敬騰 複製人 完整版MV -華納official HQ官方版MV', '華納音樂 Warner Music Taiwan', '蕭敬騰', '複製人'],
+    ['【歌手·单曲纯享】#YELLOW #黄宣《#独上C楼》标志性的形象搭配独特的音乐风格 #OneTake | Singer 2024 EP2 | MangoTV', '湖南卫视芒果TV官方频道', '黄宣', '独上C楼'],
+    ['林必媜 Gean Lim丨舞女(闽南语版)【情深深雨濛濛 专辑】官方4k MV首播｜Official 4K Music Video', 'Metro Muzik Chinese 樂都唱片', '林必媜', '舞女'],
+    ['陶喆 David Tao - 愛很簡單 (I Love You)【字幕歌詞】 Chinese Pinyin Lyrics I 1997 年《David Tao》專輯。', 'NKstudio73', '陶喆', '愛很簡單'],
+    ['郭力原唱一首伤感情歌《对你犯了错》，歌词走心，歌声动听而深情', "小宝音悦丨Bao's Music Joy", '郭力', '对你犯了错'],
+    ['悠禾演唱2026超火伤感情歌《爱已入了心情已入了骨》#伤感音乐 ', '小宇音乐Xiaoyu Music', '悠禾', '爱已入了心情已入了骨'],
+    ['【纯享版】张碧晨侯明昊全新演绎《甲乙丙丁(你我怎么两清)》 把爱情里的拉扯唱到极致！#天赐的声音7', '浙江卫视音乐频道', '张碧晨侯明昊', '甲乙丙丁'],
+    ['[60fps] 張韶涵 Angela Zhang - 昔漣 Ripples of Past Reverie [Official Music Video] 官方完整版MV（《崩壞：星穹鐵道》中文單曲）', 'Mainland China CPOP MV 2', '張韶涵', '昔漣'],
+    ['HOW THE WORLD GOES (Official MV) | A Message to the World', 'Supa Fantastic', 'Supa Fantastic', 'HOW THE WORLD GOES'],
     ['[Ado]  "Bad Apple!!" Cover ', 'Ado Fan', 'Ado', 'Bad Apple!!'],
     ['Santé - ?te 壞特｜Official Lyric Video', 'ChynaHouse', 'Santé', '壞特']
   ];
@@ -152,6 +169,16 @@ test('titles that name the song first, or the singer after it, are read the righ
     .filter(({ got, artist, song }) => got.artist !== artist || got.title !== song)
     .map(({ title, got, artist, song }) => `${title} → ${got.artist} / ${got.title}，應為 ${artist} / ${song}`);
   assert.deepEqual(wrong, []);
+});
+
+test('of several singers with the same song name and length, the one most records agree on is used', async () => {
+  const svc = new LyricsService();
+  const record = (artistName) => ({ trackName: 'Golden', artistName, duration: 199, syncedLyrics: '[00:01.00]a\n[00:02.00]b' });
+  svc._fetchJson = async (url) => (url.includes('/get?') ? null : [record('Mt. Wolf'), record('HUNTR/X'), record('HUNTR/X'), record('HUNTR/X')]);
+  svc._fetchFallbackJson = async () => ({});
+  const title = '‘Golden’ Lyric Video | KPop Demon Hunters | Netflix Family';
+  const found = await svc.fetchLyrics({ ...parseTrackMetadata(title, 'Netflix Family'), rawTitle: title, rawArtist: 'Netflix Family', duration: 199 });
+  assert.equal(found.artistName, 'HUNTR/X');
 });
 
 test('what was found corrects the names on the badge, but a cover keeps its own singer', async () => {
@@ -167,6 +194,14 @@ test('what was found corrects the names on the badge, but a cover keeps its own 
   // Nothing in this title says which one is the singer
   assert.deepEqual(await look('Santé - ?te 壞特｜Official Lyric Video', 'ChynaHouse', { trackName: 'Santé', artistName: '坏特 ?te', duration: 214 }), { artist: '壞特', title: 'Santé' });
   assert.deepEqual(await look('雨爱 (Rainie Love) - Rainie Yang [Ch/Pinyin/Eng Lyrics]', 'Exzelyon', { trackName: '雨愛', artistName: 'Rainie Yang', duration: 260 }), { artist: 'Rainie Yang', title: '雨爱' });
+  // The song was found although the title could not be taken apart: its own names are used
+  assert.deepEqual(await look('伍佰&China Blue 我們註定在一起 HD 官方 MV', 'UNIVERSAL MUSIC TAIWAN 環球音樂', { trackName: '我們註定在一起', artistName: '伍佰 & China Blue', duration: 299 }), { artist: '伍佰 & China Blue', title: '我們註定在一起' });
+  assert.deepEqual(await look('英皇娛樂 許靖韻 Angela Hui《連自己都不夠快樂》(People Pleaser) [Official MV]', '許靖韻「小背心」Angela Hui', { trackName: '連自己都不夠快樂 (Live)', artistName: '許靖韻', duration: 215 }), { artist: '許靖韻', title: '連自己都不夠快樂' });
+  // Several singers: naming one of them is right, and the other order is still recognised
+  assert.deepEqual(await look("LISA / 和你在一起 When I'm With You (feat. 泰拉 Tyla) (中字MV)", '台灣索尼音樂 Sony Music Taiwan', { trackName: "When I'm With You", artistName: 'LISA Tyla', duration: 173 }), { artist: 'LISA', title: "When I'm With You" });
+  assert.equal(await look('Bii畢書盡 & 徐暐翔Vash Hsu《想要保護的 As Long As》Official Music Video', '台灣索尼音樂', { trackName: '想要保護的', artistName: '畢書盡 徐暐翔', duration: 256 }), null);
+  // Of the names in the database, the one the video uses
+  assert.equal((await look('(G)I-DLE /. Queencard 美麗女王【MV 韓繁中字 Chinese Lyrics】', 'JT的翻譯小窩', { trackName: '퀸카 (Queencard)', artistName: '(G)I-DLE', duration: 161 })).title, 'Queencard');
   // Already right, and a cover under the original singer's lyrics: no change
   assert.equal(await look('陳粒 - 果實', '黑市音樂', { trackName: '果實', artistName: '陳粒', duration: 262 }), null);
   assert.equal(await look('趙乃吉 - 多想留在你身邊【動態歌詞】翻唱歌曲 (原唱:劉增瞳)', '4K Music Make', { trackName: '多想留在你身邊', artistName: '劉增瞳', duration: 213 }), null);

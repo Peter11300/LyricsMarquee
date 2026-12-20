@@ -217,16 +217,32 @@ function scoreCandidate(candidate, query) {
 }
 
 /**
- * "A - B" does not say which one is the singer, but the record that was found does.
- * @returns {{ artist: string, title: string } | null} the right names when the first reading was wrong, else null
+ * "A - B" does not say which one is the singer, and some titles cannot be taken apart at all, but the record that was
+ * found knows both names.
+ * @returns {{ artist: string, title: string } | null} the right names when the first reading was not, else null
  */
-function correctReading(record, query) {
+function correctReading(record, query, convert) {
   const titleFits = (title) => matchTextSimilarity(record.trackName, title) >= 0.9;
+  const allSingers = normalizeForCompare(record.artistName);
+  const singerFits = (artist) => matchArtistSimilarity(record.artistName, artist) >= 0.9 || isInContext(artistVariants(artist || ''), allSingers);
+  const sameSinger = singerFits(query.artist);
+  if (titleFits(query.title) && sameSinger) return null;
+
+  // Another singer but the right song is a cover, unless the "singer" is only the label that uploaded it
   const uploader = normalizeForCompare(query.artist) === normalizeForCompare(query.uploader) && isLabelChannel(query.uploader);
-  // The song is right. Another singer then means a cover, unless the "singer" is only the label that uploaded it.
-  if (titleFits(query.title) && !uploader) return null;
-  const right = (query.alternates || []).find((pair) => pair.artist && titleFits(pair.title) && matchArtistSimilarity(record.artistName, pair.artist) >= 0.9);
-  return right ? { artist: right.artist, title: right.title } : null;
+  const namedInTitle = isInContext(artistVariants(record.artistName), query.context);
+  if (titleFits(query.title) && query.artist && !uploader && (COVER_RE.test(query.context) || !namedInTitle)) return null;
+
+  // As written in the video title when one of the other readings fits, otherwise as the database writes it
+  const right = (query.alternates || []).find((pair) => pair.artist && titleFits(pair.title) && singerFits(pair.artist));
+  if (right) return { artist: right.artist, title: right.title };
+  if (!sameSinger && !namedInTitle) return null;
+  const names = nameVariants(stripNoise(record.trackName) || record.trackName);
+  const written = names.find((name) => isInContext([name], query.context)) || names[0];
+  return {
+    artist: sameSinger ? query.artist : convert(record.artistName),
+    title: titleFits(query.title) ? query.title : convert(written)
+  };
 }
 
 function formatLyricsResult(record, convertTraditional) {
@@ -437,7 +453,7 @@ class LyricsService {
       searchText: track.rawTitle ? stripNoise(track.rawTitle).slice(0, 60) : '',
       uploader: track.isManual ? '' : track.rawArtist || ''
     };
-    const present = (record) => ({ ...formatLyricsResult(record, convertTraditional), reading: correctReading(record, primaryQuery) });
+    const present = (record) => ({ ...formatLyricsResult(record, convertTraditional), reading: correctReading(record, primaryQuery, convertTraditional ? toTraditional : (x) => x) });
 
     const key = this._cacheKey(track);
     if (!bypassCache) {
@@ -485,8 +501,12 @@ class LyricsService {
         const answers = await Promise.allSettled(batch.map((q) => this._fetchJson(`${LRCLIB_BASE}/search?${new URLSearchParams({ q })}`, signal)));
         for (const { reason, value } of answers) {
           if (reason) noteLrclibFailure(reason);
-          for (const item of Array.isArray(value) ? value : []) {
-            const score = scoreCandidate(item, primaryQuery);
+          const items = Array.isArray(value) ? value : [];
+          // Same name and length, different singers: the singer most records agree on
+          const agreeing = (item) => items.filter((other) => normalizeForCompare(other.artistName) === normalizeForCompare(item.artistName)
+            && normalizeForCompare(other.trackName) === normalizeForCompare(item.trackName)).length;
+          for (const item of items) {
+            const score = scoreCandidate(item, primaryQuery) + Math.min(agreeing(item), 5) / 10;
             if (score > bestScore) {
               bestScore = score;
               bestRecord = item;
