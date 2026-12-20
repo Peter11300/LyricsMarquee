@@ -44,12 +44,14 @@ function makeApp() {
   app.lyricsService = {
     fetchLyrics: (track, { signal }) => new Promise((resolve, reject) => { pending.push({ track, signal, resolve, reject }); })
   };
+  const wordLookups = [];
+  app.wordLyrics = { find: (track, base, { signal }) => (base ? new Promise((resolve) => { wordLookups.push({ track, base, signal, resolve }); }) : Promise.resolve(app.wordsWithoutBase || null)) };
   const syncedWith = [];
   app.mvSyncService = {
     fetchYouTubeCaptionsFallback: async () => null,
     shouldAnalyze: (track) => { syncedWith.push(track); return false; }
   };
-  return { app, pending, syncedWith };
+  return { app, pending, syncedWith, wordLookups };
 }
 
 const settle = async () => { for (let i = 0; i < 6; i++) await null; };
@@ -205,4 +207,155 @@ test('looking a song up by hand also works for a video that was skipped as not b
   assert.equal(pending.filter((p) => !p.signal.aborted).length, 1, 'the next poll must not cancel it');
   app._handleDetectedTrack(song('B', 3000));
   assert.equal(app.skippedReason, 'nonMusic', 'only for that video');
+});
+
+const WORDS = { lines: [{ time: 1, end: 2, text: '字', words: [{ time: 1, end: 2, text: '字' }] }], credit: null, source: 'amll' };
+const playing = async (ctx, title, lines = 2) => {
+  ctx.app.settings = { ...ctx.app.settings, visibleLines: lines };
+  ctx.app._handleDetectedTrack(song(title));
+  const p = ctx.pending.shift();
+  p.resolve(lyricsFor(p.track));
+  await settle();
+};
+
+test('word-by-word lyrics replace the line lyrics once, with any number of lines but not in the ticker', async () => {
+  const ticker = makeApp();
+  ticker.app.settings = { ...ticker.app.settings, displayMode: 'continuousTicker' };
+  await playing(ticker, 'A', 5);
+  assert.equal(ticker.wordLookups.length, 0, 'the ticker shows no single line to colour');
+  ticker.app.cleanupTimers();
+
+  for (const lines of [5, 'fullscreen']) {
+    const ctx = makeApp();
+    await playing(ctx, 'A', lines);
+    assert.equal(ctx.wordLookups.length, 1, `looked up for ${lines} lines`);
+    ctx.wordLookups[0].resolve(WORDS);
+    await settle();
+    assert.equal(ctx.app.lyricsData.syncedLines, WORDS.lines);
+    assert.equal(ctx.app.lyricsData.trackName, 'A', 'everything else of the lyrics stays');
+    ctx.app._updateSetting('visibleLines', 1);
+    ctx.app._updateSetting('wordByWord', false);
+    assert.equal(ctx.wordLookups.length, 1, 'not looked up again');
+    ctx.app.cleanupTimers();
+  }
+});
+
+test('word-by-word lyrics of the previous song never reach the next one', async () => {
+  const ctx = makeApp();
+  await playing(ctx, 'A');
+  await playing(ctx, 'B');
+  assert.equal(ctx.wordLookups[0].signal.aborted, true);
+  ctx.wordLookups[0].resolve(WORDS);
+  await settle();
+  assert.equal(ctx.app.lyricsData.syncedLines[0].text, 'B');
+  ctx.app.cleanupTimers();
+});
+
+test('a song without timed lyrics is shown when the word-by-word collections have it', async () => {
+  for (const answer of [null, { hasSynced: false, hasPlain: true, syncedLines: [], plainLines: ['x'], trackName: 'A' }]) {
+    const ctx = makeApp();
+    ctx.app.wordsWithoutBase = WORDS;
+    ctx.app._handleDetectedTrack(song('A'));
+    ctx.pending.shift().resolve(answer);
+    await settle();
+    assert.equal(ctx.app.lyricsStatus, 'synced');
+    assert.equal(ctx.app.lyricsData.syncedLines, WORDS.lines);
+    assert.equal(ctx.syncedWith.length, 1, 'the video is still matched to the song');
+    ctx.app.cleanupTimers();
+  }
+});
+
+test('word-by-word lyrics are looked up when the browser reports the length only later', async () => {
+  const ctx = makeApp();
+  ctx.app.settings = { ...ctx.app.settings, visibleLines: 2 };
+  ctx.app._handleDetectedTrack(song('A', null));
+  const p = ctx.pending.shift();
+  p.resolve(lyricsFor(p.track));
+  await settle();
+  assert.equal(ctx.wordLookups.length, 0, 'nothing to follow yet');
+  ctx.app._handleDetectedTrack(song('A'));
+  await settle();
+  assert.equal(ctx.wordLookups.length, 1);
+  ctx.app._handleDetectedTrack(song('A'));
+  assert.equal(ctx.wordLookups.length, 1, 'not with every poll');
+  ctx.app.cleanupTimers();
+});
+
+const PLAIN = { hasSynced: false, hasPlain: true, syncedLines: [], plainLines: ['x'], trackName: 'A' };
+
+test('plain lyrics are shown at once and stay when the word-by-word lookup fails', async () => {
+  const ctx = makeApp();
+  let fail;
+  ctx.app.wordLyrics.find = () => new Promise((_resolve, reject) => { fail = reject; });
+  ctx.app._handleDetectedTrack(song('A'));
+  ctx.pending.shift().resolve(PLAIN);
+  await settle();
+  assert.equal(ctx.app.lyricsStatus, 'plain');
+  fail(new Error('broken'));
+  await settle();
+  assert.equal(ctx.app.lyricsStatus, 'plain');
+  assert.equal(ctx.app.lyricsData, PLAIN);
+  ctx.app.cleanupTimers();
+});
+
+test('when LRCLIB is down the other collections are asked, and when one of those is down the lookup is repeated', async () => {
+  const down = makeApp();
+  down.app.wordsWithoutBase = WORDS;
+  down.app._handleDetectedTrack(song('A'));
+  down.pending.shift().reject(new LyricsUnavailableError());
+  await settle();
+  assert.equal(down.app.lyricsStatus, 'synced');
+  down.app.cleanupTimers();
+
+  const unsure = makeApp();
+  unsure.app.wordLyrics.find = async () => { throw new LyricsUnavailableError(); };
+  unsure.app._handleDetectedTrack(song('A'));
+  unsure.pending.shift().resolve(null);
+  await settle();
+  assert.equal(unsure.app.lyricsStatus, 'notFound');
+  assert.ok(unsure.app.lookupRetryTimer, 'asked again later');
+  unsure.app.cleanupTimers();
+});
+
+test('hiding and showing the bar during the word-by-word lookup starts it again', async () => {
+  const ctx = makeApp();
+  await playing(ctx, 'A');
+  ctx.app._toggleVisible();
+  assert.equal(ctx.wordLookups[0].signal.aborted, true);
+  ctx.app._toggleVisible();
+  assert.equal(ctx.wordLookups.length, 2);
+  ctx.app.cleanupTimers();
+});
+
+test('Ctrl+Alt+P plays or pauses, and the tray shows the shortcut only when it works', () => {
+  const keys = {};
+  fakeElectron.globalShortcut.register = (accel, fn) => { keys[accel] = fn; return accel !== 'CommandOrControl+Shift+L'; };
+  const { app } = makeApp();
+  let toggles = 0;
+  app.monitor = { togglePlayPause: () => { toggles++; return true; } };
+  app._registerShortcuts();
+  keys['CommandOrControl+Alt+P']();
+  assert.equal(toggles, 1);
+  assert.match(app._withShortcut('trayPlayPause', 'play'), /\(Ctrl\+Alt\+P\)$/);
+  assert.doesNotMatch(app._withShortcut('trayHideOverlay'), /Ctrl/, 'Ctrl+Shift+L was taken, so its hint goes');
+  fakeElectron.globalShortcut.register = () => false;
+  app._registerShortcuts();
+  assert.doesNotMatch(app._withShortcut('trayPlayPause', 'play'), /Ctrl/);
+  delete fakeElectron.globalShortcut.register;
+});
+
+test('word-by-word colouring can be switched from the tray menu', () => {
+  let menu = null;
+  fakeElectron.Menu.buildFromTemplate = (t) => t;
+  const { app } = makeApp();
+  app.tray = { setToolTip: noop, setContextMenu: (m) => { menu = m; } };
+  const find = (items) => items.flatMap((i) => [i, ...find(i.submenu || [])]);
+  const item = () => find(menu).find((i) => i.label === app._t('toggleWordByWordTitle'));
+  app._rebuildTrayMenu();
+  assert.equal(item().checked, true);
+  item().click();
+  assert.equal(app.settings.wordByWord, false);
+  assert.equal(item().checked, false, 'the menu shows the new state');
+  delete fakeElectron.Menu.buildFromTemplate;
+  app.cleanupTimers();
 });

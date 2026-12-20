@@ -2,6 +2,18 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [Unreleased]
+### Added
+- **Words light up as they are sung**, like karaoke, in one line, several lines and full screen. Word timing comes from the AMLL TTML database, LRCLIB and Unison; songs without it keep showing whole lines. Can be switched off in the settings window.
+- Songs without time-synced lyrics on LRCLIB are also looked up in those word-by-word collections.
+- **Play / Pause** with Ctrl+Alt+P (⌘⌥P on Mac) or the tray menu, for the player whose song is on the lyrics bar.
+
+### Changed
+- Simplified Chinese lyrics are converted to Taiwan wording as well as Traditional characters (信息 → 資訊, 视频 → 影片).
+
+### Fixed
+- Lyrics taken from a video's own subtitles stayed in Simplified Chinese with conversion switched on.
+
 ## [1.4.0] - 2026-12-21
 ### Added
 - **Custom look**: six one-click color themes plus your own colors, background strength, corner radius, text weight and any installed font, with a live sample in the settings window. The outline around the letters follows the text color, and a hint appears when text and background are too similar.

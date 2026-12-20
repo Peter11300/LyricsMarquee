@@ -30,6 +30,7 @@
     chkSmartHide: document.getElementById('chkSmartHide'),
     chkFullscreenHide: document.getElementById('chkFullscreenHide'),
     chkMvSync: document.getElementById('chkMvSync'),
+    chkWordByWord: document.getElementById('chkWordByWord'),
     engineCard: document.getElementById('engineCard'),
     engineStatusText: document.getElementById('engineStatusText'),
     engineSubText: document.getElementById('engineSubText'),
@@ -149,6 +150,7 @@
     els.chkSmartHide.checked = Boolean(s.hideWhenNotFound && s.filterNonMusic);
     els.chkFullscreenHide.checked = Boolean(s.hideWhenFullscreen);
     els.chkMvSync.checked = Boolean(s.autoMvSync);
+    els.chkWordByWord.checked = Boolean(s.wordByWord);
     els.btnToggleVis.textContent = s.isVisible ? tr('btnHideLyrics') : tr('btnShowLyrics');
 
     if (latestEngineStatus) {
@@ -264,6 +266,10 @@
 
   els.chkMvSync.addEventListener('change', () => {
     window.lyricsAPI.updateSetting('autoMvSync', els.chkMvSync.checked, false);
+  });
+
+  els.chkWordByWord.addEventListener('change', () => {
+    window.lyricsAPI.updateSetting('wordByWord', els.chkWordByWord.checked, false);
   });
 
   els.btnSearch.addEventListener('click', () => {

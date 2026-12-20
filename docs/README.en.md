@@ -49,6 +49,7 @@ Go to the **[Releases Page](https://github.com/Peter11300/LyricsMarquee/releases
 - **Zero-Distraction Overlay**: Click-through by default and never steals keyboard focus or interrupts IME typing.
 - **Smart Video Auto-Hide**: Automatically hides during vlogs, tutorials, long videos (>12 min), fullscreen movies, or games. Press **`Ctrl + Shift + L`** (macOS: **`⌘ + ⇧ + L`**) anytime to toggle.
 - **3-Layer Automatic YouTube MV Sync**: Automatically handles MV story intros and mid-song skits via **SponsorBlock**, **YouTube manual CC**, and **multi-chunk audio waveform alignment** (on Windows the sync components install themselves in the background on first launch; `brew install yt-dlp ffmpeg` on macOS).
+- **Words light up as they are sung**: in one line, several lines or full screen, each word is colored as the singer reaches it, like karaoke. Songs without word timing show whole lines; you can switch it off in the settings.
 - **Make it yours**: six one-click color themes, or pick your own colors, background strength, corners, text weight and font with a live preview.
 - **Put it where you want, as wide as you want**: choose "Move / Resize" in the settings, drag the bar anywhere, pull either side to change its width (double-click a side handle for automatic width), then lock it.
 - **Auto-Updates & Launch at Startup**: Checks GitHub Releases automatically and upgrades with 1 click while preserving all settings and cached lyrics.

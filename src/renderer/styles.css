@@ -338,6 +338,27 @@ html, body {
   will-change: transform, opacity;
 }
 
+/* Word by word: the line is dimmed, and a copy in the full colour is uncovered up to the word being sung.
+   (A gradient clipped to the text would be hidden behind the text shadow.) */
+.current-line-text.word-by-word {
+  position: relative;
+  color: color-mix(in srgb, var(--line-text) 58%, transparent);
+}
+
+.current-line-text.word-by-word::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  white-space: pre;
+  color: var(--line-active);
+  clip-path: inset(-0.5em calc(100% - var(--sung, 0px)) -0.5em -0.5em);
+}
+
+/* Opaque here: the dark outline would shine through and make the words hard to read on a video */
+.style-transparentText .current-line-text.word-by-word {
+  color: color-mix(in srgb, var(--line-text) 72%, rgb(var(--outline)));
+}
+
 .current-line-text.muted {
   color: color-mix(in srgb, var(--line-text) 70%, transparent);
   font-weight: 500;
@@ -525,6 +546,32 @@ html, body {
 .multi-line-item.is-status {
   color: color-mix(in srgb, var(--line-text) 74%, transparent);
   font-weight: 500;
+}
+
+/* Word by word in the multi-line view: the same idea as the single line above, one box per word */
+.multi-line-item .w {
+  color: color-mix(in srgb, var(--line-text) 58%, transparent);
+}
+
+.style-transparentText .multi-line-item .w {
+  color: color-mix(in srgb, var(--line-text) 72%, rgb(var(--outline)));
+}
+
+.multi-line-item .w.sung {
+  color: var(--line-active);
+}
+
+.multi-line-item .w.now {
+  position: relative;
+}
+
+.multi-line-item .w.now::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  white-space: pre;
+  color: var(--line-active);
+  clip-path: inset(-0.5em calc(100% - var(--p, 0%)) -0.5em -0.5em);
 }
 
 /* Crisp readability for pure transparent multi-line / full-screen lyrics */

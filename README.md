@@ -49,6 +49,7 @@
 - **不干擾打字與工作**：預設**滑鼠穿透**，不影響點網頁、玩遊戲，也不搶中文輸入法選字焦點。
 - **看影片自動隱身**：在 YouTube 看 VLOG、開箱、教學、超過 12 分鐘長影片或全螢幕看劇時自動隱藏不擋字幕；快捷鍵 **`Ctrl + Shift + L`**（macOS 為 **`⌘ + ⇧ + L`**）隨時開關。
 - **YouTube MV 自動對時**：遇到有片頭劇情或中段插播的 Official MV，自動扣除劇情段讓歌詞準確對齊；Windows 第一次啟動會在背景自動裝好對時元件，不用任何操作（沒裝成功時可到設定中心按「重試安裝」；macOS 執行 `brew install yt-dlp ffmpeg`），連冷門華語 MV 也能自動聽聲音對齊。
+- **逐字上色，像 KTV 一樣**：唱到哪個字就亮到哪個字，單行、多行和全螢幕都可以；沒有逐字資料的歌維持整句顯示，也可以在設定中心關掉。
 - **外觀自己配**：六種配色一鍵套用，也能自己調文字與背景顏色、濃度、圓角、粗細和字體，邊調邊看效果。
 - **位置、寬度自己決定**：在設定中心點「拖曳移動／調寬度」，按住歌詞列拖到喜歡的位置、拉左右兩側調整寬度（在側邊把手上點兩下恢復自動寬度），再按「鎖定位置」。
 - **自動檢查更新 & 開機自啟**：有新版時會自動提醒，點一下就能下載升級並保留所有設定與快取。
@@ -82,6 +83,7 @@
 | `src/main/titleCleaner.js` | 清掉 YouTube 標題裡的雜訊、戲劇名與標籤 |
 | `src/main/trackParser.js` | 從標題列出可能的「歌手／歌名」組合、雙語拆解、非音樂影片過濾 |
 | `src/main/lyricsService.js` | LRCLIB 查詢、多候補評分、OpenCC 繁簡轉換、磁碟快取與 `429` 限流保護 |
+| `src/main/wordLyrics.js` | 逐字歌詞：讀取 AMLL / LRCLIB / Unison，檢查是不是真的逐字，並對齊到正在播的版本 |
 | `src/shared/appearance.js` | 自訂外觀的配色、檢查與套用 |
 | `src/main/lyricsProviders.js` | 其他歌詞來源的接口（目前沒有使用任何來源） |
 | `src/main/mvSyncService.js` | 三層 YouTube MV 自動對時（SponsorBlock / 手動 CC / 8 頻段音訊頻譜對齊） |
@@ -103,6 +105,7 @@ python scripts/make-demo.py   # 介面改版後，重錄示範影片／GIF／教
 
 ### 致謝
 - [LRCLIB](https://lrclib.net/) · [SponsorBlock](https://sponsor.ajay.app/) · [opencc-js](https://github.com/nk2028/opencc-js)
+- 逐字歌詞：[AMLL TTML DataBase](https://github.com/amll-dev/amll-ttml-db) · [LRCLIB](https://lrclib.net/) · [Unison](https://unison.betterlyrics.org)（使用時會標示 Unison 與投稿者）
 
 </details>
 

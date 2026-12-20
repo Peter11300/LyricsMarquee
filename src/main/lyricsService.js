@@ -24,11 +24,13 @@ const FALLBACK_BUDGET_MS = 12000; // total time allowed for all fallback provide
 const FALLBACK_MAX_OVERRUN_SEC = 15; // synced lyrics may not run this much past the end of the track
 
 let toTraditionalFn = (s) => s;
+let toTraditionalCharsFn = (s) => s;
 let toSimplifiedFn = (s) => s;
 
 try {
   const OpenCC = require('opencc-js');
-  toTraditionalFn = OpenCC.Converter({ from: 'cn', to: 'tw' });
+  toTraditionalFn = OpenCC.Converter({ from: 'cn', to: 'twp' }); // Taiwan wording too: 信息 → 資訊, 视频 → 影片
+  toTraditionalCharsFn = OpenCC.Converter({ from: 'cn', to: 'tw' }); // characters only: how a title is written on LRCLIB
   toSimplifiedFn = OpenCC.Converter({ from: 'tw', to: 'cn' });
 } catch (_) {
   // opencc-js optional fallback
@@ -38,6 +40,15 @@ function toTraditional(text) {
   if (!text) return text;
   try {
     return toTraditionalFn(text);
+  } catch (_) {
+    return text;
+  }
+}
+
+function toTraditionalChars(text) {
+  if (!text) return text;
+  try {
+    return toTraditionalCharsFn(text);
   } catch (_) {
     return text;
   }
@@ -272,6 +283,22 @@ function formatLyricsResult(record, convertTraditional) {
   };
 }
 
+/** What a lookup knows about the track, as scoreCandidate wants it. */
+function buildQuery(track) {
+  return {
+    title: track.title || '',
+    artist: track.artist || '',
+    duration: track.duration || null,
+    alternates: track.alternates || [],
+    // What the video itself says, to check candidates against
+    // (a manual search is the user's own words: typing only the song name must accept any singer)
+    context: track.rawTitle && !track.isManual ? normalizeForCompare(`${track.rawTitle} ${track.rawArtist || ''}`) : '',
+    searchText: track.rawTitle ? stripNoise(track.rawTitle).slice(0, 60) : '',
+    isCover: isCoverTitle(track.rawTitle),
+    uploader: track.isManual ? '' : track.rawArtist || ''
+  };
+}
+
 function throwIfAborted(signal) {
   if (signal && signal.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
 }
@@ -446,18 +473,7 @@ class LyricsService {
       lrclibFailures++;
       if ((err && err.isRateLimit) || lrclibFailures >= MAX_LRCLIB_FAILURES) lrclibReachable = false;
     };
-    const primaryQuery = {
-      title: track.title || '',
-      artist: track.artist || '',
-      duration: track.duration || null,
-      alternates: track.alternates || [],
-      // What the video itself says, to check candidates against
-      // (a manual search is the user's own words: typing only the song name must accept any singer)
-      context: track.rawTitle && !track.isManual ? normalizeForCompare(`${track.rawTitle} ${track.rawArtist || ''}`) : '',
-      searchText: track.rawTitle ? stripNoise(track.rawTitle).slice(0, 60) : '',
-      isCover: isCoverTitle(track.rawTitle),
-      uploader: track.isManual ? '' : track.rawArtist || ''
-    };
+    const primaryQuery = buildQuery(track);
     const present = (record) => ({ ...formatLyricsResult(record, convertTraditional), reading: correctReading(record, primaryQuery, convertTraditional ? toTraditional : (x) => x) });
 
     const key = this._cacheKey(track);
@@ -471,7 +487,7 @@ class LyricsService {
     const attemptsFor = (pairs) => pairs.flatMap(({ artist, title }) => {
       if (!title) return [];
       const text = `${artist || ''} ${title}`.trim();
-      return [text, toSimplified(text), toTraditional(text)];
+      return [text, toSimplified(text), toTraditionalChars(text)];
     }).filter((q) => q && !seen.has(q) && seen.add(q));
 
     let bestScore = -Infinity;
@@ -561,6 +577,9 @@ class LyricsService {
 module.exports = {
   LyricsService,
   LyricsUnavailableError,
+  USER_AGENT,
+  buildQuery,
+  normalizeForCompare,
   parseLRC,
   scoreCandidate,
   matchTextSimilarity,

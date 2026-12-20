@@ -323,7 +323,7 @@
           <details open><summary data-i="q1">歌詞沒有出現？</summary><div data-i="a1">以下情況歌詞列會自動收起來，避免擋到你：<ul><li>影片不像歌曲（教學、Vlog 等），或長度超過 12 分鐘</li><li>正在全螢幕看影片或玩遊戲</li><li>這首歌找不到歌詞</li></ul>都不是的話，按一次快捷鍵，確認歌詞沒有被隱藏。不想自動收起，可以在「更多設定」關掉。</div></details>
           <details><summary data-i="q2">MV 的歌詞對不上？</summary><div data-i="a2">MV 常有片頭或中段劇情，App 會自動找出歌聲從哪裡開始，第一次播放需要一點時間。還是對不上的話，先到設定確認「MV 歌詞對時元件」顯示已啟用（Mac 要自己安裝，見上面第 3 步），再用「歌詞時間微調」調整。也歡迎<a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">回報是哪支 MV</a>。</div></details>
           <details><summary data-i="q3">支援哪些播放器？</summary><div data-i="a3">Spotify、Apple Music，以及在瀏覽器播放的 YouTube 和 YouTube Music。瀏覽器在 Windows 支援 Chrome、Edge、Firefox，在 Mac 支援 Chrome、Edge、Safari、Arc、Brave。</div></details>
-          <details><summary data-i="q4">會收集我的資料嗎？</summary><div data-i="a4">不用帳號，我們也沒有收集資料的伺服器。為了找歌詞，App 會把歌名、歌手這類歌曲資訊送到 LRCLIB；對準 MV 時會查詢 YouTube 和 SponsorBlock；檢查更新時會連到 GitHub。</div></details>
+          <details><summary data-i="q4">會收集我的資料嗎？</summary><div data-i="a4">不用帳號，我們也沒有收集資料的伺服器。為了找歌詞，App 會把歌名、歌手這類歌曲資訊送到 LRCLIB，找逐字歌詞時也可能送到 Unison；對準 MV 時會查詢 YouTube 和 SponsorBlock；檢查更新時會連到 GitHub。</div></details>
           <details><summary data-i="q5">怎麼移除？</summary><div><p class="win-only" data-i="a5w">到 Windows「設定 → 應用程式 → 已安裝的應用程式」，找到 LyricsMarquee 按解除安裝。</p><p class="mac-only" data-i="a5m">先從音符圖示選「結束 LyricsMarquee」，再把它從「應用程式」拖進垃圾桶。</p></div></details>
         </div>
       </section>
@@ -371,7 +371,7 @@
         a1: '以下情况歌词栏会自动收起来，避免挡到你：<ul><li>视频不像歌曲（教程、Vlog 等），或长度超过 12 分钟</li><li>正在全屏看视频或玩游戏</li><li>这首歌找不到歌词</li></ul>都不是的话，按一次快捷键，确认歌词没有被隐藏。不想自动收起，可以在“更多设置”关掉。',
         q2: 'MV 的歌词对不上？', a2: 'MV 常有片头或中段剧情，App 会自动找出歌声从哪里开始，第一次播放需要一点时间。还是对不上的话，先到设置确认“MV 歌词对时组件”显示已启用（Mac 要自己安装，见上面第 3 步），再用“歌词时间微调”调整。也欢迎<a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">反馈是哪支 MV</a>。',
         q3: '支持哪些播放器？', a3: 'Spotify、Apple Music，以及在浏览器播放的 YouTube 和 YouTube Music。浏览器在 Windows 支持 Chrome、Edge、Firefox，在 Mac 支持 Chrome、Edge、Safari、Arc、Brave。',
-        q4: '会收集我的数据吗？', a4: '不用账号，我们也没有收集数据的服务器。为了找歌词，App 会把歌名、歌手这类歌曲信息发到 LRCLIB；对准 MV 时会查询 YouTube 和 SponsorBlock；检查更新时会连到 GitHub。',
+        q4: '会收集我的数据吗？', a4: '不用账号，我们也没有收集数据的服务器。为了找歌词，App 会把歌名、歌手这类歌曲信息发到 LRCLIB，找逐字歌词时也可能发到 Unison；对准 MV 时会查询 YouTube 和 SponsorBlock；检查更新时会连到 GitHub。',
         q5: '怎么卸载？', a5w: '到 Windows“设置 → 应用 → 安装的应用”，找到 LyricsMarquee 点卸载。', a5m: '先从音符图标选“退出 LyricsMarquee”，再把它从“应用程序”拖进废纸篓。',
         foot: 'MIT 许可，免费开源 · 作者 <a href="https://loneworkman.com/">Lone Workman</a>', footRel: '所有版本', footIssue: '反馈问题',
         alt: { demo: '演示视频：放歌后歌词出现、打字不受影响、MV 片头时歌词等待、切换行数', start: '第一次打开的画面，中间是“开始使用”按钮', settings: '设置画面，可选歌词行数、外观、位置与字体大小', move: '解锁后的歌词栏，左右有绿色把手，右上角是“锁定位置”按钮' }
@@ -402,7 +402,7 @@
         a1: 'The bar hides itself in these cases so it stays out of your way:<ul><li>The video doesn’t look like a song (tutorials, vlogs), or is longer than 12 minutes</li><li>You are watching a video or playing a game in full screen</li><li>No lyrics were found for this song</li></ul>If none of these apply, press the shortcut once in case the lyrics are hidden. You can turn off automatic hiding under “More settings”.',
         q2: 'Lyrics don’t match the music video?', a2: 'Music videos often have story scenes. The app works out where the singing starts, which takes a moment the first time. If it is still off, check in settings that the MV Sync Component is enabled (on a Mac you install it yourself, see step 3 above), then adjust with “Lyrics Timing Offset”. You can also <a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">tell us which video it was</a>.',
         q3: 'Which players work?', a3: 'Spotify, Apple Music, and YouTube or YouTube Music in a browser. On Windows: Chrome, Edge and Firefox. On a Mac: Chrome, Edge, Safari, Arc and Brave.',
-        q4: 'Does it collect my data?', a4: 'There is no account, and we run no server that collects data. To find lyrics, the app sends song details such as title and artist to LRCLIB. To match music videos it queries YouTube and SponsorBlock. Update checks go to GitHub.',
+        q4: 'Does it collect my data?', a4: 'There is no account, and we run no server that collects data. To find lyrics, the app sends song details such as title and artist to LRCLIB, and for word-by-word lyrics also to Unison. To match music videos it queries YouTube and SponsorBlock. Update checks go to GitHub.',
         q5: 'How do I remove it?', a5w: 'Go to Windows Settings → Apps → Installed apps, find LyricsMarquee and choose Uninstall.', a5m: 'Choose “Quit LyricsMarquee” from the music note, then drag the app from Applications to the Trash.',
         foot: 'MIT License, free and open source · by <a href="https://loneworkman.com/">Lone Workman</a>', footRel: 'All versions', footIssue: 'Report a problem',
         alt: { demo: 'Demo video: lyrics appear when a song plays, typing is not interrupted, lyrics wait during an MV intro, and the number of lines changes', start: 'First launch window with the “Start using” button', settings: 'Settings window with lines, style, position and text size', move: 'Unlocked lyrics bar with green handles on both sides and a “Lock Position” button' }
@@ -433,7 +433,7 @@
         a1: '次のときは、じゃまにならないよう自動で隠れます：<ul><li>動画が曲ではなさそう（解説、Vlog など）、または 12 分を超えている</li><li>全画面で動画やゲームを表示している</li><li>その曲の歌詞が見つからない</li></ul>どれにも当てはまらないときは、歌詞を隠していないか、ショートカットを一度押して確かめてください。自動で隠す機能は「その他の設定」でオフにできます。',
         q2: 'MV と歌詞が合わない', a2: 'MV には冒頭や途中にドラマが入ることがあります。アプリは歌の始まりを自動で探しますが、初回は少し時間がかかります。それでも合わないときは、設定で「MV 同期コンポーネント」が有効か確かめ（Mac では上の手順 3 のとおり自分で入れます）、「タイミング微調整」で直してください。<a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">どの MV か教えてもらえる</a>と助かります。',
         q3: '対応しているプレーヤーは？', a3: 'Spotify、Apple Music、ブラウザで再生する YouTube と YouTube Music です。ブラウザは Windows では Chrome、Edge、Firefox、Mac では Chrome、Edge、Safari、Arc、Brave に対応しています。',
-        q4: 'データは収集される？', a4: 'アカウントは不要で、データを集めるサーバーもありません。歌詞を探すために曲名やアーティスト名などの曲情報を LRCLIB に送り。MV に合わせるときは YouTube と SponsorBlock、更新の確認では GitHub に接続します。',
+        q4: 'データは収集される？', a4: 'アカウントは不要で、データを集めるサーバーもありません。歌詞を探すために曲名やアーティスト名などの曲情報を LRCLIB に送り、一文字ずつの歌詞を探すときは Unison にも送ることがあります。MV に合わせるときは YouTube と SponsorBlock、更新の確認では GitHub に接続します。',
         q5: 'アンインストールするには？', a5w: 'Windows の「設定 → アプリ → インストールされているアプリ」で LyricsMarquee を選び、アンインストールします。', a5m: '音符アイコンから「LyricsMarquee を終了」を選び、「アプリケーション」からゴミ箱へドラッグします。',
         foot: 'MIT ライセンス、無料のオープンソース · 作者 <a href="https://loneworkman.com/">Lone Workman</a>', footRel: 'すべてのバージョン', footIssue: '問題を報告',
         alt: { demo: 'デモ動画：曲を流すと歌詞が表示され、入力をじゃませず、MV の冒頭では歌詞が待ち、行数も切り替えられる', start: '「使い始める」ボタンがある初回起動の画面', settings: '行数、見た目、位置、文字サイズを選べる設定画面', move: 'ロックを外した歌詞バー。左右に緑のハンドル、右上に「位置ロック」ボタン' }

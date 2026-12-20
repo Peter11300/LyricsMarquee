@@ -745,7 +745,7 @@ try {
    * Fallback lyrics source when LRCLIB has no match at all for a YouTube MV:
    * returns the MV's own manual CC subtitles formatted identically to LyricsService output!
    */
-  async fetchYouTubeCaptionsFallback(track, { signal } = {}) {
+  async fetchYouTubeCaptionsFallback(track, { signal, convert = (s) => s } = {}) {
     if (!track || !track.duration) return null;
     if (track.source && DEDICATED_AUDIO_SOURCES_RE.test(track.source)) return null;
     try {
@@ -753,6 +753,7 @@ try {
       if (!yt) return null;
       const cc = await this.fetchManualCaptionLines(yt.videoId, { signal });
       if (!cc || cc.lines.length < 5) return null;
+      const lines = cc.lines.map((l) => ({ ...l, text: convert(l.text) }));
       return {
         trackName: track.title || yt.title,
         artistName: track.artist || '',
@@ -760,8 +761,8 @@ try {
         instrumental: false,
         syncedLyrics: null,
         plainLyrics: null,
-        syncedLines: cc.lines,
-        plainLines: cc.lines.map((l) => l.text),
+        syncedLines: lines,
+        plainLines: lines.map((l) => l.text),
         hasSynced: true,
         hasPlain: true,
         fromYouTubeCC: true,

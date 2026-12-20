@@ -17,7 +17,8 @@ const path = require('path');
 const fs = require('fs');
 
 const { MediaMonitor, SYSTEM_SOURCE } = require('./mediaMonitor');
-const { LyricsService } = require('./lyricsService');
+const { LyricsService, LyricsUnavailableError, toTraditional } = require('./lyricsService');
+const { WordLyricsService } = require('./wordLyrics');
 const { MvSyncService } = require('./mvSyncService');
 const { clampOverlayWidth, resizeFromEdge } = require('./overlayGeometry');
 const { UpdateService } = require('./updateService');
@@ -53,6 +54,7 @@ const DEFAULT_SETTINGS = {
   convertTraditional: true,
   showTrackBadge: true,
   showNextLine: true,
+  wordByWord: true,               // colour the words as they are sung
   hideWhenPaused: false,
   hideWhenNotFound: true,
   hideWhenFullscreen: true,
@@ -77,6 +79,7 @@ function sanitizeSetting(key, value) {
 }
 
 const SHORTCUT_LABEL = process.platform === 'darwin' ? '⌘⇧L' : 'Ctrl+Shift+L';
+const PLAY_SHORTCUT_LABEL = process.platform === 'darwin' ? '⌘⌥P' : 'Ctrl+Alt+P';
 
 const KNOWN_SOURCES = ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Music', 'Safari', 'Arc', 'Brave'];
 
@@ -101,6 +104,12 @@ class LyricsMarqueeApp {
     this.lyricsService = new LyricsService({
       cacheDir: path.join(app.getPath('userData'), 'lyrics-cache')
     });
+    this.wordLyrics = new WordLyricsService({
+      cacheDir: path.join(app.getPath('userData'), 'lyrics-cache'),
+      fetchLrclib: (url, signal) => this.lyricsService._fetchJson(url, signal)
+    });
+    this.activeWordsController = null;
+    this.wordsNeedTimeline = false; // looked up once the player says where it is in the song
     this.mvSyncService = new MvSyncService({
       cacheDir: path.join(app.getPath('userData'), 'mv-sync-cache'),
       binDir: path.join(app.getPath('userData'), 'bin')
@@ -804,9 +813,10 @@ class LyricsMarqueeApp {
   }
 
   /** Menu text ending in "({shortcut})"; the hint is dropped when the shortcut does not work. */
-  _withShortcut(key) {
-    const text = this._t(key, { shortcut: SHORTCUT_LABEL });
-    return this.shortcutOk ? text : text.replace(`(${SHORTCUT_LABEL})`, '').trim();
+  _withShortcut(key, which = 'lyrics') {
+    const [label, ok] = which === 'play' ? [PLAY_SHORTCUT_LABEL, this.playShortcutOk] : [SHORTCUT_LABEL, this.shortcutOk];
+    const text = this._t(key, { shortcut: label });
+    return ok ? text : text.replace(`(${label})`, '').trim();
   }
 
   _sourceLabel(source) {
@@ -828,11 +838,23 @@ class LyricsMarqueeApp {
     const template = [
       { label: this._statusLabel(), enabled: false },
       { label: this._lyricsBadgeLabel(), enabled: false },
+      ...(this.lyricsData && this.lyricsData.wordCredit ? [{
+        label: this.lyricsData.wordCredit.text,
+        submenu: [
+          { label: this._t('creditOpenSong'), click: () => shell.openExternal(this.lyricsData?.wordCredit?.url || 'https://unison.betterlyrics.org') },
+          { label: this._t('creditOpenSubmitter'), enabled: Boolean(this.lyricsData.wordCredit.submitterUrl), click: () => shell.openExternal(this.lyricsData?.wordCredit?.submitterUrl || 'https://unison.betterlyrics.org') }
+        ]
+      }] : []),
       ...(this.updateInfo && this.updateInfo.hasUpdate ? [{
         label: this._t('trayUpdateAvailable', { version: this.updateInfo.latestVersion }),
         click: () => this._promptUpdateDialog(this.updateInfo)
       }] : []),
       { type: 'separator' },
+      {
+        label: this._withShortcut('trayPlayPause', 'play'),
+        enabled: Boolean(this.currentTrack),
+        click: () => this.monitor.togglePlayPause()
+      },
       {
         label: this._t('trayOpenControlCenter'),
         click: () => this._openWelcomeWindow()
@@ -961,6 +983,12 @@ class LyricsMarqueeApp {
                   this._updateSetting('convertTraditional', !s.convertTraditional);
                   this._refetchCurrentLyrics(false);
                 }
+              },
+              {
+                label: this._t('toggleWordByWordTitle'),
+                type: 'checkbox',
+                checked: s.wordByWord,
+                click: () => this._updateSetting('wordByWord', !s.wordByWord)
               },
               {
                 label: this._t('prefTrackBadge'),
@@ -1123,6 +1151,9 @@ class LyricsMarqueeApp {
     }
     this._rebuildTrayMenu();
     this._broadcastState();
+    if (key === 'wordByWord' || key === 'visibleLines' || key === 'displayMode') {
+      this._upgradeToWords(this._getEffectiveTrack());
+    }
   }
 
   /** Short confirmation on the lyrics bar for actions whose effect is otherwise invisible. */
@@ -1176,6 +1207,49 @@ class LyricsMarqueeApp {
     }
     this.mvSyncStatus = 'none';
     this.mvSyncMap = null;
+  }
+
+  _cancelWords() {
+    if (this.activeWordsController) this.activeWordsController.abort();
+    this.activeWordsController = null;
+    this.wordsNeedTimeline = false;
+  }
+
+  _findWords(track, base, { signal, bypassCache }) {
+    return this.wordLyrics.find(track, base, { signal, bypassCache, convert: this.settings.convertTraditional ? toTraditional : undefined });
+  }
+
+  /**
+   * Lyrics are on screen already. Replace line lyrics by word-by-word ones when there are any and they can be shown,
+   * and plain lyrics in any case: the words bring the timing that was missing.
+   */
+  async _upgradeToWords(track, bypassCache = false) {
+    this._cancelWords();
+    const s = this.settings;
+    const base = this.lyricsData;
+    const isPlain = this.lyricsStatus === 'plain';
+    if (!isPlain && (!s.wordByWord || s.displayMode !== 'synced')) return;
+    if (!track || !base || (!isPlain && this.lyricsStatus !== 'synced') || base.wordCredit !== undefined) return;
+    if (base.fromYouTubeCC) return; // timed by the video itself, words of the song would not fit
+    if (!track.hasAccurateTimestamp) {
+      this.wordsNeedTimeline = true;
+      return;
+    }
+
+    const controller = new AbortController();
+    this.activeWordsController = controller;
+    try {
+      const words = await this._findWords(track, isPlain ? null : base, { signal: controller.signal, bypassCache });
+      if (controller.signal.aborted || this.lyricsData !== base || !words) return;
+      this.lyricsData = { ...base, hasSynced: true, syncedLines: words.lines, wordCredit: words.credit };
+      this.lyricsStatus = 'synced';
+      this._rebuildTrayMenu();
+      this._broadcastState();
+      if (isPlain && !this.manualTrack) this._resolveMvSync(track, this.lyricsData, bypassCache);
+    } catch (err) {
+      // What is on screen stays. A source that is down is nothing to report.
+      if (!controller.signal.aborted && !(err instanceof LyricsUnavailableError)) logFatalError('wordLyrics', err);
+    }
   }
 
   async _resolveMvSync(track, lyricsData, bypassCache = false) {
@@ -1233,6 +1307,7 @@ class LyricsMarqueeApp {
     this._updateVisibility();
     this._rebuildTrayMenu();
     this._broadcastState();
+    if (this.settings.isVisible) this._upgradeToWords(this._getEffectiveTrack()); // hiding the bar cancelled it
   }
 
   // Side handles are only offered for the floating bar: the full-width style and full-screen lyrics have a fixed width.
@@ -1304,7 +1379,12 @@ class LyricsMarqueeApp {
     } catch (_) {
       this.shortcutOk = false;
     }
-    if (!this.shortcutOk) {
+    try {
+      this.playShortcutOk = globalShortcut.register('CommandOrControl+Alt+P', () => this.monitor.togglePlayPause());
+    } catch (_) {
+      this.playShortcutOk = false;
+    }
+    if (!this.shortcutOk || !this.playShortcutOk) {
       this._rebuildTrayMenu();
       this._broadcastState();
     }
@@ -1665,6 +1745,7 @@ class LyricsMarqueeApp {
       this._updateVisibility();
       this._broadcastState();
     }
+    if (this.wordsNeedTimeline && track.hasAccurateTimestamp) this._upgradeToWords(track);
   }
 
   async _refetchCurrentLyrics(bypassCache) {
@@ -1683,6 +1764,7 @@ class LyricsMarqueeApp {
       this.activeFetchController.abort();
       this.activeFetchController = null;
     }
+    this._cancelWords();
     this._clearNotFoundNotice();
     clearTimeout(this.lookupRetryTimer);
     this.lookupRetryTimer = null;
@@ -1712,20 +1794,35 @@ class LyricsMarqueeApp {
     this._broadcastState();
 
     try {
+      let unavailable = null; // a source was down, so "not found" is not certain
+      const noteUnavailable = (err) => {
+        if (!err || err.name !== 'LyricsUnavailableError') throw err;
+        unavailable = err;
+        return null;
+      };
       let result = await this.lyricsService.fetchLyrics(track, {
         convertTraditional: this.settings.convertTraditional,
         bypassCache,
         signal: controller.signal
-      });
+      }).catch(noteUnavailable);
 
       if (controller.signal.aborted) return;
 
       // Fallback: if LRCLIB has no lyrics for a YouTube MV, try the MV's own manual CC subtitles directly!
-      if (!result && this.settings.autoMvSync && !this.manualTrack) {
+      if (!result && !unavailable && this.settings.autoMvSync && !this.manualTrack) {
         result = await this.mvSyncService.fetchYouTubeCaptionsFallback(track, {
-          signal: controller.signal
+          signal: controller.signal,
+          convert: this.settings.convertTraditional ? toTraditional : undefined
         });
         if (controller.signal.aborted) return;
+      }
+
+      // Songs LRCLIB does not have may still be in the word-by-word collections
+      if (!result) {
+        const words = await this._findWords(track, null, { signal: controller.signal, bypassCache }).catch(noteUnavailable);
+        if (controller.signal.aborted) return;
+        if (words) result = { plainLines: [], hasPlain: false, duration: null, hasSynced: true, syncedLines: words.lines, wordCredit: words.credit };
+        else if (unavailable) throw unavailable;
       }
 
       if (!result) {
@@ -1762,6 +1859,7 @@ class LyricsMarqueeApp {
     if (this.lyricsStatus === 'synced' && this.lyricsData && !this.manualTrack) {
       this._resolveMvSync(track, this.lyricsData, bypassCache);
     }
+    this._upgradeToWords(track, bypassCache);
   }
 
   _buildPayload() {

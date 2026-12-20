@@ -79,6 +79,29 @@ class MediaMonitor extends EventEmitter {
     return Boolean(this.mediaControlPath);
   }
 
+  /**
+   * Play or pause the player whose song is shown. Windows: the worker toggles the session it last reported.
+   * macOS: Spotify and Music are told directly, anything else through media-control when it is installed.
+   * @returns {boolean} whether the request could be sent
+   */
+  togglePlayPause() {
+    if (this.platform === 'win32') {
+      if (!this.winProc || !this.winProc.stdin || !this.winProc.stdin.writable) return false;
+      this.winProc.stdin.write('toggle\n');
+      return true;
+    }
+    if (this.platform !== 'darwin') return false;
+    const app = { Spotify: 'Spotify', 'Apple Music': 'Music' }[this.lastTrack && this.lastTrack.source];
+    if (app) this._run('/usr/bin/osascript', ['-e', `tell application "${app}" to playpause`]);
+    else if (this.mediaControlPath) this._run(this.mediaControlPath, ['toggle-play-pause']);
+    else return false;
+    return true;
+  }
+
+  _run(cmd, args) {
+    execFile(cmd, args, { timeout: 3000 }, () => {}); // ponytail: fire and forget, the next poll shows whether it worked
+  }
+
   start() {
     this.stopped = false;
     if (this.platform === 'win32') {
@@ -122,9 +145,10 @@ class MediaMonitor extends EventEmitter {
     const ps = spawn(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }
+      { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] } // stdin carries play / pause requests
     );
     this.winProc = ps;
+    ps.stdin.on('error', () => {}); // the worker died: it is restarted below
     this.winBuffer = '';
 
     ps.stdout.setEncoding('utf8');

@@ -1,7 +1,7 @@
 'use strict';
 
 (() => {
-  const { findActiveLineIndex, mapMvElapsedToSongTime } = window.LyricsTimeline;
+  const { findActiveLineIndex, mapMvElapsedToSongTime, sungPosition } = window.LyricsTimeline;
 
   const SPEED_MAP = {
     slow: 46,
@@ -45,11 +45,16 @@
   let syncedOverflowDist = 0;
   let lastRenderedLineKey = '';
 
+  // Word-by-word colouring of the current line
+  let wordEdges = null; // where each word ends, in px from the start of the line; null = measure again
+  let isColouring = false;
+
   // Multi-line / full-screen state
   let lastMultiSignature = '';
   let multiLineModeKind = 'none'; // 'none' | 'synced' | 'plain' | 'status'
   let multiActiveIndex = -2;
   let multiPlainScrollY = 0;
+  let multiWordItem = null; // the active line, split into one box per word
 
   els.lockBtn.addEventListener('click', () => {
     window.lyricsAPI.lockPosition();
@@ -175,6 +180,7 @@
     multiLineModeKind = kind;
     multiActiveIndex = -2;
     multiPlainScrollY = 0;
+    multiWordItem = null;
 
     els.multiLineList.classList.add('no-transition');
     els.multiLineList.innerHTML = '';
@@ -365,6 +371,8 @@
   function setSyncedDisplay(mainText, nextText, isMuted, lineKey) {
     if (lineKey === lastRenderedLineKey) return;
     lastRenderedLineKey = lineKey;
+    wordEdges = null;
+    els.currentLineText.classList.remove('word-by-word');
 
     els.currentLineText.textContent = mainText || '♪';
     els.currentLineText.classList.toggle('muted', Boolean(isMuted));
@@ -390,9 +398,80 @@
     });
   }
 
+  function measureWordEdges(words) {
+    const node = els.currentLineText.firstChild;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    let at = 0;
+    return [0, ...words.map((w) => {
+      at = Math.min(node.length, at + w.text.length);
+      range.setEnd(node, at);
+      return range.getBoundingClientRect().width;
+    })];
+  }
+
+  /**
+   * Colour the current line up to the word being sung.
+   * ponytail: left to right on one row; right-to-left scripts and wrapped lines need one box per word.
+   * @returns px coloured, or null when this line has no word timing
+   */
+  function updateWordColour(line, elapsed) {
+    const words = appState.settings.wordByWord && line && line.words;
+    els.currentLineText.classList.toggle('word-by-word', Boolean(words));
+    if (!words) return null;
+    if (!wordEdges) {
+      wordEdges = measureWordEdges(words);
+      els.currentLineText.dataset.text = line.text;
+    }
+    const pos = sungPosition(words, elapsed);
+    const i = Math.min(Math.floor(pos), words.length - 1);
+    const px = wordEdges[i] + (pos - i) * (wordEdges[i + 1] - wordEdges[i]);
+    const sung = `${px.toFixed(1)}px`;
+    if (els.currentLineText.style.getPropertyValue('--sung') !== sung) els.currentLineText.style.setProperty('--sung', sung);
+    isColouring = elapsed < words[words.length - 1].end;
+    return px;
+  }
+
+  function restoreMultiWordItem() {
+    if (!multiWordItem) return;
+    multiWordItem.textContent = multiWordItem.dataset.text;
+    multiWordItem = null;
+  }
+
+  /**
+   * Colour the active line of the multi-line view. One box per word, so a line that wraps works too.
+   * The word being sung gets a copy in the full colour on top, uncovered up to where the singer is.
+   */
+  function updateMultiWordColour(item, line, elapsed) {
+    const words = appState.settings.wordByWord && line && line.words;
+    const usable = Boolean(item && words && words.map((w) => w.text).join('') === line.text);
+    if (!usable || item !== multiWordItem) restoreMultiWordItem();
+    if (!usable) return;
+    if (!multiWordItem) {
+      item.dataset.text = item.textContent;
+      item.replaceChildren(...words.map((w) => {
+        const span = document.createElement('span');
+        span.textContent = w.text;
+        span.dataset.text = w.text;
+        return span;
+      }));
+      multiWordItem = item;
+    }
+    const pos = sungPosition(words, elapsed);
+    const now = Math.min(Math.floor(pos), words.length - 1);
+    [...item.children].forEach((span, j) => {
+      const cls = j < now ? 'w sung' : j === now ? 'w now' : 'w';
+      if (span.className !== cls) span.className = cls;
+    });
+    const p = `${((pos - now) * 100).toFixed(1)}%`;
+    if (item.children[now].style.getPropertyValue('--p') !== p) item.children[now].style.setProperty('--p', p);
+    isColouring = elapsed < words[words.length - 1].end;
+  }
+
   // Text that moves needs every frame. Everything else only changes when the next line starts, and asking for frames
   // anyway keeps the graphics card busy all the time (171 times a second on a fast screen).
   const IDLE_CHECK_MS = 50;
+  const COLOUR_STEP_MS = 33; // smooth enough for a colour edge, at a fraction of the cost of every frame
 
   function isTextMoving() {
     if (!appState || !appState.track || !appState.track.isPlaying) return false;
@@ -420,13 +499,15 @@
   }
 
   function scheduleTick() {
-    if (isTextMoving()) requestAnimationFrame(tick);
+    if (isColouring && appState?.track?.isPlaying) setTimeout(() => tick(performance.now()), COLOUR_STEP_MS);
+    else if (isTextMoving()) requestAnimationFrame(tick);
     else setTimeout(() => tick(performance.now()), IDLE_CHECK_MS);
   }
 
   function tick(now) {
     const dt = Math.min(0.05, Math.max(0, (now - lastFrameTs) / 1000));
     lastFrameTs = now;
+    isColouring = false;
 
     if (appState && appState.track) {
       const { settings, track, lyricsStatus, lyricsData } = appState;
@@ -453,6 +534,7 @@
             const isFirstSnap = multiActiveIndex === -2;
             updateMultiLineActive(idx, isFirstSnap);
           }
+          updateMultiWordColour(els.multiLineList.children[idx], lyricsData.syncedLines[idx], elapsed);
         } else if (multiLineModeKind === 'plain') {
           const viewH = els.multiLineView.clientHeight;
           const listH = els.multiLineList.scrollHeight;
@@ -517,8 +599,14 @@
           }
         }
 
+        const sungPx = updateWordColour(inOfftopic ? null : lines[idx], elapsed);
+
         // Smoothly scroll current synced line if it's wider than the bar
-        if (syncedOverflowDist > 4 && track.isPlaying) {
+        if (syncedOverflowDist > 4 && sungPx !== null) {
+          // With word timing the line follows the singer instead of running at a fixed speed
+          syncedLineScrollOffset = Math.min(syncedOverflowDist, Math.max(0, sungPx - els.currentLineClip.clientWidth * 0.45));
+          els.currentLineText.style.transform = `translate3d(${-syncedLineScrollOffset}px, 0, 0)`;
+        } else if (syncedOverflowDist > 4 && track.isPlaying) {
           if (syncedLinePauseTimer > 0) {
             syncedLinePauseTimer -= dt;
           } else {
@@ -541,6 +629,13 @@
     const nextKey = state?.track ? `${state.track.artist}::${state.track.title}` : '';
     const prevLines = appState?.settings?.visibleLines;
     const nextLines = state?.settings?.visibleLines;
+    wordEdges = null; // font or size may have changed
+    // Word-by-word lyrics arrive a moment later and may cut the lines differently
+    const hasWords = (s) => s?.lyricsData?.wordCredit !== undefined;
+    if (hasWords(appState) !== hasWords(state)) {
+      activeSyncedIndex = -2;
+      lastMultiSignature = '';
+    }
     if (
       prevKey !== nextKey ||
       appState?.lyricsStatus !== state?.lyricsStatus ||

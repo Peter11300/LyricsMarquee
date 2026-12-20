@@ -132,6 +132,10 @@ try {
     exit 1
 }
 
+# Requests from the app arrive on stdin, one per line. Read in the background so the polling goes on meanwhile.
+$stdin = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
+$request = $stdin.ReadLineAsync()
+
 while ($true) {
     try {
         $sessions = $manager.GetSessions()
@@ -193,5 +197,13 @@ while ($true) {
         [Console]::Out.WriteLine('{"empty":true}')
     }
 
-    Start-Sleep -Milliseconds 900
+    # Wait for the next poll, or less when a request comes in
+    if ($request.Wait(900)) {
+        $line = $request.Result
+        if ($null -eq $line) { exit 0 } # the app is gone
+        if ($line -eq 'toggle' -and $chosen) {
+            try { $null = $chosen.TryTogglePlayPauseAsync() } catch {}
+        }
+        $request = $stdin.ReadLineAsync()
+    }
 }

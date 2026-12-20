@@ -141,6 +141,24 @@ test('OpenCC converts Simplified <-> Traditional Chinese accurately', () => {
   assert.equal(toSimplified('周杰倫 告白氣球'), '周杰伦 告白气球');
 });
 
+test('Simplified lyrics become Taiwan wording, not just Traditional characters', () => {
+  assert.equal(toTraditional('这里的信息和软件'), '這裡的資訊和軟體');
+  assert.equal(toTraditional('一个视频 网络'), '一個影片 網路');
+});
+
+test('YouTube subtitles used as lyrics are converted like any other lyrics', async () => {
+  const svc = new MvSyncService();
+  svc.findYouTubeVideo = async () => ({ videoId: 'x', durSec: 200, title: 'v' });
+  const lines = ['后来', '我们', '回忆', '头发', '软件'].map((text, i) => ({ time: i * 5, text }));
+  svc.fetchManualCaptionLines = async () => ({ lang: 'zh-Hans', lines });
+  const track = { title: 't', artist: 'a', duration: 200 };
+  const conv = await svc.fetchYouTubeCaptionsFallback(track, { convert: toTraditional });
+  assert.deepEqual(conv.syncedLines.map((l) => l.text), ['後來', '我們', '回憶', '頭髮', '軟體']);
+  assert.deepEqual(conv.plainLines, ['後來', '我們', '回憶', '頭髮', '軟體']);
+  const raw = await svc.fetchYouTubeCaptionsFallback(track);
+  assert.equal(raw.syncedLines[0].text, '后来', 'left alone when conversion is off');
+});
+
 test('isLikelyNonMusic flags long browser videos, video platforms, and non-music keywords', () => {
   assert.equal(isLikelyNonMusic('2小時深度訪談', '某頻道', 3600, 'Edge').nonMusic, true);
   assert.equal(isLikelyNonMusic('【開箱】最新筆電評測', '3C頻道', 420, 'Chrome').nonMusic, true);
@@ -662,4 +680,32 @@ test('no lyrics source is asked whose terms do not allow it', () => {
   assert.deepEqual(PROVIDERS.map((p) => p.name), ALLOWED);
   const code = ['lyricsService', 'lyricsProviders', 'index', 'mvSyncService'].map((f) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'main', `${f}.js`), 'utf8')).join('\n');
   assert.doesNotMatch(code, /163\.com|qq\.com|kugou|kuwo/i);
+  // Word-by-word lyrics. AMLL: contributions are CC0. LRCLIB: open. Unison: open-source apps, with the credit shown.
+  const words = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'main', 'wordLyrics.js'), 'utf8');
+  assert.deepEqual([...new Set([...words.matchAll(/https:\/\/([\w.-]+)/g)].map((m) => m[1]))].sort(), ['lrclib.net', 'raw.githubusercontent.com', 'unison.betterlyrics.org']);
+});
+
+test('play / pause goes to the player whose song is on screen', () => {
+  const { MediaMonitor } = require('../src/main/mediaMonitor');
+  const win = new MediaMonitor();
+  win.platform = 'win32';
+  assert.equal(win.togglePlayPause(), false, 'nothing to talk to yet');
+  const sent = [];
+  win.winProc = { stdin: { writable: true, write: (s) => sent.push(s) } };
+  assert.equal(win.togglePlayPause(), true);
+  assert.deepEqual(sent, ['toggle\n'], 'the Windows worker toggles the session it reports');
+
+  const mac = new MediaMonitor();
+  mac.platform = 'darwin';
+  const runs = [];
+  mac._run = (cmd, args) => runs.push([cmd, ...args]);
+  mac.lastTrack = { source: 'Apple Music' };
+  mac.mediaControlPath = null;
+  assert.equal(mac.togglePlayPause(), true);
+  assert.deepEqual(runs.pop(), ['/usr/bin/osascript', '-e', 'tell application "Music" to playpause']);
+  mac.lastTrack = { source: 'Chrome' };
+  assert.equal(mac.togglePlayPause(), false, 'a browser cannot be told without media-control');
+  mac.mediaControlPath = '/opt/homebrew/bin/media-control';
+  assert.equal(mac.togglePlayPause(), true);
+  assert.deepEqual(runs.pop(), ['/opt/homebrew/bin/media-control', 'toggle-play-pause']);
 });

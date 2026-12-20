@@ -60,7 +60,17 @@
     return { songSec: mvSec, inOfftopic: false };
   }
 
-  const api = { findActiveLineIndex, mapMvElapsedToSongTime };
+  /** How much of a line has been sung: 2.5 = two words and half of the third. Never goes back while the time goes on. */
+  function sungPosition(words, currentSec) {
+    let pos = 0;
+    for (let i = 0; i < words.length && currentSec >= words[i].time; i++) {
+      const { time, end } = words[i];
+      pos = i + (currentSec >= end ? 1 : (currentSec - time) / (end - time));
+    }
+    return pos;
+  }
+
+  const api = { findActiveLineIndex, mapMvElapsedToSongTime, sungPosition };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.LyricsTimeline = api;
 })();
