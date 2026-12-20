@@ -34,6 +34,8 @@ if (!gotLock) {
 
 const ENGINE_AUTO_INSTALL_MAX_TRIES = 3;
 const UPDATE_SNOOZE_MS = 3 * 24 * 60 * 60 * 1000; // "Later" on the update dialog: ask again after three days
+const LOOKUP_RETRY_MS = [20_000, 60_000, 180_000]; // a lyrics source was down: ask again after this long
+const SAME_LENGTH_SEC = 12; // lyrics found without knowing the length are kept when they differ by no more
 const NOT_FOUND_NOTICE_MS = 4000; // how long "lyrics not found" stays up before the bar hides itself
 
 const DEFAULT_SETTINGS = {
@@ -112,6 +114,9 @@ class LyricsMarqueeApp {
     this.manualLockedKey = ''; // identity of the song that was playing when the user searched manually
     this.notFoundNoticeUntil = 0;
     this.notFoundNoticeTimer = null;
+    this.lookupRetryTimer = null;
+    this.lookupRetries = 0;
+    this.lookupLackedLength = false; // the running / last lookup did not know how long the song is
     this.currentTrackKey = '';
     this.lyricsStatus = 'idle'; // 'idle' | 'searching' | 'synced' | 'plain' | 'instrumental' | 'notFound'
     this.lyricsData = null;
@@ -1123,8 +1128,9 @@ class LyricsMarqueeApp {
     if (track) {
       const key = this._trackOffsetKey(track);
       if (key) {
-        if (next === 0) delete this.trackOffsets[key];
-        else this.trackOffsets[key] = next;
+        // Re-added at the end: the list is trimmed from the front, so a song just adjusted is the last to go
+        const { [key]: _previous, ...others } = this.trackOffsets;
+        this.trackOffsets = next === 0 ? others : { ...others, [key]: next };
         this._saveTrackOffsets();
       }
       this._rebuildTrayMenu();
@@ -1200,10 +1206,8 @@ class LyricsMarqueeApp {
     this.settings.isVisible = !this.settings.isVisible;
     this._saveSettings();
     if (!this.settings.isVisible) {
-      if (this.activeFetchController) {
-        this.activeFetchController.abort();
-        this.activeFetchController = null;
-      }
+      // A manual search goes on in the background: nothing would start it again after showing the bar
+      if (!this.manualTrack) this._stopLookup();
       if (!this.manualTrack && this.currentTrack && this.lyricsStatus === 'searching') {
         this.currentTrackKey = '';
         this.lyricsStatus = 'idle';
@@ -1310,36 +1314,7 @@ class LyricsMarqueeApp {
     ipcMain.on('overlay:resizeEnd', () => this._endOverlayResize());
     ipcMain.on('overlay:resizeReset', () => this._resetOverlayWidth());
 
-    ipcMain.handle('lyrics:manualSearch', async (_event, { title, artist }) => {
-      const parsed = parseTrackMetadata(title || '', artist || '', { trustArtist: true });
-      if (!parsed.title) return { ok: false, message: this._t('searchNeedTitle') };
-
-      const manual = {
-        isManual: true,
-        rawTitle: title || '',
-        rawArtist: artist || '',
-        title: parsed.title,
-        artist: parsed.artist,
-        alternates: parsed.alternates,
-        album: '',
-        duration: null,
-        elapsedTime: 0,
-        isPlaying: true,
-        playbackRate: 1,
-        source: this._t('manualSource'),
-        capturedAt: Date.now(),
-        hasAccurateTimestamp: false
-      };
-
-      this.manualTrack = manual;
-      this.manualLockedKey = this._trackIdentityKey(this.currentTrack);
-      this.currentTrackKey = `manual::${manual.artist}::${manual.title}`;
-      this.settings.isVisible = true;
-      this._saveSettings();
-      this._updateVisibility();
-      await this._loadLyricsForTrack(manual, true);
-      return { ok: true, status: this.lyricsStatus };
-    });
+    ipcMain.handle('lyrics:manualSearch', (_event, { title, artist }) => this._startManualSearch(title, artist));
 
     ipcMain.on('lyrics:clearManual', () => this._clearManualOverride());
 
@@ -1489,6 +1464,38 @@ class LyricsMarqueeApp {
     });
   }
 
+  async _startManualSearch(title, artist) {
+    const parsed = parseTrackMetadata(title || '', artist || '', { trustArtist: true });
+    if (!parsed.title) return { ok: false, message: this._t('searchNeedTitle') };
+
+    const manual = {
+      isManual: true,
+      rawTitle: title || '',
+      rawArtist: artist || '',
+      title: parsed.title,
+      artist: parsed.artist,
+      alternates: parsed.alternates,
+      album: '',
+      duration: null,
+      elapsedTime: 0,
+      isPlaying: true,
+      playbackRate: 1,
+      source: this._t('manualSource'),
+      capturedAt: Date.now(),
+      hasAccurateTimestamp: false
+    };
+
+    this.manualTrack = manual;
+    this.lookupRetries = 0;
+    this.manualLockedKey = this._trackIdentityKey(this.currentTrack);
+    this.currentTrackKey = `manual::${manual.artist}::${manual.title}`;
+    this.settings.isVisible = true;
+    this._saveSettings();
+    this._updateVisibility();
+    await this._loadLyricsForTrack(manual, true);
+    return { ok: true, status: this.lyricsStatus };
+  }
+
   _clearManualOverride() {
     this.manualTrack = null;
     this.currentTrackKey = '';
@@ -1551,6 +1558,8 @@ class LyricsMarqueeApp {
 
     if (!track) {
       if (this.currentTrackKey !== '' || this.skippedReason !== null) {
+        this._stopLookup();
+        this._cancelMvSync();
         this.currentTrackKey = '';
         this.skippedReason = null;
         this.lyricsStatus = 'idle';
@@ -1564,10 +1573,7 @@ class LyricsMarqueeApp {
 
     // 1. Source filter (e.g. user disabled Edge/Chrome/VLC in tray menu)
     if (this._isSourceIgnored(track.source)) {
-      if (this.activeFetchController) {
-        this.activeFetchController.abort();
-        this.activeFetchController = null;
-      }
+      this._stopLookup();
       const changed = this.skippedReason !== 'ignoredSource' || this.currentTrackKey !== newKey;
       this.currentTrackKey = newKey;
       this.skippedReason = 'ignoredSource';
@@ -1590,10 +1596,7 @@ class LyricsMarqueeApp {
         track.source
       );
       if (check.nonMusic) {
-        if (this.activeFetchController) {
-          this.activeFetchController.abort();
-          this.activeFetchController = null;
-        }
+        this._stopLookup();
         const changed = this.skippedReason !== 'nonMusic' || this.currentTrackKey !== newKey;
         this.currentTrackKey = newKey;
         this.skippedReason = 'nonMusic';
@@ -1611,10 +1614,7 @@ class LyricsMarqueeApp {
     // 3. Pause LRCLIB lookups while user manually hid the overlay (Ctrl+Shift+L)
     if (!this.settings.isVisible) {
       if (newKey !== this.currentTrackKey || this.skippedReason !== 'hidden') {
-        if (this.activeFetchController) {
-          this.activeFetchController.abort();
-          this.activeFetchController = null;
-        }
+        this._stopLookup();
         this.currentTrackKey = '';
         this.skippedReason = 'hidden';
         this.lyricsStatus = 'idle';
@@ -1629,7 +1629,19 @@ class LyricsMarqueeApp {
 
     if (trackChanged) {
       this.currentTrackKey = newKey;
+      this.lookupRetries = 0;
       this._loadLyricsForTrack(track, false);
+    } else if (this.lookupLackedLength && track.duration) {
+      // Browsers often report the length a moment after the title. It decides which recording fits and whether the
+      // video needs MV sync, so what was found without it is checked now.
+      const found = this.lyricsStatus === 'synced' && this.lyricsData;
+      if (found && found.duration && Math.abs(found.duration - track.duration) <= SAME_LENGTH_SEC) {
+        this.lookupLackedLength = false;
+        this._resolveMvSync(track, found);
+        this._broadcastState();
+      } else {
+        this._loadLyricsForTrack(track, false);
+      }
     } else {
       // Same track: push updated elapsedTime / play state to renderer smoothly
       this._updateVisibility();
@@ -1646,14 +1658,33 @@ class LyricsMarqueeApp {
     await this._loadLyricsForTrack(track, bypassCache);
   }
 
-  async _loadLyricsForTrack(track, bypassCache) {
+  /** Stop the running lookup and everything that would still act on it later. */
+  _stopLookup() {
     if (this.activeFetchController) {
       this.activeFetchController.abort();
+      this.activeFetchController = null;
     }
-    this._cancelMvSync();
     this._clearNotFoundNotice();
+    clearTimeout(this.lookupRetryTimer);
+    this.lookupRetryTimer = null;
+  }
+
+  /** A source was down: ask again by itself while the same song is still playing. */
+  _scheduleLookupRetry(track) {
+    const delay = LOOKUP_RETRY_MS[this.lookupRetries];
+    if (delay === undefined) return;
+    this.lookupRetryTimer = setTimeout(() => {
+      this.lookupRetries++;
+      this._loadLyricsForTrack(track, false);
+    }, delay);
+  }
+
+  async _loadLyricsForTrack(track, bypassCache) {
+    this._stopLookup();
+    this._cancelMvSync();
     const controller = new AbortController();
     this.activeFetchController = controller;
+    this.lookupLackedLength = !track.duration;
 
     this.lyricsStatus = 'searching';
     this.lyricsData = null;
@@ -1695,10 +1726,13 @@ class LyricsMarqueeApp {
         this.lyricsData = null;
       }
     } catch (err) {
-      if (err && err.name === 'AbortError') return;
+      // Another song took over: whatever went wrong here must not touch its lyrics
+      if (controller.signal.aborted) return;
       this.lyricsStatus = 'notFound';
       this.lyricsData = null;
+      if (err && err.name === 'LyricsUnavailableError') this._scheduleLookupRetry(track);
     }
+    this.activeFetchController = null;
 
     if (this.lyricsStatus === 'notFound') this._startNotFoundNotice();
     this._updateVisibility();
@@ -1746,13 +1780,17 @@ class LyricsMarqueeApp {
     }
   }
 
-  cleanup() {
+  cleanupTimers() {
     this._clearPauseHideTimer();
+    this._stopLookup();
+  }
+
+  cleanup() {
+    this.cleanupTimers();
     if (this.updateStartupTimer) clearTimeout(this.updateStartupTimer);
     if (this.updateIntervalTimer) clearInterval(this.updateIntervalTimer);
     this._cancelMvSync();
     globalShortcut.unregisterAll();
-    this._clearNotFoundNotice();
     this.monitor.stop();
   }
 }
@@ -1791,3 +1829,5 @@ app.on('window-all-closed', (e) => {
 app.on('before-quit', () => {
   instance.cleanup();
 });
+
+module.exports = { LyricsMarqueeApp }; // for the tests; Electron ignores it

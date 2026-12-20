@@ -153,3 +153,69 @@ test('changing the song while a helper program runs is reported as cancelled', a
   setTimeout(() => controller.abort(), 50);
   await assert.rejects(pending, (err) => err.name === 'AbortError');
 });
+
+// --- "No lyrics" / "only plain lyrics" may only be remembered when every source really answered ---
+
+const { LyricsService } = require('../src/main/lyricsService');
+
+const SONG = { title: '果實', artist: '陳粒', duration: 262, alternates: [], rawTitle: '陳粒 - 果實', rawArtist: '' };
+const LRC = ['甲', '乙', '丙', '丁', '戊', '己'].map((t, i) => `[00:1${i}.00]${t}`).join('\n');
+const SYNCED_RECORD = { trackName: '果實', artistName: '陳粒', duration: 262, syncedLyrics: LRC };
+const PLAIN_RECORD = { trackName: '果實', artistName: '陳粒', duration: 262, plainLyrics: '甲\n乙' };
+const networkDown = () => { throw new TypeError('fetch failed'); };
+
+/** Every combination of "works / has nothing / is down" for LRCLIB and both fallback sources. */
+test('invariant: whatever was down, the song is looked up again once the sources are back', async () => {
+  const lrclib = { synced: () => [SYNCED_RECORD], plain: () => [PLAIN_RECORD], nothing: () => [], down: networkDown };
+  const other = { nothing: () => ({}), down: networkDown };
+  let remembered = 0;
+  for (const [lrclibState, lrclibAnswer] of Object.entries(lrclib)) {
+    for (const [neteaseState, netease] of Object.entries(other)) {
+      for (const [qqState, qq] of Object.entries(other)) {
+        await withTempDir(async (cacheDir) => {
+          const label = `LRCLIB ${lrclibState}, NetEase ${neteaseState}, QQ ${qqState}`;
+          const first = new LyricsService({ cacheDir });
+          first._fetchJson = async (url) => (url.includes('/get?') ? (lrclibState === 'down' ? networkDown() : null) : lrclibAnswer());
+          first._fetchFallbackJson = async (url) => (url.includes('163.com') ? netease() : qq());
+          const anyDown = [lrclibState, neteaseState, qqState].includes('down');
+          const before = await first.fetchLyrics(SONG).catch((err) => {
+            assert.equal(err.name, 'LyricsUnavailableError', label);
+            return 'unavailable';
+          });
+          if (lrclibState === 'synced') assert.equal(before.hasSynced, true, label);
+          else if (lrclibState === 'plain') assert.equal(before.hasPlain, true, label);
+          else assert.equal(before, anyDown ? 'unavailable' : null, label);
+
+          // Same program, everything is back
+          let asked = 0;
+          first._fetchJson = async (url) => { asked++; return url.includes('/get?') ? null : [SYNCED_RECORD]; };
+          first._fetchFallbackJson = async () => ({});
+          const after = await first.fetchLyrics(SONG);
+          if (lrclibState !== 'synced' && anyDown) assert.equal(after && after.hasSynced, true, `${label}: not looked up again`);
+          else { assert.equal(asked, 0, `${label}: should have been remembered`); remembered++; }
+        });
+      }
+    }
+  }
+  assert.equal(remembered, 6);
+});
+
+test('LRCLIB requests have a time limit, and a dead LRCLIB is given up after two failures', async () => {
+  const realFetch = global.fetch;
+  let signalGiven = null;
+  global.fetch = async (url, options) => { signalGiven = options.signal; return { ok: true, status: 200, json: async () => [] }; };
+  try {
+    await new LyricsService()._fetchJson('https://lrclib.net/api/search?q=x');
+  } finally {
+    global.fetch = realFetch;
+  }
+  assert.ok(signalGiven instanceof AbortSignal, 'without a limit a silent server leaves the bar on "searching" forever');
+
+  const svc = new LyricsService();
+  let calls = 0;
+  svc._fetchJson = async () => { calls++; return networkDown(); };
+  svc._fetchFallbackJson = async () => ({});
+  const alternates = ['一', '二', '三', '四', '五'].map((artist) => ({ artist, title: '果實' }));
+  await assert.rejects(svc.fetchLyrics({ ...SONG, alternates }));
+  assert.equal(calls, 2);
+});

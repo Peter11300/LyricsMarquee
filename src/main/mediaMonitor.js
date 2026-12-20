@@ -80,6 +80,7 @@ class MediaMonitor extends EventEmitter {
   }
 
   start() {
+    this.stopped = false;
     if (this.platform === 'win32') {
       this._startWindowsWorker();
       return;
@@ -90,6 +91,7 @@ class MediaMonitor extends EventEmitter {
   }
 
   stop() {
+    this.stopped = true;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -145,7 +147,7 @@ class MediaMonitor extends EventEmitter {
       this.winProc = null;
       // Auto-restart after 3 seconds if unexpectedly closed
       setTimeout(() => {
-        if (!this.winProc && this.platform === 'win32') {
+        if (!this.stopped && !this.winProc && this.platform === 'win32') {
           this._startWindowsWorker();
         }
       }, 3000);

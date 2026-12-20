@@ -153,23 +153,31 @@ test('isLikelyNonMusic never blocks dedicated music players or explicit music vi
   assert.equal(isLikelyNonMusic('Podcast Theme Song (Official Music Video)', 'Band', 210, 'Edge').nonMusic, false);
 });
 
-test('LyricsService stops fallback queries immediately on HTTP 429 without poisoning cache', async () => {
-  const svc = new LyricsService();
-  let calls = 0;
-  svc._fetchJson = async () => {
-    calls++;
-    const err = new Error('LRCLIB HTTP 429');
-    err.isRateLimit = true;
-    throw err;
+test('LyricsService stops asking LRCLIB after HTTP 429, asks the other sources, and does not remember "no lyrics"', async () => {
+  const rateLimited = () => {
+    const svc = new LyricsService();
+    svc.lrclibCalls = 0;
+    svc._fetchJson = async () => {
+      svc.lrclibCalls++;
+      throw Object.assign(new Error('LRCLIB HTTP 429'), { isRateLimit: true });
+    };
+    return svc;
   };
-  const res = await svc.fetchLyrics({
-    title: 'Needed Me - Rihanna',
-    artist: 'Scalez Pro',
-    alternates: [{ artist: 'Rihanna', title: 'Needed Me' }]
+  const track = { title: 'Needed Me - Rihanna', artist: 'Scalez Pro', alternates: [{ artist: 'Rihanna', title: 'Needed Me' }] };
+
+  const nothing = rateLimited();
+  stubFallbackNetwork(nothing, {});
+  await assert.rejects(nothing.fetchLyrics(track), (err) => err.name === 'LyricsUnavailableError');
+  assert.equal(nothing.lrclibCalls, 1);
+  assert.equal(nothing.memoryCache.size, 0);
+
+  const helped = rateLimited();
+  stubFallbackNetwork(helped, {
+    'music.163.com': (url) => (url.includes('/search/get')
+      ? { result: { songs: [{ id: 7, name: 'Needed Me', artists: [{ name: 'Rihanna' }], duration: 191000 }] } }
+      : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
   });
-  assert.equal(res, null);
-  assert.equal(calls, 1);
-  assert.equal(svc.memoryCache.size, 0);
+  assert.equal((await helped.fetchLyrics(track)).hasSynced, true);
 });
 
 test('mapMvElapsedToSongTime subtracts SponsorBlock intro and mid-song segments accurately', () => {
