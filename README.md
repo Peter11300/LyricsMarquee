@@ -96,6 +96,7 @@ npm test        # 執行全部單元測試
 npm start       # 啟動開發模式
 npm run build:win   # 打包 Windows 安裝檔 (.exe) 與免安裝版 (.zip)
 npm run build:mac   # 打包 macOS Apple Silicon + Intel (.dmg)
+python scripts/make-demo.py   # 介面改版後，重錄示範影片／GIF／教學圖
 ```
 
 ### 致謝

@@ -16,7 +16,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
 <p align="center">
-  <img src="../assets/demo.gif" alt="LyricsMarquee デモ — デスクトップ同期歌詞＆YouTube MV 自動補正" width="840" />
+  <img src="../assets/demo.en.gif" alt="LyricsMarquee デモ — デスクトップ同期歌詞＆YouTube MV 自動補正" width="840" />
 </p>
 
 ---

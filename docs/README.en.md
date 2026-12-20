@@ -16,7 +16,7 @@ Play music on **YouTube, Spotify, YouTube Music, or Apple Music** and enjoy sync
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
 <p align="center">
-  <img src="../assets/demo.gif" alt="LyricsMarquee Demo — Floating & Full-Screen Lyrics with YouTube MV Auto-Sync" width="840" />
+  <img src="../assets/demo.en.gif" alt="LyricsMarquee Demo — Floating & Full-Screen Lyrics with YouTube MV Auto-Sync" width="840" />
 </p>
 
 ---
