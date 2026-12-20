@@ -7,8 +7,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { forAll } = require('./support/forAll');
-const { parseTrackMetadata, isLikelyNonMusic, stripNoise } = require('../src/main/trackParser');
-const { LyricsService, scoreCandidate, parseLRC } = require('../src/main/lyricsService');
+const { parseTrackMetadata, isLikelyNonMusic, stripNoise, nameVariants, artistVariants } = require('../src/main/trackParser');
+const { LyricsService, scoreCandidate, parseLRC, toSimplified } = require('../src/main/lyricsService');
 const { computeTitleOverlap } = require('../src/main/mvSyncService');
 const { sanitizeAppearance } = require('../src/shared/appearance');
 const { isNewerVersion } = require('../src/main/updateService');
@@ -264,4 +264,24 @@ test('what was found corrects the names on the badge, but a cover keeps its own 
   assert.equal(await look('陳粒 - 果實', '黑市音樂', { trackName: '果實', artistName: '陳粒', duration: 262 }), null);
   assert.equal(await look('完整版——张惠妹《趁早》空灵女声版，【动态歌词lyrics】#柯唯Chole', 'Chole (柯唯)', { trackName: '趁早', artistName: '張惠妹', duration: 322 }), null);
   assert.equal(await look('趙乃吉 - 多想留在你身邊【動態歌詞】翻唱歌曲 (原唱:劉增瞳)', '4K Music Make', { trackName: '多想留在你身邊', artistName: '劉增瞳', duration: 213 }), null);
+});
+
+test('real titles: the first reading is not worse than before (test/data/titles.json)', () => {
+  // [title, channel, accepted singers, accepted songs], labelled independently of this program. Raise the number when
+  // it gets better. Titles that do not say who sings are corrected later by the lyrics that are found.
+  const AT_LEAST = 591;
+  const rows = require('./data/titles.json');
+  const norm = (s) => toSimplified(String(s)).normalize('NFKC').toLowerCase().replace(/妳/g, '你').replace(/[\s\p{P}\p{S}]+/gu, '');
+  const matches = (variants, got, accepted) => {
+    const names = variants(got).map(norm);
+    if (accepted.some((x) => variants(x).map(norm).some((y) => y && names.includes(y)))) return true;
+    // Several accepted names written together: "黄霄雲 刘端端", "一九四五 1945"
+    return norm(got) !== '' && [...accepted].map(norm).filter(Boolean).sort((a, b) => b.length - a.length).reduce((rest, x) => rest.split(x).join(''), norm(got)) === '';
+  };
+  const right = rows.filter(([title, channel, singers, songs]) => {
+    const read = parseTrackMetadata(title, channel);
+    return matches(nameVariants, read.title, songs) && (singers.length === 0 || matches(artistVariants, read.artist, singers));
+  }).length;
+  assert.ok(right >= AT_LEAST, `${right} of ${rows.length} read correctly, was ${AT_LEAST}`);
+  assert.ok(AT_LEAST >= right - 5, `${right} of ${rows.length} now: raise AT_LEAST`);
 });

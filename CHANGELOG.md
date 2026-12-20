@@ -11,12 +11,20 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 - **YouTube titles are understood far more often**: `〈〉`, quotes, `|`, `/`, `_` and drama / film names are handled, label channels are no longer taken for the singer, and the original singer is used for covers.
 - **Fewer wrong lyrics**: a song with the same name by another singer is only used when its length matches, or when that singer is named in the video title.
 - Lyrics of Mandarin songs appear sooner: the fallback sources are asked after two LRCLIB lookups instead of up to sixteen.
+- **The badge shows the right names**: a title like "Song - Singer" cannot be decided by itself, so singer and song are corrected by the lyrics that were found. On unseen titles about 92% are shown correctly (about 50% in 1.3.0).
+- **The lyrics bar uses about a fifth of the CPU** it used before while it is visible.
 - Manual search starts with the song that is playing, and failures are shown in orange instead of green.
 - "Later" on the update dialog asks again after three days instead of never.
 
 ### Fixed
 - The show / hide shortcut is no longer advertised when another app already uses it; the settings window says so.
 - "系統播放" was shown untranslated in the other interface languages.
+- **A temporary failure switched off MV sync for a video for good** (tools not installed yet, YouTube refusing, changing the song during the analysis).
+- Being offline or rate limited for a moment was remembered as "no lyrics"; the song is now looked up again by itself.
+- Closing the tab during a lookup brought the empty bar back; hiding the bar during a manual search left it on "searching"; a late failure of the previous song cleared the lyrics of the new one.
+- MV sync and the length check were skipped when the browser reported the length later than the title.
+- Lyrics ran ahead and jumped back during story scenes in the middle of a video.
+- The timing of a song that was just adjusted could be the first to be forgotten.
 
 ## [1.3.0] - 2026-12-20
 ### Added
