@@ -653,3 +653,13 @@ test('a cover prefers its own recording over the original singer\'s lyrics of an
   stubFallbackNetwork(none, {});
   assert.equal((await none.fetchLyrics(track)).duration, 320, 'the original is still better than nothing');
 });
+
+test('no lyrics source is asked whose terms do not allow it', () => {
+  // NetEase Cloud Music and QQ Music were removed in 1.4.0: their terms do not allow third-party software to use the
+  // service or to copy whole lyrics. A new source must be checked first, then added to this list.
+  const ALLOWED = [];
+  const { PROVIDERS } = require('../src/main/lyricsProviders');
+  assert.deepEqual(PROVIDERS.map((p) => p.name), ALLOWED);
+  const code = ['lyricsService', 'lyricsProviders', 'index', 'mvSyncService'].map((f) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'main', `${f}.js`), 'utf8')).join('\n');
+  assert.doesNotMatch(code, /163\.com|qq\.com|kugou|kuwo/i);
+});

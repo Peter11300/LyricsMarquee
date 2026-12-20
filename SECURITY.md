@@ -13,7 +13,6 @@ If you discover a security issue in LyricsMarquee, please open a private securit
 - LyricsMarquee requires **no account login** and collects **zero telemetry or analytics**.
 - Network requests are strictly limited to:
   - `lrclib.net` (fetching lyrics; the song title, artist and length are sent)
-  - `c.y.qq.com` (QQ Music, asked for lyrics only when LRCLIB has no time-synced ones)
   - `sponsor.ajay.app` (fetching public MV `music_offtopic` timestamps)
   - `youtube.com` / `music.youtube.com` (identifying MV video IDs & optional audio alignment)
   - `api.github.com` / `github.com` (checking for app updates, downloading updates and yt-dlp)

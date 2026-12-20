@@ -1,14 +1,17 @@
 'use strict';
 
 /**
- * Fallback sources for time-synced lyrics, used only when LRCLIB has no synced version
- * (very common for Mandarin songs).
+ * Extra sources for time-synced lyrics, asked only when LRCLIB has no synced version.
  *
- * ponytail: these are unofficial public endpoints and may change without notice. Every failure simply
- * means "no result" and the caller moves on to the next provider. HTTPS-only on purpose: Kugou / Kuwo
- * also work but only over plain http, which would leak what the user is listening to. Add them here
- * (same search/lyric shape) if that trade-off is ever accepted.
+ * Empty on purpose: NetEase Cloud Music and QQ Music were used up to 1.3.0, but their terms do not allow third-party
+ * software to use the service or to copy whole lyrics. Only add a source whose terms allow this use.
+ *
+ * Each source:
+ *   search(keyword, getJson) -> [{ id, trackName, artistName, duration (seconds or null) }]
+ *   lyric(candidate, getJson) -> raw LRC string ('' when none)
+ * `getJson(url, headers)` is injected so tests never touch the network.
  */
+const PROVIDERS = [];
 
 const PROVIDER_TIMEOUT_MS = 6000;
 
@@ -22,52 +25,10 @@ async function fetchProviderJson(url, { headers = {}, signal } = {}) {
   return res.json();
 }
 
-const query = (params) => new URLSearchParams(params).toString();
-/** Refusals come with HTTP 200 and an error code in the body. */
-function checkCode(data, okCode) {
-  if (data && data.code !== undefined && data.code !== okCode) throw new Error(`Refused with code ${data.code}`);
-  return data;
-}
-
-const text = (value) => (typeof value === 'string' ? value : '');
-
-/**
- * Each provider:
- *   search(keyword, getJson) -> [{ id, trackName, artistName, duration (seconds or null) }]
- *   lyric(candidate, getJson) -> raw LRC string ('' when none)
- * `getJson(url, headers)` is injected so tests never touch the network.
- */
-const PROVIDERS = [
-  {
-    name: 'qq',
-    async search(keyword, getJson) {
-      const data = checkCode(await getJson(
-        `https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?${query({ format: 'json', key: keyword })}`,
-        { Referer: 'https://y.qq.com/' }
-      ), 0);
-      const items = Array.isArray(data?.data?.song?.itemlist) ? data.data.song.itemlist : [];
-      // This endpoint returns no duration; the caller checks the lyric length against the track instead.
-      return items.filter((item) => item && item.mid).map((item) => ({
-        id: String(item.mid),
-        trackName: text(item.name),
-        artistName: text(item.singer),
-        duration: null
-      }));
-    },
-    async lyric(candidate, getJson) {
-      const data = await getJson(
-        `https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?${query({ songmid: candidate.id, format: 'json', nobase64: '1' })}`,
-        { Referer: 'https://y.qq.com/' }
-      );
-      return text(data?.lyric);
-    }
-  }
-];
-
 const isCreditText = (line) => !line || /[:：]/.test(line) || /^[©℗]/.test(line);
 
 /**
- * These services pad the LRC with production credits ("作词 : xxx", "混音制作Mixed by：xxx", "©️…")
+ * Lyrics services pad the LRC with production credits ("作词 : xxx", "混音制作Mixed by：xxx", "©️…")
  * at the start and the end, and sometimes a "歌名 - 歌手" title line first. Strip those runs only at
  * the two ends, so a real lyric line that happens to contain a colon mid-song is kept.
  */

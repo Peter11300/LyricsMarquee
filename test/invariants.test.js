@@ -130,7 +130,6 @@ test('changing the song while a helper program runs is reported as cancelled', a
 // --- "No lyrics" / "only plain lyrics" may only be remembered when every source really answered ---
 
 const { LyricsService } = require('../src/main/lyricsService');
-const { PROVIDERS } = require('../src/main/lyricsProviders');
 const { TEST_PROVIDERS } = require('./support/providers');
 
 const SONG = { title: '果實', artist: '陳粒', duration: 262, alternates: [], rawTitle: '陳粒 - 果實', rawArtist: '' };
@@ -250,8 +249,4 @@ test('a YouTube page without any video in it is a failure, not "this video needs
   } finally {
     global.fetch = realFetch;
   }
-});
-
-test('a source that refuses with HTTP 200 counts as a failure, not as "has no such song"', async () => {
-  for (const provider of PROVIDERS) await assert.rejects(provider.search('果實', async () => ({ code: -460 })), provider.name);
 });
