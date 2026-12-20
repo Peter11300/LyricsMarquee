@@ -23,7 +23,7 @@ async function fetchProviderJson(url, { headers = {}, signal } = {}) {
 }
 
 const query = (params) => new URLSearchParams(params).toString();
-/** Both services refuse with HTTP 200 and an error code in the body. */
+/** Refusals come with HTTP 200 and an error code in the body. */
 function checkCode(data, okCode) {
   if (data && data.code !== undefined && data.code !== okCode) throw new Error(`Refused with code ${data.code}`);
   return data;
@@ -38,29 +38,6 @@ const text = (value) => (typeof value === 'string' ? value : '');
  * `getJson(url, headers)` is injected so tests never touch the network.
  */
 const PROVIDERS = [
-  {
-    name: 'netease',
-    async search(keyword, getJson) {
-      const data = checkCode(await getJson(
-        `https://music.163.com/api/search/get?${query({ s: keyword, type: '1', limit: '8' })}`,
-        { Referer: 'https://music.163.com/' }
-      ), 200);
-      const songs = Array.isArray(data?.result?.songs) ? data.result.songs : [];
-      return songs.filter((song) => song && song.id).map((song) => ({
-        id: String(song.id),
-        trackName: text(song.name),
-        artistName: Array.isArray(song.artists) ? song.artists.map((a) => text(a && a.name)).join(' ').trim() : '',
-        duration: Number.isFinite(song.duration) ? song.duration / 1000 : null
-      }));
-    },
-    async lyric(candidate, getJson) {
-      const data = await getJson(
-        `https://music.163.com/api/song/lyric?${query({ id: candidate.id, lv: '1', kv: '1', tv: '-1' })}`,
-        { Referer: 'https://music.163.com/' }
-      );
-      return text(data?.lrc?.lyric);
-    }
-  },
   {
     name: 'qq',
     async search(keyword, getJson) {

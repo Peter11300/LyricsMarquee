@@ -10,6 +10,7 @@ const { findActiveLineIndex, mapMvElapsedToSongTime } = require('../src/shared/t
 const { isNewerVersion, pickInstallerAsset } = require('../src/main/updateService');
 const { MESSAGES, detectSystemLanguage, resolveLanguage, t } = require('../src/shared/i18n');
 const { createTrayIconPng } = require('../src/main/trayIcon');
+const { TEST_PROVIDERS } = require('./support/providers');
 
 test('parseTrackMetadata parses YouTube CJK bracketed MV titles (tab title only)', () => {
   const res = parseTrackMetadata('周杰倫 Jay Chou【晴天 Sunny Day】Official Music Video - YouTube');
@@ -173,7 +174,7 @@ test('LyricsService stops asking LRCLIB after HTTP 429, asks the other sources, 
 
   const helped = rateLimited();
   stubFallbackNetwork(helped, {
-    'music.163.com': (url) => (url.includes('/search/get')
+    'first.example': (url) => (url.includes('/search/get')
       ? { result: { songs: [{ id: 7, name: 'Needed Me', artists: [{ name: 'Rihanna' }], duration: 191000 }] } }
       : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
   });
@@ -346,6 +347,7 @@ function makePlainOnlyLrclibService() {
 
 // Fake network: `routes` maps a host substring to a handler; any other provider answers "nothing found".
 function stubFallbackNetwork(svc, routes) {
+  svc.providers = TEST_PROVIDERS;
   const calls = [];
   svc._fetchFallbackJson = async (url) => {
     calls.push(url);
@@ -367,10 +369,10 @@ test('stripCreditLines drops credit runs at both ends but keeps a mid-song lyric
   assert.equal(kept[4], '[00:18.60]第五句歌词');
 });
 
-test('LyricsService falls back to NetEase synced lyrics when LRCLIB only has plain lyrics', async () => {
+test('LyricsService falls back to synced lyrics of another source when LRCLIB only has plain lyrics', async () => {
   const svc = makePlainOnlyLrclibService();
   const calls = stubFallbackNetwork(svc, {
-    'music.163.com': (url) => (url.includes('/search/get')
+    'first.example': (url) => (url.includes('/search/get')
       ? { result: { songs: [
         { id: 9, name: '果实', artists: [{ name: '别的歌手' }], duration: 262000 },
         { id: 7, name: '果实', artists: [{ name: '陈粒' }], duration: 262000 }
@@ -385,24 +387,24 @@ test('LyricsService falls back to NetEase synced lyrics when LRCLIB only has pla
     'credit lines must be dropped and text converted to Traditional');
 });
 
-test('LyricsService moves on to QQ Music when NetEase fails', async () => {
+test('LyricsService moves on to the next source when one fails', async () => {
   const svc = makePlainOnlyLrclibService();
   const calls = stubFallbackNetwork(svc, {
-    'music.163.com': () => { throw new Error('HTTP 500'); },
-    'c.y.qq.com': (url) => (url.includes('smartbox')
+    'first.example': () => { throw new Error('HTTP 500'); },
+    'second.example': (url) => (url.includes('smartbox')
       ? { data: { song: { itemlist: [{ mid: 'abc123', name: '果实', singer: '陈粒' }] } } }
       : { retcode: 0, lyric: FALLBACK_FIXTURE_LRC })
   });
   const res = await svc.fetchLyrics(QUERY_TRACK);
   assert.equal(res.hasSynced, true);
-  assert.ok(calls.some((u) => u.includes('songmid=abc123')), 'should fetch QQ lyrics by songmid');
+  assert.ok(calls.some((u) => u.includes('songmid=abc123')), 'should fetch the lyrics by id');
   assert.deepEqual(res.syncedLines.map((l) => [l.time, l.text]), EXPECTED_FALLBACK_LINES);
 });
 
 test('LyricsService rejects fallback lyrics from another artist or longer than the track, and keeps LRCLIB plain lyrics', async () => {
   const wrongArtist = makePlainOnlyLrclibService();
   const wrongCalls = stubFallbackNetwork(wrongArtist, {
-    'music.163.com': (url) => (url.includes('/search/get')
+    'first.example': (url) => (url.includes('/search/get')
       ? { result: { songs: [{ id: 9, name: '果实', artists: [{ name: '别的歌手' }], duration: 262000 }] } }
       : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
   });
@@ -414,7 +416,7 @@ test('LyricsService rejects fallback lyrics from another artist or longer than t
   // Same title and artist, but the lyric timeline runs far past the end of a 100 s track: a different recording.
   const tooLong = makePlainOnlyLrclibService();
   stubFallbackNetwork(tooLong, {
-    'c.y.qq.com': (url) => (url.includes('smartbox')
+    'second.example': (url) => (url.includes('smartbox')
       ? { data: { song: { itemlist: [{ mid: 'abc123', name: '果实', singer: '陈粒' }] } } }
       : { retcode: 0, lyric: '[00:10.00]甲\n[00:50.00]乙\n[01:30.00]丙\n[02:10.00]丁\n[02:50.00]戊\n[03:30.00]己' })
   });
@@ -423,7 +425,7 @@ test('LyricsService rejects fallback lyrics from another artist or longer than t
   assert.equal(b.hasPlain, true);
 
   const broken = makePlainOnlyLrclibService();
-  stubFallbackNetwork(broken, { 'music.163.com': () => { throw new Error('HTTP 500'); }, 'c.y.qq.com': () => { throw new Error('HTTP 500'); } });
+  stubFallbackNetwork(broken, { 'first.example': () => { throw new Error('HTTP 500'); }, 'second.example': () => { throw new Error('HTTP 500'); } });
   const c = await broken.fetchLyrics(QUERY_TRACK);
   assert.equal(c.hasSynced, false);
   assert.equal(c.hasPlain, true);
@@ -611,7 +613,7 @@ test('LyricsService asks the fallback providers after two LRCLIB readings, not a
   let before = -1;
   svc._fetchJson = async (url) => { lrclib++; return url.includes('/get?') ? null : []; };
   stubFallbackNetwork(svc, {
-    'music.163.com': (url) => {
+    'first.example': (url) => {
       if (before < 0) before = lrclib;
       return url.includes('/search/get')
         ? { result: { songs: [{ id: 7, name: '果实', artists: [{ name: '陈粒' }], duration: 262000 }] } }
@@ -642,7 +644,7 @@ test('a cover prefers its own recording over the original singer\'s lyrics of an
   const track = { ...parseTrackMetadata(title, '4K Music Make'), rawTitle: title, rawArtist: '4K Music Make', duration: 291 };
   const own = make();
   stubFallbackNetwork(own, {
-    'music.163.com': (url) => (url.includes('/search/get')
+    'first.example': (url) => (url.includes('/search/get')
       ? { result: { songs: [{ id: 5, name: '我不难过', artists: [{ name: 'en（王翊恩）' }], duration: 290000 }] } }
       : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
   });

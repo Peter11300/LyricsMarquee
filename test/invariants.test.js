@@ -130,6 +130,8 @@ test('changing the song while a helper program runs is reported as cancelled', a
 // --- "No lyrics" / "only plain lyrics" may only be remembered when every source really answered ---
 
 const { LyricsService } = require('../src/main/lyricsService');
+const { PROVIDERS } = require('../src/main/lyricsProviders');
+const { TEST_PROVIDERS } = require('./support/providers');
 
 const SONG = { title: '果實', artist: '陳粒', duration: 262, alternates: [], rawTitle: '陳粒 - 果實', rawArtist: '' };
 const LRC = ['甲', '乙', '丙', '丁', '戊', '己'].map((t, i) => `[00:1${i}.00]${t}`).join('\n');
@@ -143,14 +145,14 @@ test('invariant: whatever was down, the song is looked up again once the sources
   const other = { nothing: () => ({}), down: networkDown };
   let remembered = 0;
   for (const [lrclibState, lrclibAnswer] of Object.entries(lrclib)) {
-    for (const [neteaseState, netease] of Object.entries(other)) {
-      for (const [qqState, qq] of Object.entries(other)) {
+    for (const [firstState, firstSource] of Object.entries(other)) {
+      for (const [secondState, secondSource] of Object.entries(other)) {
         await withTempDir(async (cacheDir) => {
-          const label = `LRCLIB ${lrclibState}, NetEase ${neteaseState}, QQ ${qqState}`;
-          const first = new LyricsService({ cacheDir });
+          const label = `LRCLIB ${lrclibState}, first ${firstState}, second ${secondState}`;
+          const first = new LyricsService({ cacheDir, providers: TEST_PROVIDERS });
           first._fetchJson = async (url) => (url.includes('/get?') ? (lrclibState === 'down' ? networkDown() : null) : lrclibAnswer());
-          first._fetchFallbackJson = async (url) => (url.includes('163.com') ? netease() : qq());
-          const anyDown = [lrclibState, neteaseState, qqState].includes('down');
+          first._fetchFallbackJson = async (url) => (url.includes('first.example') ? firstSource() : secondSource());
+          const anyDown = [lrclibState, firstState, secondState].includes('down');
           const before = await first.fetchLyrics(SONG).catch((err) => {
             assert.equal(err.name, 'LyricsUnavailableError', label);
             return 'unavailable';
@@ -225,10 +227,10 @@ test('second-best lyrics are shown but not remembered while a source is down', a
     'only a live version of another length': [networkDown, (url) => (url.includes('/search/get')
       ? { code: 200, result: { songs: [{ id: 1, name: '果实 (Live)', artists: [{ name: '陈粒' }], duration: 320000 }] } }
       : { lrc: { lyric: LRC } })],
-    'NetEase refuses with HTTP 200': [(url) => (url.includes('/get?') ? null : [PLAIN_RECORD]), (url) => (url.includes('163.com') ? { code: -460 } : {})]
+    'the other source is down': [(url) => (url.includes('/get?') ? null : [PLAIN_RECORD]), networkDown]
   };
   for (const [label, [lrclib, other]] of Object.entries(cases)) {
-    const svc = new LyricsService();
+    const svc = new LyricsService({ providers: TEST_PROVIDERS });
     svc._fetchJson = async (url) => lrclib(url);
     svc._fetchFallbackJson = async (url) => other(url);
     assert.ok(await svc.fetchLyrics(SONG), label);
@@ -248,4 +250,8 @@ test('a YouTube page without any video in it is a failure, not "this video needs
   } finally {
     global.fetch = realFetch;
   }
+});
+
+test('a source that refuses with HTTP 200 counts as a failure, not as "has no such song"', async () => {
+  for (const provider of PROVIDERS) await assert.rejects(provider.search('果實', async () => ({ code: -460 })), provider.name);
 });

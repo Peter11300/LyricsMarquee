@@ -287,6 +287,7 @@ class LyricsUnavailableError extends Error {
 class LyricsService {
   constructor(options = {}) {
     this.cacheDir = options.cacheDir || null;
+    this.providers = options.providers || PROVIDERS;
     this.memoryCache = new Map();
     this.rateLimitUntil = 0;
     if (this.cacheDir) {
@@ -415,7 +416,7 @@ class LyricsService {
   async _fetchFallbackSynced(query, signal) {
     const deadline = Date.now() + FALLBACK_BUDGET_MS;
     let complete = true;
-    for (const provider of PROVIDERS) {
+    for (const provider of this.providers) {
       try {
         const record = await this._fetchProviderSynced(provider, query, signal, deadline);
         if (record) return { record, complete };

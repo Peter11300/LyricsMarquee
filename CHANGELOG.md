@@ -7,6 +7,9 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 - **Custom look**: six one-click color themes plus your own colors, background strength, corner radius, text weight and any installed font, with a live sample in the settings window. The outline around the letters follows the text color, and a hint appears when text and background are too similar.
 - Short confirmation on the lyrics bar when the lyrics timing is adjusted.
 
+### Removed
+- NetEase Cloud Music as a lyrics source: its terms of service do not allow third-party software to use the service. Fewer Mandarin songs have time-synced lyrics as a result.
+
 ### Changed
 - **YouTube titles are understood far more often**: `〈〉`, quotes, `|`, `/`, `_` and drama / film names are handled, label channels are no longer taken for the singer, and the original singer is used for covers.
 - **Fewer wrong lyrics**: a song with the same name by another singer is only used when its length matches, or when that singer is named in the video title.
