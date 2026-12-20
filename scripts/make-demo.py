@@ -13,22 +13,22 @@ FPS = 20
 GIFS = {'zh-TW': 'demo.gif', 'en': 'demo.en.gif'}
 SETTINGS = {'language': 'auto', 'isVisible': True, 'displayMode': 'synced', 'visualStyle': 'frostedPill', 'position': 'bottom',
             'visibleLines': 5, 'fontSize': 21, 'opacity': 0.84, 'marqueeSpeed': 'medium', 'showTrackBadge': True, 'showNextLine': True,
-            'hideWhenNotFound': True, 'hideWhenFullscreen': True, 'filterNonMusic': True, 'autoMvSync': True}
+            'hideWhenNotFound': True, 'hideWhenFullscreen': True, 'filterNonMusic': True, 'autoMvSync': True, 'wordByWord': True}
 TEXT = {
     'zh-TW': dict(title='雨停之後', artist='示範歌曲',
-        captions=['播歌，歌詞自動出現', '照常打字，不會被打斷', 'MV 還在演劇情？歌詞會等', '想看幾行，自己選'],
+        captions=['播歌，歌詞自動出現、唱到哪亮到哪', '照常打字，不會被打斷', 'MV 還在演劇情？歌詞會等', '想看幾行，自己選'],
         typing='今天的待辦：\n回信、整理照片、買牛奶。邊聽歌邊打字，選字視窗不會跳掉。', mvStory='片頭劇情', mvSong='♪ 開始唱了',
         lyrics=['窗外的雨慢慢停了', '我把昨天摺成紙船', '讓它順著街燈漂走', '留一盞光等你回來', '風把雲推向海那邊', '我們在屋簷下數星', '如果明天還會想念', '就把這首歌再唱一遍']),
     'zh-CN': dict(title='雨停之后', artist='演示歌曲',
-        captions=['放歌，歌词自动出现', '照常打字，不会被打断', 'MV 还在演剧情？歌词会等', '想看几行，自己选'],
+        captions=['放歌，歌词自动出现、唱到哪亮到哪', '照常打字，不会被打断', 'MV 还在演剧情？歌词会等', '想看几行，自己选'],
         typing='今天的待办：\n回邮件、整理照片、买牛奶。边听歌边打字，选字窗口不会跳掉。', mvStory='片头剧情', mvSong='♪ 开始唱了',
         lyrics=['窗外的雨慢慢停了', '我把昨天折成纸船', '让它顺着街灯漂走', '留一盏光等你回来', '风把云推向海那边', '我们在屋檐下数星', '如果明天还会想念', '就把这首歌再唱一遍']),
     'en': dict(title='After the Rain', artist='Demo Song',
-        captions=['Play a song, lyrics appear', 'Keep typing, nothing interrupts', 'MV still in its story? Lyrics wait', 'Pick how many lines you see'],
+        captions=['Play a song: lyrics appear and light up as sung', 'Keep typing, nothing interrupts', 'MV still in its story? Lyrics wait', 'Pick how many lines you see'],
         typing='To do today:\nReply to emails, sort the photos, buy milk. The lyrics never take over the keyboard.', mvStory='Story intro', mvSong='♪ Singing starts',
         lyrics=['The rain is slowing by the window', 'I fold up yesterday, a paper boat', 'And let it drift beneath the street lamps', 'One little light left on for you', 'The wind is pushing clouds out seaward', 'We count the stars below the eaves', 'And if tomorrow finds us missing this', "We'll sing the whole thing through again"]),
     'ja': dict(title='雨あがり', artist='デモ曲',
-        captions=['曲を流すと、歌詞が出てくる', '入力中も、じゃまをしない', 'MV のドラマ中は、歌詞が待つ', '表示する行数は自由'],
+        captions=['曲を流すと歌詞が出て、歌に合わせて光る', '入力中も、じゃまをしない', 'MV のドラマ中は、歌詞が待つ', '表示する行数は自由'],
         typing='今日やること：\nメールの返信、写真の整理、牛乳を買う。変換候補が消えることもありません。', mvStory='冒頭のドラマ', mvSong='♪ 歌がスタート',
         lyrics=['窓の雨がゆっくりやんで', '昨日を紙の船に折った', '街灯のしたを流れてゆけ', 'ひとつ明かりを残しておく', '風が雲を海へと運び', '軒先でふたり星をかぞえた', '明日もまだ恋しいのなら', 'この歌をもう一度うたおう']),
 }

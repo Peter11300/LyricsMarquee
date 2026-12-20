@@ -49,6 +49,9 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const LINE = 1.7;                       // 每句歌詞的秒數
+  // 逐字時間：中日文一字一格、英文一字一格（連同後面的空白），在這句的前 1.4 秒內唱完
+  const timed = (text, start) => { const u = text.match(/[A-Za-z0-9'’,.?!-]+\s*|\s+|./gu); const d = 1.4 / u.length;
+    return { time: start, text, words: u.map((w, i) => ({ time: start + i * d, end: start + (i + 1) * d, text: w })) }; };
   const S = { type: 5.2, mv: 10, lines: 15.2, end: 21 };
   let cfg; let lastSig = '';
   const seen = new Map();
@@ -69,7 +72,7 @@
     const sig = [on, lines, map ? 1 : 0, t >= S.lines].join();
     if (sig === lastSig) return; lastSig = sig;
     win.__push({ locale: cfg.locale, i18n: cfg.i18n, lyricsStatus: 'synced', mvSyncMap: map, effectiveManualOffsetSec: 0,
-      lyricsData: { hasSynced: true, syncedLines: cfg.lyrics.map((text, i) => ({ time: i * LINE + 0.2, text })) },
+      lyricsData: { hasSynced: true, syncedLines: cfg.lyrics.map((text, i) => timed(text, i * LINE + 0.2)) },
       track: { title, artist: cfg.artist, source: t >= S.mv && t < S.lines ? 'YouTube' : 'Spotify', isPlaying: true, playbackRate: 1, hasAccurateTimestamp: true, elapsedTime: songPos, capturedAt: t * 1000, duration: 200 },
       settings: { ...cfg.settings, visibleLines: lines, fontSize: font } });
   }
