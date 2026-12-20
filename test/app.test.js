@@ -336,11 +336,12 @@ test('Ctrl+Alt+P plays or pauses, and the tray shows the shortcut only when it w
   app._registerShortcuts();
   keys['CommandOrControl+Alt+P']();
   assert.equal(toggles, 1);
-  assert.match(app._withShortcut('trayPlayPause', 'play'), /\(Ctrl\+Alt\+P\)$/);
-  assert.doesNotMatch(app._withShortcut('trayHideOverlay'), /Ctrl/, 'Ctrl+Shift+L was taken, so its hint goes');
+  const hint = /\((Ctrl\+Alt\+P|⌘⌥P)\)$/; // the label on Windows / on a Mac
+  assert.match(app._withShortcut('trayPlayPause', 'play'), hint);
+  assert.doesNotMatch(app._withShortcut('trayHideOverlay'), /\(.+\)$/, 'Ctrl+Shift+L was taken, so its hint goes');
   fakeElectron.globalShortcut.register = () => false;
   app._registerShortcuts();
-  assert.doesNotMatch(app._withShortcut('trayPlayPause', 'play'), /Ctrl/);
+  assert.doesNotMatch(app._withShortcut('trayPlayPause', 'play'), /\(.+\)$/);
   delete fakeElectron.globalShortcut.register;
 });
 
