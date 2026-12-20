@@ -99,7 +99,8 @@ function stripTrailingNoise(text) {
 
 /** Everything that is not artist / song removed; "|" between segments is kept. */
 function cleanTitle(rawTitle) {
-  let s = unifySymbols(stripPlatformSuffix(rawTitle));
+  // Whole brackets first: "【三立八點檔『炮仔聲』片頭曲】" without the name inside would look like a song
+  let s = stripNoiseBrackets(unifySymbols(stripPlatformSuffix(rawTitle)));
   const withoutWorks = [WORK_THEN_NAME_RE, NAME_THEN_THEME_RE, THEME_INSIDE_RE, SHOW_RE]
     .reduce((acc, re) => acc.replace(re, ' '), s);
   // Only trust the removal when something song-like is left
