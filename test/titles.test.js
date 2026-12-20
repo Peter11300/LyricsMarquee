@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 
 const { forAll } = require('./support/forAll');
 const { parseTrackMetadata, isLikelyNonMusic, stripNoise } = require('../src/main/trackParser');
-const { scoreCandidate, parseLRC } = require('../src/main/lyricsService');
+const { LyricsService, scoreCandidate, parseLRC } = require('../src/main/lyricsService');
 const { computeTitleOverlap } = require('../src/main/mvSyncService');
 const { sanitizeAppearance } = require('../src/shared/appearance');
 const { isNewerVersion } = require('../src/main/updateService');
@@ -120,4 +120,54 @@ test('property: of two versions exactly one is newer, unless they are the same',
     const [a, b] = [version(), version()];
     assert.equal(isNewerVersion(a, b) !== isNewerVersion(`v${b}`, a), a !== b, `${a} / ${b}`);
   });
+});
+
+test('titles that name the song first, or the singer after it, are read the right way round', () => {
+  const cases = [
+    ['隱形的翅膀 - 張韶涵『我終於 我知道』【動態歌詞Lyrics】', 'GE Music', '張韶涵', '隱形的翅膀'],
+    ['我年輕過 - 劉德華', 'Focus Music Official', '劉德華', '我年輕過'],
+    ['她说 Ta Shuo - 林俊杰 JJ Lin Chinese+Pinyin Lyrics video', 'mylyricsvideo', '林俊杰', '她说'],
+    ['黃昏 - 周傳雄 - 『超高无损音質』【動態歌詞Lyrics】', 'POP MusicChannel', '周傳雄', '黃昏'],
+    ['Palagi (Live at The Cozy Cove) - TJ Monterde', 'Nine Degrees North', 'TJ Monterde', 'Palagi'],
+    ['Bleeding Love (Lyrics) - Ni/Co｜中英雙語歌詞 || 全网热播BGM', '念念英文NNEnglish', 'Ni/Co', 'Bleeding Love'],
+    ['群青(ぐんじょう) -  YOASOBI - Lyrics Video【中文日文羅馬拼音歌詞字幕】', '小茶杯TeaCup_030', 'YOASOBI', '群青'],
+    ['必杀技 古巨基 (歌词版)', 'GM Lyric', '古巨基', '必杀技'],
+    ['王菲   容易受傷的女人 粵語 無損音樂FLAC 歌詞LYRICS 純享', 'MusicDelta', '王菲', '容易受傷的女人'],
+    ['《烽月》劉宇寧（電視劇《折腰》情感主題曲/片尾曲） | 官方MV [4K 60HZ超高清畫質]｜騰訊音樂發行頻道', '腾讯音乐发行', '劉宇寧', '烽月'],
+    ['[lyrics/pinyin/engsub]《不得不爱》- Wilber Pan & 弦子 [bu de bu ai]', 'subthepp', 'Wilber Pan', '不得不爱'],
+    ['抖音《側臉》于果【動態歌詞Lyrics】', 'LuLu Qun Music Channel', '于果', '側臉'],
+    ['盧巧音 Candy Lo - 好心分手【字幕歌詞】Cantonese Jyutping Lyrics  I  2002年《赏味人间》專輯', 'NKstudio73', '盧巧音', '好心分手'],
+    ['溫室雜草 Easy Weeds【在這個年代，找不到浪漫】Official Live Video', 'WiFi Music 放飛音樂', '溫室雜草', '在這個年代，找不到浪漫'],
+    ['Sweety-櫻花草『La…… 恋人手中樱花草』【動態歌詞Lyrics】', 'Share & Enjoy Music', 'Sweety', '櫻花草'],
+    ['【新版】F*yy Cover - 萬有引力【原唱:汪蘇瀧】【動態歌詞】♪', 'Angelic Music World', 'F*yy', '萬有引力'],
+    ['米津玄師-IRIS OUT 中文翻唱 Cover by 計畫通行', '計畫通行', '米津玄師', 'IRIS OUT'],
+    ['麋先生MIXER【廢廢Veg Out】Official Music Video / 公視迷你劇集《大債時代》片尾曲', '麋先生MIXER', '麋先生', '廢廢'],
+    ['楊丞琳 Rainie Yang - 雨愛 歌詞 lyrics SMDlyrics', 'SMD lyrics', '楊丞琳', '雨愛'],
+    ['[또 오해영 (Another Miss Oh) OST Part 5] 정승환 (Jung Seung-Hwan) 너였다면 (If It Is You) MV', 'STONE MUSIC', '정승환', '너였다면'],
+    ['OST | 片尾曲MV《落墨》 钟汉良深情献唱！【锦心似玉 The Sword and The Brocade】', '腾讯视频 - Get the WeTV APP', '钟汉良深情献唱', '落墨'],
+    ['[Ado]  "Bad Apple!!" Cover ', 'Ado Fan', 'Ado', 'Bad Apple!!'],
+    ['Santé - ?te 壞特｜Official Lyric Video', 'ChynaHouse', 'Santé', '壞特']
+  ];
+  const wrong = cases.map(([title, channel, artist, song]) => ({ title, got: parseTrackMetadata(title, channel), artist, song }))
+    .filter(({ got, artist, song }) => got.artist !== artist || got.title !== song)
+    .map(({ title, got, artist, song }) => `${title} → ${got.artist} / ${got.title}，應為 ${artist} / ${song}`);
+  assert.deepEqual(wrong, []);
+});
+
+test('what was found corrects the names on the badge, but a cover keeps its own singer', async () => {
+  const look = async (title, channel, record) => {
+    const svc = new LyricsService();
+    svc._fetchJson = async (url) => (url.includes('/get?') ? null : [{ syncedLyrics: '[00:01.00]a\n[00:02.00]b', ...record }]);
+    svc._fetchFallbackJson = async () => ({});
+    const found = await svc.fetchLyrics({ ...parseTrackMetadata(title, channel), rawTitle: title, rawArtist: channel, duration: record.duration });
+    const again = await svc.fetchLyrics({ ...parseTrackMetadata(title, channel), rawTitle: title, rawArtist: channel, duration: record.duration });
+    assert.deepEqual(again.reading, found.reading, 'the same from the cache');
+    return found.reading;
+  };
+  // Nothing in this title says which one is the singer
+  assert.deepEqual(await look('Santé - ?te 壞特｜Official Lyric Video', 'ChynaHouse', { trackName: 'Santé', artistName: '坏特 ?te', duration: 214 }), { artist: '壞特', title: 'Santé' });
+  assert.deepEqual(await look('雨爱 (Rainie Love) - Rainie Yang [Ch/Pinyin/Eng Lyrics]', 'Exzelyon', { trackName: '雨愛', artistName: 'Rainie Yang', duration: 260 }), { artist: 'Rainie Yang', title: '雨爱' });
+  // Already right, and a cover under the original singer's lyrics: no change
+  assert.equal(await look('陳粒 - 果實', '黑市音樂', { trackName: '果實', artistName: '陳粒', duration: 262 }), null);
+  assert.equal(await look('趙乃吉 - 多想留在你身邊【動態歌詞】翻唱歌曲 (原唱:劉增瞳)', '4K Music Make', { trackName: '多想留在你身邊', artistName: '劉增瞳', duration: 213 }), null);
 });

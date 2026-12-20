@@ -5,7 +5,7 @@
  * titles into clean (artist, title) candidates for accurate lyrics lookup.
  */
 
-const { cleanTitle, collapseSpaces, stripNoise, stripPlatformSuffix } = require('./titleCleaner');
+const { NOISE_WORD_RE, THEME_RE, stripTrailingNoise, cleanTitle, collapseSpaces, stripNoise, stripPlatformSuffix } = require('./titleCleaner');
 
 const FEAT_RE = /\s*[(\[]?\s*\b(?:(?:feat|ft)\.\s*|(?:feat|ft|featuring|with)\s+)[^)\]]+[)\]]?/gi;
 
@@ -126,19 +126,27 @@ function nameVariants(text) {
   return [...new Set(list)];
 }
 
+// 3-character names that start with a surname which rarely starts a song title. Only a hint for which side of
+// "A - B" is the singer; the lookup has the last word.
+const PERSON_NAME_RE = /^[陳陈林李王張张劉刘蔡楊杨鄭郑謝谢郭洪邱曾廖賴赖徐周葉叶蘇苏莊庄呂吕羅罗蕭萧潘簡简朱鍾钟彭詹胡施沈余盧卢梁趙赵顏颜柯翁魏孫孙戴范宋鄧邓杜傅侯曹薛卓馮冯董姚鄒邹韓韩譚谭袁崔古][\u4e00-\u9fff]{2}$/;
+
+function isPersonName(text) {
+  return PERSON_NAME_RE.test(languageVariants(text)[0] || '');
+}
+
 /** Singers joined by "&", "x", "、" are indexed under the first one in most databases. */
 function artistVariants(text) {
   const all = nameVariants(text);
-  const first = collapseSpaces(String(text || '').split(/\s*(?:&|、|,|×|\/|\s[xX]\s|\svs\.?\s|\s\+\s)\s*/)[0]);
+  const first = collapseSpaces(String(text || '').split(/\s*(?:&|、|,|×|(?<=[\u3400-\u9fff\u3040-\u30ff])\/|\s\/\s|\s[xX]\s|\svs\.?\s|\s\+\s)\s*/)[0]);
   return first && first !== collapseSpaces(text) ? [...new Set([...nameVariants(first), ...all])] : all;
 }
 
 function splitArtistTitle(text) {
   const spaced = text.match(/^(.+?)\s+[-–—]\s*(.+)$/) || text.match(/^(.+?)\s*[-–—]\s+(.+)$/);
   // "蘇宥蓉-心若下車": without spaces only when a CJK name touches the dash, so "Jay-Z" stays whole
-  const m = spaced || text.match(/^([^-–—]*[\u3400-\u9fff\u3040-\u30ff])[-–—]([^-–—]{2,})$/);
+  const m = spaced || text.match(/^([^-–—]*[\u3400-\u9fff\u3040-\u30ff])[-–—]([^-–—]{2,})$/) || text.match(/^([^-–—]{2,})[-–—]([\u3400-\u9fff\u3040-\u30ff][^-–—]*)$/);
   if (!m) return null;
-  const left = collapseSpaces(m[1]);
+  const left = stripTrailingNoise(m[1]);
   const right = collapseSpaces(m[2]);
   return left && right ? { artist: left, title: right } : null;
 }
@@ -155,6 +163,12 @@ const SONG_MARKS = [
   { strong: false, re: /\[([^\[\]]{2,})\]/g }
 ];
 
+/** Is position `at` inside an open bracket? "『Zhi guang(《Que gu》 ...)』" only explains the title before it. */
+function isNested(text, at) {
+  const before = text.slice(0, at);
+  return ['()', '[]', '『』', '「」', '【】'].some(([open, close]) => before.lastIndexOf(open) > before.lastIndexOf(close));
+}
+
 /** First marked song in `text`: { before, title, after, strong } or null. */
 function findMarkedSong(text) {
   let opening = null;
@@ -163,7 +177,8 @@ function findMarkedSong(text) {
       const title = collapseSpaces(m[1]);
       if (!title) continue;
       const open = text.indexOf(m[1], m.index);
-      const found = { strong, title, before: collapseSpaces(text.slice(0, open - 1)), after: collapseSpaces(text.slice(open + m[1].length + 1)) };
+      if (strong && isNested(text, open - 1)) continue;
+      const found = { strong, mark: text[open - 1], title, before: collapseSpaces(text.slice(0, open - 1)), after: collapseSpaces(text.slice(open + m[1].length + 1)) };
       // "【爆音】[...] シェリル「ライオン」": a weak mark that opens the title is usually a tag, look further first
       if (strong || found.before) return found;
       opening = opening || found;
@@ -182,11 +197,26 @@ const sameName = (a, b) => {
   return Boolean(x && y) && (x === y || (Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x))));
 };
 
+// Text in front of or behind the song that does not name anybody
+const NOT_A_SINGER_RE = new RegExp(`^(?:official|m/?v|p/?v|lyrics?|ost|官方|抖音|新歌|熱門|热门|經典|经典|${THEME_RE.source}|\\s)+$`, 'i');
+
+function cleanSinger(text) {
+  const s = collapseSpaces(String(text || '').replace(/^(?:\s*(?:【[^【】]*】|『[^『』]*』|\[[^\[\]]*\]))+/, '').replace(/\s*[-–—]$/, '')).replace(/[!！。…\s]+$/, (end) => (/…/.test(end) ? '…' : ''));
+  if (!s || s.length > 40 || /…/.test(s) || NOT_A_SINGER_RE.test(s) || (NOISE_SEGMENT_RE.test(s) && !/[\p{Script=Latin}]{2,}\s+[\p{Script=Latin}]{2,}/u.test(s))) return '';
+  return s;
+}
+
+/** "Palagi (Live at ...) - TJ Monterde", "群青(ぐんじょう) - YOASOBI": a note in front of the dash belongs to a song. */
+function isSongFirst(rawTitle) {
+  const m = String(rawTitle || '').match(/^[^-–—]*[(（]([^()（）]*)[)）]\s*[-–—]\s*\S/);
+  return Boolean(m) && (NOISE_WORD_RE.test(m[1]) || /^[\u3040-\u30ff\s]+$/.test(m[1]));
+}
+
 /**
  * Possible readings of a cleaned title as { artist, title }, most likely first.
  * Every reading is only a search suggestion: the lyrics lookup verifies it against the title before using it.
  */
-function readTitle(cleaned, channel, { trustArtist }) {
+function readTitle(cleaned, channel, { trustArtist, songFirst }) {
   const readings = [];
   const add = (artist, title) => { if (title) readings.push({ artist: artist || '', title }); };
   const singer = channel && !CHANNEL_NOISE_RE.test(channel) ? channel : '';
@@ -213,7 +243,9 @@ function readTitle(cleaned, channel, { trustArtist }) {
     const dash = splitArtistTitle(dashSource);
     const addDash = () => {
       if (!dash) return;
-      const flipped = Boolean(channel) && sameName(channel, dash.title) && !sameName(channel, dash.artist);
+      const byChannel = (name) => Boolean(channel) && sameName(channel, name);
+      const flipped = !byChannel(dash.artist)
+        && (byChannel(dash.title) || songFirst || (isPersonName(dash.title) && !isPersonName(dash.artist)));
       if (flipped) add(dash.title, dash.artist);
       add(dash.artist, dash.title);
       if (!flipped) add(dash.title, dash.artist);
@@ -222,13 +254,17 @@ function readTitle(cleaned, channel, { trustArtist }) {
     if (marked) {
       // "陳粒 - 果實『一句歌詞』": the text before a weak mark already is "Artist - Song", the mark is a quote
       if (dash && !marked.strong) addDash();
-      const by = marked.before.replace(/\s*[-–—]$/, '').replace(/^(?:official|m\/?v|p\/?v|lyrics?|\s)+$/i, '');
+      const by = cleanSinger(marked.before);
+      // "《烽月》劉宇寧", "《不得不爱》- Wilber Pan": the singer may follow the song
+      const after = cleanSinger(marked.after.replace(/^[-–—\s]+/, '').replace(/["'《〈【「『\[(].*$/, ''));
+      const follows = /^[-–—]/.test(marked.after) ? after : '';
+      const tagged = by ? '' : cleanSinger((marked.before.match(/^[【\[]([^【】\[\]]+)[】\]]$/) || [])[1]); // "[Ado] \"Bad Apple!!\""
       // "体面分手『既然你不回头 那我就不挽留』": a long phrase with pauses is a lyric quote, the song is in front of it
-      const isQuote = !marked.strong && !dash && marked.title.length >= 10 && /[，。、？！]|[\u3400-\u9fff]\s+[\u3400-\u9fff]/.test(marked.title);
+      const isQuote = /[『「"]/.test(marked.mark) && !dash && marked.title.length >= 10 && /[，。、？！]|[\u3400-\u9fff]\s+[\u3400-\u9fff]/.test(marked.title);
       if (isQuote && by) add(singer, by);
       if (dash && marked.strong) add(dash.artist, marked.title);
-      add(by || singer || neighbour || marked.after, marked.title);
-      if (!by && marked.after) add(marked.title, marked.after.replace(/["'《〈【「『\[].*$/, ''));
+      add(by || follows || tagged || singer || after || cleanSinger(neighbour), marked.title);
+      if (!by && after) add(marked.title, after);
       if (dash && marked.strong) addDash();
       return;
     }
@@ -248,11 +284,18 @@ function readTitle(cleaned, channel, { trustArtist }) {
 
   // No structure at all: the uploader is the singer, or the words are "歌手 歌名" / "歌名 歌手"
   const plain = segments[0] || cleaned;
-  if (readings.length === 0) add(singer || channel, plain);
-  const words = plain.split(' ');
-  if (readings.length <= 1 && words.length === 2 && words.every((w) => CJK_RE.test(w))) {
-    add(words[0], words[1]);
-    add(words[1], words[0]);
+  if (readings.length === 0) {
+    const words = plain.split(' ');
+    const twoNames = words.length === 2 && words.every((w) => CJK_RE.test(w));
+    const named = plain.match(/^(\S[^()]*)\(([^()]+)\)\s*(\S[^()]*)\(([^()]+)\)$/); // "정승환 (Jung Seung-Hwan) 너였다면 (If It Is You)"
+    if (named) add(`${named[1]}(${named[2]})`, `${named[3]}(${named[4]})`);
+    // A singer's own channel: the whole title is the song. Any other channel: the singer must be in the title.
+    if (!twoNames || singer) add(singer || channel, plain);
+    if (twoNames) {
+      const [a, b] = isPersonName(words[1]) && !isPersonName(words[0]) ? [words[1], words[0]] : words;
+      add(a, b);
+      add(b, a);
+    }
   }
   if (singer && readings[0]) add(singer, readings[0].title);
   return readings;
@@ -283,8 +326,11 @@ const MAX_CANDIDATES = 10;
 function parseTrackMetadata(rawTitle, rawArtist = '', { trustArtist = false } = {}) {
   const channel = collapseSpaces(String(rawArtist || '').replace(/\s*-\s*Topic$/i, ''));
   const isTopic = /-\s*Topic$/i.test(String(rawArtist || ''));
-  const cleaned = cleanTitle(rawTitle) || collapseSpaces(stripPlatformSuffix(rawTitle));
-  const readings = readTitle(cleaned, channel, { trustArtist: (trustArtist || isTopic) && Boolean(channel) });
+  let cleaned = cleanTitle(rawTitle) || collapseSpaces(stripPlatformSuffix(rawTitle));
+  // Lyrics channels sign their titles: "楊丞琳 - 雨愛 歌詞 lyrics SMDlyrics"
+  const signature = channel.replace(/\s+/g, '');
+  if (CHANNEL_NOISE_RE.test(channel) && cleaned.endsWith(` ${signature}`)) cleaned = stripTrailingNoise(cleaned.slice(0, -signature.length));
+  const readings = readTitle(cleaned, channel, { trustArtist: (trustArtist || isTopic) && Boolean(channel), songFirst: isSongFirst(rawTitle) });
 
   const candidates = [];
   const push = (artist, title) => {
@@ -330,6 +376,7 @@ module.exports = {
   VERSION_NOTE_RE,
   extractPrimaryLanguagePart,
   splitBilingualParts,
+  isLabelChannel: (name) => CHANNEL_NOISE_RE.test(name || ''),
   isLikelyNonMusic,
   isMusicPlayer,
   MAX_MUSIC_DURATION_SEC

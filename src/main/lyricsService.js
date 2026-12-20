@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { nameVariants, artistVariants, stripNoise, VERSION_NOTE_RE } = require('./trackParser');
+const { nameVariants, artistVariants, stripNoise, isLabelChannel } = require('./trackParser');
 const { PROVIDERS, fetchProviderJson, stripCreditLines } = require('./lyricsProviders');
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
@@ -216,6 +216,19 @@ function scoreCandidate(candidate, query) {
   return score;
 }
 
+/**
+ * "A - B" does not say which one is the singer, but the record that was found does.
+ * @returns {{ artist: string, title: string } | null} the right names when the first reading was wrong, else null
+ */
+function correctReading(record, query) {
+  const titleFits = (title) => matchTextSimilarity(record.trackName, title) >= 0.9;
+  const uploader = normalizeForCompare(query.artist) === normalizeForCompare(query.uploader) && isLabelChannel(query.uploader);
+  // The song is right. Another singer then means a cover, unless the "singer" is only the label that uploaded it.
+  if (titleFits(query.title) && !uploader) return null;
+  const right = (query.alternates || []).find((pair) => pair.artist && titleFits(pair.title) && matchArtistSimilarity(record.artistName, pair.artist) >= 0.9);
+  return right ? { artist: right.artist, title: right.title } : null;
+}
+
 function formatLyricsResult(record, convertTraditional) {
   const conv = convertTraditional ? toTraditional : (s) => s;
   const rawSynced = record.syncedLyrics ? conv(record.syncedLyrics) : null;
@@ -403,14 +416,6 @@ class LyricsService {
    * @throws {LyricsUnavailableError} nothing found, but a source was down or refused: worth asking again later
    */
   async fetchLyrics(track, { convertTraditional = true, bypassCache = false, signal } = {}) {
-    const key = this._cacheKey(track);
-    if (!bypassCache) {
-      const cached = this._readCache(key);
-      if (cached !== undefined) {
-        return cached ? formatLyricsResult(cached, convertTraditional) : null;
-      }
-    }
-
     let bestRecord = null;
     let complete = true; // false once a source could not be asked
     let lrclibReachable = true;
@@ -429,8 +434,16 @@ class LyricsService {
       // What the video itself says, to check candidates against
       // (a manual search is the user's own words: typing only the song name must accept any singer)
       context: track.rawTitle && !track.isManual ? normalizeForCompare(`${track.rawTitle} ${track.rawArtist || ''}`) : '',
-      searchText: track.rawTitle ? stripNoise(track.rawTitle).slice(0, 60) : ''
+      searchText: track.rawTitle ? stripNoise(track.rawTitle).slice(0, 60) : '',
+      uploader: track.isManual ? '' : track.rawArtist || ''
     };
+    const present = (record) => ({ ...formatLyricsResult(record, convertTraditional), reading: correctReading(record, primaryQuery) });
+
+    const key = this._cacheKey(track);
+    if (!bypassCache) {
+      const cached = this._readCache(key);
+      if (cached !== undefined) return cached ? present(cached) : null;
+    }
 
     // Stage 1: Exact /api/get when both title & artist exist
     if (primaryQuery.title && primaryQuery.artist) {
@@ -446,7 +459,7 @@ class LyricsService {
         if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) {
           if (exact.syncedLyrics) {
             this._writeCache(key, exact);
-            return formatLyricsResult(exact, convertTraditional);
+            return present(exact);
           }
           bestRecord = exact;
         }
@@ -485,7 +498,7 @@ class LyricsService {
     };
     const finish = (record) => {
       this._writeCache(key, record);
-      return formatLyricsResult(record, convertTraditional);
+      return present(record);
     };
 
     const pairs = [{ artist: primaryQuery.artist, title: primaryQuery.title }, ...primaryQuery.alternates].filter((p) => p && p.title);
@@ -512,7 +525,7 @@ class LyricsService {
     if (bestRecord && bestScore >= MIN_SCORE) {
       // Plain lyrics are shown, but not remembered while a source that may have synced ones was down
       if (bestRecord.syncedLyrics || complete) return finish(bestRecord);
-      return formatLyricsResult(bestRecord, convertTraditional);
+      return present(bestRecord);
     }
     if (!complete) throw new LyricsUnavailableError();
 

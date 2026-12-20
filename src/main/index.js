@@ -755,8 +755,15 @@ class LyricsMarqueeApp {
     return this.manualTrack || this.currentTrack;
   }
 
-  _statusLabel() {
+  /** The song as shown to the user: the names are corrected by the lyrics that were found. */
+  _getShownTrack() {
     const track = this._getEffectiveTrack();
+    const reading = track && this.lyricsData && this.lyricsData.reading;
+    return reading ? { ...track, ...reading } : track;
+  }
+
+  _statusLabel() {
+    const track = this._getShownTrack();
     if (!track) return this._t('waitingTrack');
     const titleStr = track.artist ? `${track.title} — ${track.artist}` : track.title;
     const truncated = titleStr.length > 34 ? `${titleStr.slice(0, 33)}…` : titleStr;
@@ -1747,7 +1754,7 @@ class LyricsMarqueeApp {
 
   _buildPayload() {
     return {
-      track: this._getEffectiveTrack(),
+      track: this._getShownTrack(),
       lyricsStatus: this.lyricsStatus,
       lyricsData: this.lyricsData,
       mvSyncMap: this.mvSyncMap,
