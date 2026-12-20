@@ -15,6 +15,22 @@
   let i18n = {};
   const tr = (key, fallback = '') => i18n[key] || fallback || key;
 
+  function setStatus(text, isError = false) {
+    statusText.textContent = text;
+    statusText.classList.toggle('error', isError);
+  }
+
+  // Start from the song that is playing, so a wrong guess only needs a correction
+  let prefilled = false;
+  function prefill(track) {
+    if (prefilled || !track) return;
+    prefilled = true;
+    if (titleInput.value || artistInput.value) return;
+    titleInput.value = track.title || '';
+    artistInput.value = track.artist || '';
+    titleInput.select();
+  }
+
   function applyState(state) {
     if (!state || !state.i18n) return;
     i18n = state.i18n;
@@ -27,6 +43,7 @@
     artistInput.placeholder = tr('searchArtistPh');
     cancelBtn.textContent = tr('searchClose');
     submitBtn.textContent = tr('searchSubmit');
+    prefill(state.track);
   }
 
   window.lyricsAPI.onStateUpdate(applyState);
@@ -41,27 +58,27 @@
     const title = titleInput.value.trim();
     const artist = artistInput.value.trim();
     if (!title) {
-      statusText.textContent = tr('searchNeedTitle', 'Please enter a song title');
+      setStatus(tr('searchNeedTitle', 'Please enter a song title'), true);
       return;
     }
 
     submitBtn.disabled = true;
-    statusText.textContent = tr('searchSearching', 'Searching…');
+    setStatus(tr('searchSearching', 'Searching…'));
 
     try {
       const res = await window.lyricsAPI.submitManualSearch({ title, artist });
       if (!res || !res.ok) {
-        statusText.textContent = res?.message || tr('searchError', 'Search failed');
+        setStatus(res?.message || tr('searchError', 'Search failed'), true);
       } else if (res.status === 'synced' || res.status === 'plain') {
-        statusText.textContent = tr('searchFound', 'Lyrics found!');
-        setTimeout(() => window.lyricsAPI.closeSearchWindow(), 500);
+        setStatus(tr('searchFound', 'Lyrics found!'));
+        setTimeout(() => window.lyricsAPI.closeSearchWindow(), 1600); // long enough to read the message
       } else if (res.status === 'instrumental') {
-        statusText.textContent = tr('searchInstrumental', 'Instrumental track');
+        setStatus(tr('searchInstrumental', 'Instrumental track'));
       } else {
-        statusText.textContent = tr('searchNotFound', 'Lyrics not found');
+        setStatus(tr('searchNotFound', 'Lyrics not found'), true);
       }
     } catch (_) {
-      statusText.textContent = tr('searchError', 'Search failed');
+      setStatus(tr('searchError', 'Search failed'), true);
     } finally {
       submitBtn.disabled = false;
     }

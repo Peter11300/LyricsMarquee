@@ -75,6 +75,7 @@
       color: #6ee7b7;
       min-height: 16px;
     }
+    .status.error { color: #fdba74; }
   </style>
 </head>
 <body>
@@ -92,7 +93,7 @@
       <button type="button" id="cancelBtn" class="btn-secondary">關閉</button>
       <button type="submit" id="submitBtn" class="btn-primary">搜尋並顯示歌詞</button>
     </div>
-    <div id="statusText" class="status"></div>
+    <div id="statusText" class="status" role="status"></div>
   </form>
 
   <script src="search.js"></script>

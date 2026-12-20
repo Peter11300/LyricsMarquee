@@ -8,6 +8,11 @@ contextBridge.exposeInMainWorld('lyricsAPI', {
     ipcRenderer.on('state:update', handler);
     return () => ipcRenderer.removeListener('state:update', handler);
   },
+  onOverlayNotice: (callback) => {
+    const handler = (_event, text) => callback(text);
+    ipcRenderer.on('overlay:notice', handler);
+    return () => ipcRenderer.removeListener('overlay:notice', handler);
+  },
   requestInitialState: () => ipcRenderer.invoke('state:get'),
   lockPosition: () => ipcRenderer.send('window:lock'),
   startOverlayResize: (edge) => ipcRenderer.send('overlay:resizeStart', edge),

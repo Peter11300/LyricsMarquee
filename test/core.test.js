@@ -482,3 +482,153 @@ test('every i18n key used by the main process and the windows exists in all lang
     assert.deepEqual(missing, [], `${lang} is missing keys used by the app`);
   }
 });
+
+// --- Custom appearance ---
+test('appearance: anything unusable in the stored settings falls back to the default, never reaching CSS', () => {
+  const { DEFAULT_APPEARANCE, sanitizeAppearance } = require('../src/shared/appearance');
+  assert.deepEqual(sanitizeAppearance(null), DEFAULT_APPEARANCE);
+  assert.deepEqual(sanitizeAppearance('x'), DEFAULT_APPEARANCE);
+  const dirty = sanitizeAppearance({
+    activeColor: 'red; background: url(https://evil.example)', textColor: '#12345', bgColor: '#ABCDEF',
+    radius: 9999, weight: '800', fontFamily: 'Arial"; } body { display:none', extra: 1
+  });
+  assert.equal(dirty.activeColor, DEFAULT_APPEARANCE.activeColor);
+  assert.equal(dirty.textColor, DEFAULT_APPEARANCE.textColor);
+  assert.equal(dirty.bgColor, '#abcdef');
+  assert.equal(dirty.radius, 40);
+  assert.equal(dirty.weight, 800);
+  assert.ok(!/["';{}]/.test(dirty.fontFamily), dirty.fontFamily);
+  assert.equal('extra' in dirty, false);
+  assert.equal(sanitizeAppearance({ radius: NaN, weight: 5 }).radius, DEFAULT_APPEARANCE.radius);
+  assert.equal(sanitizeAppearance({ fontFamily: '思源黑體 TC' }).fontFamily, '思源黑體 TC');
+});
+
+test('appearance: every preset is readable and the outline follows the lyric colour', () => {
+  const { PRESETS, sanitizeAppearance, contrastRatio, appearanceVars } = require('../src/shared/appearance');
+  assert.ok(PRESETS.length >= 5);
+  for (const preset of PRESETS) {
+    const look = sanitizeAppearance(preset.colors);
+    assert.deepEqual({ ...look, ...preset.colors }, look, `${preset.id} has a colour the sanitizer rejects`);
+    assert.ok(contrastRatio(look.activeColor, look.bgColor) >= 7, `${preset.id}: current line contrast`);
+    assert.ok(contrastRatio(look.textColor, look.bgColor) >= 7, `${preset.id}: other lines contrast`);
+    for (const lang of ['zh-TW', 'zh-CN', 'en', 'ja']) assert.ok(MESSAGES[lang][preset.nameKey], `${lang} ${preset.nameKey}`);
+  }
+  assert.ok(Math.abs(contrastRatio('#ffffff', '#000000') - 21) < 0.01);
+  // A dark outline under dark text would turn the lyrics into a smudge
+  assert.equal(appearanceVars(sanitizeAppearance({ activeColor: '#ffffff' }), 0.8)['--outline'], '0 0 0');
+  assert.equal(appearanceVars(sanitizeAppearance({ activeColor: '#222222' }), 0.8)['--outline'], '255 255 255');
+});
+
+// --- Real YouTube title formats (title, channel -> singer, song) ---
+test('parseTrackMetadata reads the title formats that real music uploads use', () => {
+  const cases = [
+    ['Hello Nico〈花〉MV', '黑市音樂', 'Hello Nico', '花'],
+    ['Hello Nico【光 Light】Official MV', 'Hello Nico', 'Hello Nico', '光'],
+    ["aespa 에스파 'Dirty Work' MV", 'SMTOWN', 'aespa', 'Dirty Work'],
+    ["ILLIT (아일릿) 'NOT CUTE ANYMORE’ Official MV", 'HYBE LABELS', 'ILLIT', 'NOT CUTE ANYMORE'],
+    ['ITZY "TUNNEL VISION" M/V', 'JYP Entertainment', 'ITZY', 'TUNNEL VISION'],
+    ['[MV] IU(아이유) _ above the time(시간의 바깥)', '1theK (원더케이)', 'IU', 'above the time'],
+    ['老王樂隊｜安九 Enjoy (Official Music Video)', '老王樂隊', '老王樂隊', '安九'],
+    ['deca joins | 海浪【Official Music Video】', 'deca joins', 'deca joins', '海浪'],
+    ['Hoshimachi Suisei – BIBBIDIBA / THE FIRST TAKE', 'THE FIRST TAKE', 'Hoshimachi Suisei', 'BIBBIDIBA'],
+    ['劣等上等 ／ 天月＆96猫 【歌ってみた】', '天月-あまつき-YouTube Official Channel', '天月', '劣等上等'],
+    ['DIOR大穎 l 節約用愛【高音質 動態歌詞 Lyrics】', 'Vibes 華語精選', '大穎', '節約用愛'],
+    ['蘇宥蓉-心若下車 (官方完整版MV) HD 【三立八點檔『炮仔聲』片頭金曲MV】', '禧多影音 HITO record & video', '蘇宥蓉', '心若下車'],
+    ['拍謝少年【噪音特區 Noise Zone】高流演唱會｜〈望時間會留〉Live Session', 'Sorry Youth', 'Sorry Youth', '望時間會留'],
+    ['HEBE TIEN 田馥甄[不醉不会Learning From Drunk ] Official MV HD', '華研國際', '田馥甄', '不醉不会'],
+    ['【超好聽新歌】🎶 体面分手『既然你不回头 那我就不挽留』【高音質|動態歌詞Lyrics】#翻唱', 'Earnest  Music', '', '体面分手'],
+    ['黃妃 Feat.周星杰《綴我飛》官方MV (三立八點檔百味人生片尾曲)', '華特音樂', '黃妃', '綴我飛'],
+    ['TVアニメ『SPY×FAMILY』第2クールED主題歌yama「色彩」アニメMV', 'TOHO animation チャンネル', 'yama', '色彩'],
+    ['G.E.M.【光年之外 LIGHT YEARS AWAY 】MV (電影《太空潛航者 Passengers》中文主題曲) [HD] 鄧紫棋', 'GEM鄧紫棋', 'G.E.M.', '光年之外'],
+    ['汪蘇瀧 - 一笑傾城《微微一笑很傾城片頭曲》【動態歌詞Lyrics】', 'Music Lyrics', '汪蘇瀧', '一笑傾城'],
+    ['【#歌手2025 纯享】#李佳薇 《千年之恋》用极具穿透力的撕裂式高音｜《歌手2025》SINGER 2025｜MangoTV', '湖南卫视芒果TV官方频道', '李佳薇', '千年之恋']
+  ];
+  const wrong = cases
+    .map(([title, channel, artist, song]) => ({ title, got: parseTrackMetadata(title, channel), artist, song }))
+    .filter(({ got, artist, song }) => got.artist !== artist || got.title !== song)
+    .map(({ title, got, artist, song }) => `${title} → ${got.artist} / ${got.title}，應為 ${artist} / ${song}`);
+  assert.deepEqual(wrong, []);
+});
+
+test('parseTrackMetadata trusts the artist tag of a music player over dashes inside the song name', () => {
+  const tagged = parseTrackMetadata('Lost - In Space', 'Some Band', { trustArtist: true });
+  assert.equal(tagged.artist, 'Some Band');
+  assert.equal(tagged.title, 'Lost - In Space');
+});
+
+test('isLikelyNonMusic keeps theme songs uploaded by a video platform or tagged 第2期', () => {
+  assert.equal(isLikelyNonMusic('《後來的我們》的主題曲「我們」', 'Netflix Malaysia', 284, 'Chrome').nonMusic, false);
+  assert.equal(isLikelyNonMusic('あたらよ-「僕は...」/TVアニメ「僕の心のヤバイやつ」第2期OPテーマ', 'あたらよ - Atarayo', 240, 'Chrome').nonMusic, false);
+});
+
+test('scoreCandidate rejects a same-title song of another singer, unless the video is a cover of equal length', () => {
+  const context = (text) => toSimplified(text).normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+  const synced = '[00:01.00]甲';
+  const song = { trackName: '祝你幸福', artistName: '李榮浩', duration: 278, syncedLyrics: synced };
+  const query = { title: '祝你幸福', artist: '蔡恩雨', duration: 350, context: context('蔡恩雨《祝你幸福》官方MV') };
+  assert.ok(scoreCandidate(song, query) < 0, 'different singer, different length');
+  assert.ok(scoreCandidate({ ...song, duration: 349 }, query) >= 30, 'same title and length is the same recording');
+
+  const cover = { title: '我不難過', artist: 'en', duration: 291, context: context('en - 我不難過 翻唱歌曲 (原唱:孫燕姿)') };
+  assert.ok(scoreCandidate({ trackName: '我不難過', artistName: '孫燕姿', duration: 320, syncedLyrics: synced }, cover) >= 30, 'the original singer is named in the title');
+
+  const part = { title: '我們', artist: '五月天', duration: 250, context: context('五月天 - 我們') };
+  assert.ok(scoreCandidate({ trackName: '如果我們不曾相遇', artistName: '五月天', duration: 230, syncedLyrics: synced }, part) < 0, 'another song that merely contains the title');
+});
+
+test('manual search with only a song name accepts any singer', async () => {
+  const svc = new LyricsService();
+  svc._fetchJson = async (url) => (url.includes('/search')
+    ? [{ trackName: '晴天', artistName: '周杰倫', duration: 269, syncedLyrics: '[00:01.00]甲\n[00:02.00]乙' }]
+    : null);
+  stubFallbackNetwork(svc, {});
+  const res = await svc.fetchLyrics({ ...parseTrackMetadata('晴天', '', { trustArtist: true }), rawTitle: '晴天', rawArtist: '', isManual: true });
+  assert.equal(res && res.artistName, '周杰倫');
+});
+
+test('LyricsService asks the fallback providers after two LRCLIB readings, not after every reading', async () => {
+  const svc = new LyricsService();
+  let lrclib = 0;
+  let before = -1;
+  svc._fetchJson = async (url) => { lrclib++; return url.includes('/get?') ? null : []; };
+  stubFallbackNetwork(svc, {
+    'music.163.com': (url) => {
+      if (before < 0) before = lrclib;
+      return url.includes('/search/get')
+        ? { result: { songs: [{ id: 7, name: '果实', artists: [{ name: '陈粒' }], duration: 262000 }] } }
+        : { lrc: { lyric: FALLBACK_FIXTURE_LRC } };
+    }
+  });
+  const alternates = ['甲', '乙', '丙', '丁', '戊'].map((artist) => ({ artist, title: '果實' }));
+  const res = await svc.fetchLyrics({ ...QUERY_TRACK, alternates });
+  assert.equal(res.hasSynced, true);
+  assert.ok(before <= 7, `waited for ${before} LRCLIB requests before trying the next source`);
+  assert.equal(lrclib, before, 'no further LRCLIB requests once a fallback answered');
+});
+
+test('scoreCandidate never takes a song by the singer whose name was misread as the song title', () => {
+  const misread = { title: '田馥甄', artist: '華研國際', duration: 231, context: 'hebetien田馥甄华研国际' };
+  assert.ok(scoreCandidate({ trackName: '獨善其身-田馥甄', artistName: '田馥甄', duration: 227, syncedLyrics: '[00:01.00]甲' }, misread) < 0);
+  const selfTitled = { title: '草東沒有派對', artist: '草東沒有派對', duration: 200, context: '草东没有派对' };
+  assert.ok(scoreCandidate({ trackName: '草東沒有派對', artistName: '草東沒有派對', duration: 200, syncedLyrics: '[00:01.00]甲' }, selfTitled) >= 30);
+});
+
+test('a cover prefers its own recording over the original singer\'s lyrics of another length', async () => {
+  const make = () => {
+    const svc = new LyricsService();
+    svc._fetchJson = async (url) => (url.includes('/get?') ? null : [{ trackName: '我不难过', artistName: '孙燕姿', duration: 320, syncedLyrics: '[00:01.00]甲\n[00:02.00]乙' }]);
+    return svc;
+  };
+  const title = 'en(王翊恩) - 我不難過【動態歌詞Lyrics】翻唱歌曲 (原唱:孫燕姿)';
+  const track = { ...parseTrackMetadata(title, '4K Music Make'), rawTitle: title, rawArtist: '4K Music Make', duration: 291 };
+  const own = make();
+  stubFallbackNetwork(own, {
+    'music.163.com': (url) => (url.includes('/search/get')
+      ? { result: { songs: [{ id: 5, name: '我不难过', artists: [{ name: 'en（王翊恩）' }], duration: 290000 }] } }
+      : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
+  });
+  assert.equal((await own.fetchLyrics(track)).duration, 290);
+  const none = make();
+  stubFallbackNetwork(none, {});
+  assert.equal((await none.fetchLyrics(track)).duration, 320, 'the original is still better than nothing');
+});

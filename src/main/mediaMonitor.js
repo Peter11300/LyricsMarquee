@@ -4,7 +4,7 @@ const { EventEmitter } = require('events');
 const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { parseTrackMetadata } = require('./trackParser');
+const { parseTrackMetadata, isMusicPlayer } = require('./trackParser');
 
 const MUSIC_URL_MARKERS = [
   'music.youtube.com',
@@ -29,6 +29,9 @@ function execFileAsync(cmd, args, timeoutMs = 2500) {
   });
 }
 
+// Stored in users' settings as the id of "any other player"; shown translated (sourceSystem)
+const SYSTEM_SOURCE = '系統播放';
+
 function mapSourceName(rawId = '') {
   const id = String(rawId).toLowerCase();
   if (id.includes('spotify')) return 'Spotify';
@@ -40,7 +43,7 @@ function mapSourceName(rawId = '') {
   if (id.includes('brave')) return 'Brave';
   if (id.includes('firefox')) return 'Firefox';
   if (id.includes('vlc')) return 'VLC';
-  return '系統播放';
+  return SYSTEM_SOURCE;
 }
 
 function findMediaControlBinary() {
@@ -162,7 +165,7 @@ class MediaMonitor extends EventEmitter {
         return;
       }
 
-      const parsed = parseTrackMetadata(data.title, data.artist);
+      const parsed = parseTrackMetadata(data.title, data.artist, { trustArtist: isMusicPlayer(mapSourceName(data.sourceApp)) });
       const capturedAt = data.timestamp ? Date.parse(data.timestamp) || Date.now() : Date.now();
       const hasElapsed = typeof data.elapsedTime === 'number' && !Number.isNaN(data.elapsedTime);
       const hasDuration = typeof data.duration === 'number' && data.duration > 0;
@@ -293,7 +296,7 @@ class MediaMonitor extends EventEmitter {
     try {
       const data = JSON.parse(out);
       if (!data || !data.title) return null;
-      const parsed = parseTrackMetadata(data.title, data.artist || '');
+      const parsed = parseTrackMetadata(data.title, data.artist || '', { trustArtist: isMusicPlayer(mapSourceName(data.bundleIdentifier || data.processIdentifier || '')) });
       const capturedAt = data.timestamp ? Date.parse(data.timestamp) || Date.now() : Date.now();
       const hasElapsed = typeof data.elapsedTime === 'number' && !Number.isNaN(data.elapsedTime);
       const hasDuration = typeof data.duration === 'number' && data.duration > 0;
@@ -343,7 +346,7 @@ class MediaMonitor extends EventEmitter {
 
     const durationSec = Number(durMsStr) > 1000 ? Number(durMsStr) / 1000 : Number(durMsStr) || null;
     const elapsedSec = Number(posStr);
-    const parsed = parseTrackMetadata(rawTitle, rawArtist);
+    const parsed = parseTrackMetadata(rawTitle, rawArtist, { trustArtist: true });
 
     return {
       rawTitle,
@@ -384,7 +387,7 @@ class MediaMonitor extends EventEmitter {
 
     const durationSec = Number(durStr) || null;
     const elapsedSec = Number(posStr);
-    const parsed = parseTrackMetadata(rawTitle, rawArtist);
+    const parsed = parseTrackMetadata(rawTitle, rawArtist, { trustArtist: true });
 
     return {
       rawTitle,
@@ -575,5 +578,6 @@ class MediaMonitor extends EventEmitter {
 
 module.exports = {
   MediaMonitor,
-  mapSourceName
+  mapSourceName,
+  SYSTEM_SOURCE
 };

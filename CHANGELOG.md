@@ -2,6 +2,22 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [Unreleased]
+### Added
+- **Custom look**: six one-click color themes plus your own colors, background strength, corner radius, text weight and any installed font, with a live sample in the settings window. The outline around the letters follows the text color, and a hint appears when text and background are too similar.
+- Short confirmation on the lyrics bar when the lyrics timing is adjusted.
+
+### Changed
+- **YouTube titles are understood far more often**: `〈〉`, quotes, `|`, `/`, `_` and drama / film names are handled, label channels are no longer taken for the singer, and the original singer is used for covers.
+- **Fewer wrong lyrics**: a song with the same name by another singer is only used when its length matches, or when that singer is named in the video title.
+- Lyrics of Mandarin songs appear sooner: the fallback sources are asked after two LRCLIB lookups instead of up to sixteen.
+- Manual search starts with the song that is playing, and failures are shown in orange instead of green.
+- "Later" on the update dialog asks again after three days instead of never.
+
+### Fixed
+- The show / hide shortcut is no longer advertised when another app already uses it; the settings window says so.
+- "系統播放" was shown untranslated in the other interface languages.
+
 ## [1.3.0] - 2026-12-20
 ### Added
 - **Synced-lyrics fallback sources**: when LRCLIB has no time-synced version (common for Mandarin songs), NetEase Cloud Music and QQ Music are queried in turn; production-credit lines are stripped and results are checked against the track's artist and length.

@@ -16,7 +16,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
-const { MediaMonitor } = require('./mediaMonitor');
+const { MediaMonitor, SYSTEM_SOURCE } = require('./mediaMonitor');
 const { LyricsService } = require('./lyricsService');
 const { MvSyncService } = require('./mvSyncService');
 const { clampOverlayWidth, resizeFromEdge } = require('./overlayGeometry');
@@ -24,6 +24,7 @@ const { UpdateService } = require('./updateService');
 const { parseTrackMetadata, isLikelyNonMusic, manualLockReleased } = require('./trackParser');
 const { createTrayIconPng } = require('./trayIcon');
 const { SUPPORTED_LANGUAGES, resolveLanguage, getBundle, t } = require('../shared/i18n');
+const { DEFAULT_APPEARANCE, sanitizeAppearance } = require('../shared/appearance');
 
 // Ensure single instance
 const gotLock = app.requestSingleInstanceLock();
@@ -32,6 +33,7 @@ if (!gotLock) {
 }
 
 const ENGINE_AUTO_INSTALL_MAX_TRIES = 3;
+const UPDATE_SNOOZE_MS = 3 * 24 * 60 * 60 * 1000; // "Later" on the update dialog: ask again after three days
 const NOT_FOUND_NOTICE_MS = 4000; // how long "lyrics not found" stays up before the bar hides itself
 
 const DEFAULT_SETTINGS = {
@@ -43,6 +45,7 @@ const DEFAULT_SETTINGS = {
   visibleLines: 5,                // 1 | 2 | 3 | 5 | 7 | 11 | 'fullscreen'
   fontSize: 21,
   opacity: 0.84,
+  appearance: DEFAULT_APPEARANCE, // colours, font, corners: see shared/appearance.js
   marqueeSpeed: 'medium',         // 'slow' | 'medium' | 'fast'
   convertTraditional: true,
   showTrackBadge: true,
@@ -54,6 +57,7 @@ const DEFAULT_SETTINGS = {
   autoMvSync: true,
   autoCheckUpdates: true,
   dismissedUpdateVersion: '',
+  dismissedUpdateAt: 0,
   hasSeenWelcome: false,
   engineAutoInstallTries: 0,      // background installs of the MV sync components attempted so far
   ignoredSources: [],
@@ -61,6 +65,15 @@ const DEFAULT_SETTINGS = {
   customBounds: null,             // { x, y }
   customWidth: null               // lyrics bar width set by pulling its side handles; null = automatic
 };
+
+/** Values typed or dragged by the user in the settings window. */
+function sanitizeSetting(key, value) {
+  if (key === 'appearance') return sanitizeAppearance(value);
+  if (key === 'opacity') return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : DEFAULT_SETTINGS.opacity;
+  return value;
+}
+
+const SHORTCUT_LABEL = process.platform === 'darwin' ? '⌘⇧L' : 'Ctrl+Shift+L';
 
 const KNOWN_SOURCES = ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Music', 'Safari', 'Arc', 'Brave'];
 
@@ -95,6 +108,7 @@ class LyricsMarqueeApp {
 
     this.currentTrack = null;
     this.manualTrack = null;
+    this.shortcutOk = true; // false when another app already owns the show / hide shortcut
     this.manualLockedKey = ''; // identity of the song that was playing when the user searched manually
     this.notFoundNoticeUntil = 0;
     this.notFoundNoticeTimer = null;
@@ -154,7 +168,7 @@ class LyricsMarqueeApp {
     try {
       if (fs.existsSync(this.settingsPath)) {
         const parsed = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8'));
-        return { ...DEFAULT_SETTINGS, ...parsed };
+        return { ...DEFAULT_SETTINGS, ...parsed, appearance: sanitizeAppearance(parsed.appearance) };
       }
     } catch (_) {}
     const detected = resolveLanguage('auto', app.getLocale());
@@ -257,7 +271,8 @@ class LyricsMarqueeApp {
         info &&
         info.ok &&
         info.hasUpdate &&
-        info.latestVersion !== this.settings.dismissedUpdateVersion
+        (info.latestVersion !== this.settings.dismissedUpdateVersion
+          || Date.now() - (Number(this.settings.dismissedUpdateAt) || 0) > UPDATE_SNOOZE_MS)
       ) {
         this._promptUpdateDialog(info);
       }
@@ -325,6 +340,7 @@ class LyricsMarqueeApp {
       shell.openExternal(info.releaseUrl);
     } else if (res.response === 2) {
       this.settings.dismissedUpdateVersion = info.latestVersion;
+      this.settings.dismissedUpdateAt = Date.now();
       this._saveSettings();
     }
   }
@@ -744,7 +760,7 @@ class LyricsMarqueeApp {
 
   _lyricsBadgeLabel() {
     const track = this._getEffectiveTrack();
-    const sourceText = track ? this._t('sourcePrefix', { source: track.source }) : this._t('supportedSources');
+    const sourceText = track ? this._t('sourcePrefix', { source: this._sourceLabel(track.source) }) : this._t('supportedSources');
     if (!this.manualTrack) {
       if (this.skippedReason === 'ignoredSource') return `${sourceText} ｜ ${this._t('statusIgnoredSource')}`;
       if (this.skippedReason === 'nonMusic') return `${sourceText} ｜ ${this._t('statusNonMusic')}`;
@@ -772,11 +788,20 @@ class LyricsMarqueeApp {
     }
   }
 
+  /** Menu text ending in "({shortcut})"; the hint is dropped when the shortcut does not work. */
+  _withShortcut(key) {
+    const text = this._t(key, { shortcut: SHORTCUT_LABEL });
+    return this.shortcutOk ? text : text.replace(`(${SHORTCUT_LABEL})`, '').trim();
+  }
+
+  _sourceLabel(source) {
+    return source === SYSTEM_SOURCE ? this._t('sourceSystem') : source;
+  }
+
   _rebuildTrayMenu() {
     if (!this.tray) return;
-    this.tray.setToolTip(this._t('trayTooltip'));
+    this.tray.setToolTip(this._t(this.settings.isVisible ? 'trayTooltip' : 'trayTooltipHidden'));
     const s = this.settings;
-    const shortcutHint = process.platform === 'darwin' ? '⌘⇧L' : 'Ctrl+Shift+L';
     const currentOffset = this._getCurrentTrackManualOffset();
     const offsetStr = currentOffset === 0
       ? '0.0s'
@@ -799,8 +824,8 @@ class LyricsMarqueeApp {
       },
       {
         label: s.isVisible
-          ? this._t('trayHideOverlay', { shortcut: shortcutHint })
-          : this._t('trayShowOverlay', { shortcut: shortcutHint }),
+          ? this._withShortcut('trayHideOverlay')
+          : this._withShortcut('trayShowOverlay'),
         click: () => this._toggleVisible()
       },
       {
@@ -995,14 +1020,14 @@ class LyricsMarqueeApp {
             label: this._t('traySources'),
             submenu: (() => {
               const baseSources = process.platform === 'win32'
-                ? ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Music', '系統播放']
+                ? ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Music', SYSTEM_SOURCE]
                 : KNOWN_SOURCES;
               const activeSource = this.currentTrack ? this._normalizeSourceKey(this.currentTrack.source) : '';
               const list = activeSource && !baseSources.includes(activeSource)
                 ? [...baseSources, activeSource]
                 : baseSources;
               return list.map((src) => ({
-                label: src,
+                label: this._sourceLabel(src),
                 type: 'checkbox',
                 checked: !this._isSourceIgnored(src),
                 click: () => this._toggleIgnoredSource(src)
@@ -1085,6 +1110,13 @@ class LyricsMarqueeApp {
     this._broadcastState();
   }
 
+  /** Short confirmation on the lyrics bar for actions whose effect is otherwise invisible. */
+  _showOverlayNotice(text) {
+    if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+      this.overlayWindow.webContents.send('overlay:notice', text);
+    }
+  }
+
   _adjustOffset(delta) {
     const track = this._getEffectiveTrack();
     const next = Math.round((this._getCurrentTrackManualOffset() + delta) * 10) / 10;
@@ -1100,6 +1132,9 @@ class LyricsMarqueeApp {
     } else {
       this._updateSetting('lyricOffsetSec', next);
     }
+    this._showOverlayNotice(next === 0
+      ? this._t('offsetZero')
+      : this._t(next > 0 ? 'offsetEarlier' : 'offsetLater', { sec: Math.abs(next).toFixed(1) }));
   }
 
   _resetOffset() {
@@ -1115,6 +1150,7 @@ class LyricsMarqueeApp {
     } else {
       this._updateSetting('lyricOffsetSec', 0);
     }
+    this._showOverlayNotice(this._t('offsetZero'));
   }
 
   _cancelMvSync() {
@@ -1247,10 +1283,16 @@ class LyricsMarqueeApp {
 
   _registerShortcuts() {
     try {
-      globalShortcut.register('CommandOrControl+Shift+L', () => {
+      this.shortcutOk = globalShortcut.register('CommandOrControl+Shift+L', () => {
         this._toggleVisible();
       });
-    } catch (_) {}
+    } catch (_) {
+      this.shortcutOk = false;
+    }
+    if (!this.shortcutOk) {
+      this._rebuildTrayMenu();
+      this._broadcastState();
+    }
   }
 
   _registerIpc() {
@@ -1269,10 +1311,11 @@ class LyricsMarqueeApp {
     ipcMain.on('overlay:resizeReset', () => this._resetOverlayWidth());
 
     ipcMain.handle('lyrics:manualSearch', async (_event, { title, artist }) => {
-      const parsed = parseTrackMetadata(title || '', artist || '');
+      const parsed = parseTrackMetadata(title || '', artist || '', { trustArtist: true });
       if (!parsed.title) return { ok: false, message: this._t('searchNeedTitle') };
 
       const manual = {
+        isManual: true,
         rawTitle: title || '',
         rawArtist: artist || '',
         title: parsed.title,
@@ -1308,7 +1351,7 @@ class LyricsMarqueeApp {
 
     ipcMain.handle('settings:set', (_event, { key, value, relayout }) => {
       if (Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, key)) {
-        this._updateSetting(key, value, Boolean(relayout));
+        this._updateSetting(key, sanitizeSetting(key, value), Boolean(relayout));
         if (key === 'hideWhenNotFound' || key === 'hideWhenFullscreen' || key === 'hideWhenPaused') {
           this._updateVisibility();
         } else if (key === 'filterNonMusic') {
@@ -1683,7 +1726,8 @@ class LyricsMarqueeApp {
       i18n: getBundle(this._lang()),
       settings: this.settings,
       isUnlockedForDrag: this.isUnlockedForDrag,
-      platform: process.platform
+      platform: process.platform,
+      shortcutTaken: this.shortcutOk ? '' : SHORTCUT_LABEL
     };
   }
 

@@ -11,6 +11,7 @@
     root: document.getElementById('root'),
     dragBanner: document.getElementById('dragBanner'),
     lockBtn: document.getElementById('lockBtn'),
+    notice: document.getElementById('notice'),
     trackBadge: document.getElementById('trackBadge'),
     eqIcon: document.getElementById('eqIcon'),
     trackTitle: document.getElementById('trackTitle'),
@@ -329,7 +330,7 @@
     els.root.className = shellClasses.join(' ');
 
     document.documentElement.style.setProperty('--lyric-size', `${settings.fontSize}px`);
-    document.documentElement.style.setProperty('--bg-opacity', String(settings.opacity));
+    window.LyricsAppearance.applyAppearance(document.documentElement, settings.appearance, settings.opacity);
 
     els.dragBanner.classList.toggle('hidden', !isUnlockedForDrag);
     const dragHintEl = els.dragBanner.querySelector('span');
@@ -346,7 +347,7 @@
       els.trackTitle.textContent = track.title || tr('unknownSong', 'Unknown Track');
       const subParts = [];
       if (track.artist) subParts.push(track.artist);
-      if (track.source) subParts.push(track.source);
+      if (track.source) subParts.push(track.source === '系統播放' ? tr('sourceSystem') : track.source);
       // Say why the lyrics are not following the music instead of leaving the user guessing
       const syncNote = lyricsStatus === 'plain'
         ? tr('notePlainLyrics', 'Plain lyrics · not time-synced')
@@ -569,6 +570,14 @@
     appState = state;
     applyStaticUI(state);
   }
+
+  let noticeTimer = null;
+  window.lyricsAPI.onOverlayNotice((text) => {
+    els.notice.textContent = text;
+    els.notice.classList.add('visible');
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => els.notice.classList.remove('visible'), 1800);
+  });
 
   window.lyricsAPI.onStateUpdate(handleStateUpdate);
   window.lyricsAPI.requestInitialState().then((initial) => {

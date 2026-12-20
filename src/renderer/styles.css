@@ -2,8 +2,15 @@
   --font-family: 'PingFang TC', 'SF Pro Text', 'Microsoft JhengHei UI', 'Noto Sans TC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --lyric-size: 21px;
   --bg-opacity: 0.84;
+  /* Look of the bar, overwritten by shared/appearance.js */
   --accent: #6ee7b7;
-  --accent-soft: rgba(110, 231, 183, 0.2);
+  --line-active: #ffffff;
+  --line-text: #e2e8f0;
+  --bg-rgb: 14 17 24;
+  --outline: 0 0 0;
+  --bar-radius: 18px;
+  --lyric-weight: 600;
+  --font-custom: system-ui;
 }
 
 * {
@@ -19,7 +26,7 @@ html, body {
   height: 100%;
   overflow: hidden;
   background: transparent;
-  font-family: var(--font-family);
+  font-family: var(--font-custom), var(--font-family);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -119,6 +126,26 @@ html, body {
   transform: scale(1.02);
 }
 
+.notice {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 22;
+  transform: translate(-50%, -50%);
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: rgba(16, 20, 28, 0.96);
+  color: #f1f5f9;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+
+.notice.visible { opacity: 1; }
+
 .hidden {
   display: none !important;
 }
@@ -139,14 +166,12 @@ html, body {
    Visual Style 1: Frosted Glass Pill (毛玻璃膠囊)
    ========================================================================= */
 .style-frostedPill .bar-inner {
-  border-radius: 18px;
-  background: rgba(14, 17, 24, var(--bg-opacity));
+  border-radius: var(--bar-radius);
+  background: rgb(var(--bg-rgb) / var(--bg-opacity));
   backdrop-filter: blur(22px) saturate(165%);
   -webkit-backdrop-filter: blur(22px) saturate(165%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  border: 1px solid color-mix(in srgb, var(--line-text) 15%, transparent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
 }
 
 /* =========================================================================
@@ -159,11 +184,11 @@ html, body {
 .style-fullWidthBar .bar-inner {
   border-radius: 0;
   padding: 6px 26px;
-  background: rgba(11, 13, 19, var(--bg-opacity));
+  background: rgb(var(--bg-rgb) / var(--bg-opacity));
   backdrop-filter: blur(20px) saturate(150%);
   -webkit-backdrop-filter: blur(20px) saturate(150%);
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid color-mix(in srgb, var(--line-text) 13%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--line-text) 9%, transparent);
 }
 
 /* =========================================================================
@@ -179,27 +204,27 @@ html, body {
 }
 
 .style-transparentText .track-badge {
-  background: rgba(14, 17, 24, 0.52);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgb(var(--outline) / 0.5);
+  border: 1px solid color-mix(in srgb, var(--line-text) 15%, transparent);
 }
 
 .style-transparentText .current-line-text,
 .style-transparentText .ticker-copy {
   text-shadow:
-    0 0 2px rgba(0, 0, 0, 0.98),
-    0 2px 6px rgba(0, 0, 0, 0.95),
-    0 0 14px rgba(0, 0, 0, 0.82),
-    1px 1px 0 rgba(0, 0, 0, 0.85),
-    -1px -1px 0 rgba(0, 0, 0, 0.85),
-    1px -1px 0 rgba(0, 0, 0, 0.85),
-    -1px 1px 0 rgba(0, 0, 0, 0.85);
+    0 0 2px rgb(var(--outline) / 0.98),
+    0 2px 6px rgb(var(--outline) / 0.95),
+    0 0 14px rgb(var(--outline) / 0.82),
+    1px 1px 0 rgb(var(--outline) / 0.85),
+    -1px -1px 0 rgb(var(--outline) / 0.85),
+    1px -1px 0 rgb(var(--outline) / 0.85),
+    -1px 1px 0 rgb(var(--outline) / 0.85);
 }
 
 .style-transparentText .next-line-text {
-  color: rgba(241, 245, 249, 0.82);
+  color: color-mix(in srgb, var(--line-text) 86%, transparent);
   text-shadow:
-    0 1px 4px rgba(0, 0, 0, 0.95),
-    0 0 8px rgba(0, 0, 0, 0.85);
+    0 1px 4px rgb(var(--outline) / 0.95),
+    0 0 8px rgb(var(--outline) / 0.85);
 }
 
 /* =========================================================================
@@ -213,8 +238,8 @@ html, body {
   gap: 10px;
   padding: 6px 12px 6px 10px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: color-mix(in srgb, var(--line-text) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line-text) 10%, transparent);
 }
 
 .eq-icon {
@@ -258,7 +283,7 @@ html, body {
 }
 
 .track-title {
-  color: rgba(255, 255, 255, 0.94);
+  color: var(--line-text);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -267,7 +292,7 @@ html, body {
 }
 
 .track-sub {
-  color: rgba(203, 213, 225, 0.68);
+  color: color-mix(in srgb, var(--line-text) 72%, transparent);
   font-size: 10.5px;
   white-space: nowrap;
   overflow: hidden;
@@ -315,16 +340,16 @@ html, body {
   display: inline-block;
   white-space: nowrap;
   font-size: var(--lyric-size);
-  font-weight: 600;
+  font-weight: var(--lyric-weight);
   letter-spacing: 0.02em;
   line-height: 1.28;
-  color: #ffffff;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  color: var(--line-active);
+  text-shadow: 0 2px 10px rgb(var(--outline) / 0.55);
   will-change: transform, opacity;
 }
 
 .current-line-text.muted {
-  color: rgba(226, 232, 240, 0.68);
+  color: color-mix(in srgb, var(--line-text) 70%, transparent);
   font-weight: 500;
 }
 
@@ -350,7 +375,7 @@ html, body {
   text-overflow: ellipsis;
   font-size: max(12px, calc(var(--lyric-size) * 0.58));
   font-weight: 400;
-  color: rgba(203, 213, 225, 0.55);
+  color: color-mix(in srgb, var(--line-text) 60%, transparent);
   letter-spacing: 0.02em;
   line-height: 1.25;
 }
@@ -375,10 +400,10 @@ html, body {
   display: inline-block;
   white-space: pre;
   font-size: var(--lyric-size);
-  font-weight: 600;
+  font-weight: var(--lyric-weight);
   letter-spacing: 0.025em;
-  color: #ffffff;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  color: var(--line-active);
+  text-shadow: 0 2px 10px rgb(var(--outline) / 0.55);
   padding-right: 72px;
 }
 
@@ -468,31 +493,31 @@ html, body {
 }
 
 .multi-line-item.is-active {
-  color: #ffffff;
-  font-weight: 700;
+  color: var(--line-active);
+  font-weight: min(900, calc(var(--lyric-weight) + 100));
   opacity: 1;
   transform: scale(1.09);
   text-shadow:
-    0 2px 18px rgba(110, 231, 183, 0.32),
-    0 2px 10px rgba(0, 0, 0, 0.62);
+    0 2px 18px color-mix(in srgb, var(--accent) 32%, transparent),
+    0 2px 10px rgb(var(--outline) / 0.62);
 }
 
 .multi-line-item.is-near {
-  color: rgba(241, 245, 249, 0.8);
+  color: color-mix(in srgb, var(--line-text) 86%, transparent);
   font-weight: 500;
   opacity: 1;
   transform: scale(0.98);
 }
 
 .multi-line-item.is-mid {
-  color: rgba(203, 213, 225, 0.54);
+  color: color-mix(in srgb, var(--line-text) 60%, transparent);
   font-weight: 400;
   opacity: 1;
   transform: scale(0.95);
 }
 
 .multi-line-item.is-far {
-  color: rgba(148, 163, 184, 0.34);
+  color: color-mix(in srgb, var(--line-text) 38%, transparent);
   font-weight: 400;
   opacity: 1;
   transform: scale(0.93);
@@ -503,12 +528,12 @@ html, body {
 }
 
 .multi-line-item.is-plain {
-  color: rgba(248, 250, 252, 0.9);
+  color: color-mix(in srgb, var(--line-text) 95%, transparent);
   font-weight: 500;
 }
 
 .multi-line-item.is-status {
-  color: rgba(226, 232, 240, 0.72);
+  color: color-mix(in srgb, var(--line-text) 74%, transparent);
   font-weight: 500;
 }
 
@@ -516,19 +541,19 @@ html, body {
 .style-transparentText .multi-line-item.is-active,
 .style-transparentText .multi-line-item.is-plain {
   text-shadow:
-    0 0 2px rgba(0, 0, 0, 0.98),
-    0 2px 8px rgba(0, 0, 0, 0.96),
-    0 0 18px rgba(0, 0, 0, 0.85),
-    1px 1px 0 rgba(0, 0, 0, 0.88),
-    -1px -1px 0 rgba(0, 0, 0, 0.88),
-    1px -1px 0 rgba(0, 0, 0, 0.88),
-    -1px 1px 0 rgba(0, 0, 0, 0.88);
+    0 0 2px rgb(var(--outline) / 0.98),
+    0 2px 8px rgb(var(--outline) / 0.96),
+    0 0 18px rgb(var(--outline) / 0.85),
+    1px 1px 0 rgb(var(--outline) / 0.88),
+    -1px -1px 0 rgb(var(--outline) / 0.88),
+    1px -1px 0 rgb(var(--outline) / 0.88),
+    -1px 1px 0 rgb(var(--outline) / 0.88);
 }
 
 .style-transparentText .multi-line-item.is-near,
 .style-transparentText .multi-line-item.is-mid,
 .style-transparentText .multi-line-item.is-far {
   text-shadow:
-    0 1px 6px rgba(0, 0, 0, 0.95),
-    0 0 12px rgba(0, 0, 0, 0.85);
+    0 1px 6px rgb(var(--outline) / 0.95),
+    0 0 12px rgb(var(--outline) / 0.85);
 }

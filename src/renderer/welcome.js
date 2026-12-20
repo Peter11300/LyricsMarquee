@@ -71,6 +71,9 @@
     document.title = tr('controlCenterTitle');
     els.appTagline.textContent = tr('appTagline');
     els.guideBanner.innerHTML = state.platform === 'darwin' ? tr('guideMac') : tr('guideWin');
+    document.getElementById('shortcutWarning').textContent = state.shortcutTaken
+      ? tr('shortcutTaken', { shortcut: state.shortcutTaken })
+      : '';
     els.secLanguage.textContent = tr('secLanguage');
     els.secLines.textContent = tr('secLines');
     els.secStyle.textContent = tr('secStyle');
@@ -136,6 +139,8 @@
     markActive(els.styleRow, s.visualStyle || 'frostedPill');
     markActive(els.posRow, s.position || 'bottom');
     markActive(els.fontRow, s.fontSize || 21);
+
+    window.renderAppearanceSection(s, tr);
 
     els.dragBtn.classList.toggle('active', Boolean(state.isUnlockedForDrag));
     els.dragBtn.textContent = state.isUnlockedForDrag ? tr('pillLockDrag') : tr('pillDrag');

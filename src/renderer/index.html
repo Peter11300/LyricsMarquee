@@ -13,6 +13,8 @@
       <button id="lockBtn" type="button">🔒 鎖定位置</button>
     </div>
 
+    <div id="notice" class="notice" role="status"></div>
+
     <!-- Width handles, shown only while unlocked (double-click = back to automatic width) -->
     <div class="resize-handle resize-left" data-edge="left" aria-hidden="true"></div>
     <div class="resize-handle resize-right" data-edge="right" aria-hidden="true"></div>
@@ -25,7 +27,7 @@
         </div>
         <div class="track-meta">
           <div id="trackTitle" class="track-title">等待播歌中…</div>
-          <div id="trackSub" class="track-sub">Spotify / YouTube / 系統播放</div>
+          <div id="trackSub" class="track-sub">Spotify / YouTube</div>
         </div>
       </div>
 
@@ -55,6 +57,7 @@
     </div>
   </div>
 
+  <script src="../shared/appearance.js"></script>
   <script src="marquee.js"></script>
 </body>
 </html>

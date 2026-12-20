@@ -27,18 +27,8 @@ jobs:
         run: npm ci
 
       - name: Syntax check
-        run: |
-          node --check src/main/index.js
-          node --check src/main/lyricsService.js
-          node --check src/main/mediaMonitor.js
-          node --check src/main/mvSyncService.js
-          node --check src/main/trackParser.js
-          node --check src/main/updateService.js
-          node --check src/shared/i18n.js
-          node --check src/preload/preload.js
-          node --check src/renderer/marquee.js
-          node --check src/renderer/welcome.js
-          node --check src/renderer/search.js
+        shell: bash
+        run: for f in src/*/*.js; do node --check "$f" || exit 1; done
 
       - name: Run unit tests
         run: npm test

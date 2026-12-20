@@ -3,13 +3,19 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { splitBilingualParts } = require('./trackParser');
+const { nameVariants, artistVariants, stripNoise, VERSION_NOTE_RE } = require('./trackParser');
 const { PROVIDERS, fetchProviderJson, stripCreditLines } = require('./lyricsProviders');
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
 const USER_AGENT = `LyricsMarquee/${require('../../package.json').version} (https://github.com/Peter11300/LyricsMarquee)`;
 
 // Fallback providers (see lyricsProviders.js) are tried in order when LRCLIB has no synced lyrics.
+const MAX_LRCLIB_SEARCHES = 12;
+const QUICK_PAIRS = 2; // readings of the title tried on LRCLIB before asking the fallback providers
+const CONFIDENT_SCORE = 95;
+const GOOD_SCORE = 70;
+const MIN_SCORE = 30;
+const FALLBACK_KEYWORDS = 5;
 const FALLBACK_MIN_LINES = 5;
 const FALLBACK_BUDGET_MS = 12000; // total time allowed for all fallback providers on one track
 const FALLBACK_MAX_OVERRUN_SEC = 15; // synced lyrics may not run this much past the end of the track
@@ -112,15 +118,13 @@ function findActiveLineIndex(lines, currentSeconds) {
 
 function normalizeForCompare(str) {
   return toSimplified(String(str || ''))
+    .normalize('NFKC')
     .toLowerCase()
+    .replace(/妳/g, '你')
     .replace(/[\s\p{P}\p{S}]+/gu, '');
 }
 
-function matchTextSimilarity(candidateStr, queryStr) {
-  if (!candidateStr || !queryStr) return 0;
-  const candParts = splitBilingualParts(candidateStr).map(normalizeForCompare).filter(Boolean);
-  const queryParts = splitBilingualParts(queryStr).map(normalizeForCompare).filter(Boolean);
-
+function bestSimilarity(candParts, queryParts) {
   let best = 0;
   for (const cp of candParts) {
     for (const qp of queryParts) {
@@ -134,9 +138,33 @@ function matchTextSimilarity(candidateStr, queryStr) {
   return best;
 }
 
+const normalizeAll = (names) => [...new Set(names.map(normalizeForCompare).filter(Boolean))];
+
+function matchTextSimilarity(candidateStr, queryStr) {
+  return bestSimilarity(normalizeAll(nameVariants(candidateStr)), normalizeAll(nameVariants(queryStr)));
+}
+
+function matchArtistSimilarity(candidateStr, queryStr) {
+  return bestSimilarity(normalizeAll(artistVariants(candidateStr)), normalizeAll(artistVariants(queryStr)));
+}
+
+// Long enough to be meaningful when found inside a longer text
+const isDistinctive = (norm) => norm.length >= (/[^\x00-\x7f]/.test(norm) ? 2 : 4);
+
+/** Is this singer / song written somewhere in the video title or channel name? */
+function isInContext(names, context) {
+  return Boolean(context) && normalizeAll(names).some((n) => isDistinctive(n) && context.includes(n));
+}
+
+const SAME_RECORDING_SEC = 4;
+const COVER_TOLERANCE_SEC = 12; // a cover keeps the song but rarely the exact length
+const COVER_RE = /歌ってみた|cover|翻唱/i;
+const OTHER_VERSION_RE = /live|remix|instrumental|karaoke|伴奏|现场|現場|纯音乐|純音樂|dj\s|sped\s*up|slowed|acoustic/i;
+
 /**
- * Score LRCLIB search candidates strictly:
- * Rejects unrelated songs (title similarity == 0) so we never show wrong lyrics!
+ * Score LRCLIB / fallback candidates strictly: a wrong lyric is worse than none.
+ * The title must match one of the readings of the video title, and the singer must match that reading, be written in
+ * the video title / channel (query.context), or the recording must be equally long (a cover uploaded by someone else).
  */
 function scoreCandidate(candidate, query) {
   const hasSynced = Boolean(candidate.syncedLyrics && candidate.syncedLyrics.trim());
@@ -145,57 +173,57 @@ function scoreCandidate(candidate, query) {
     return -100;
   }
 
-  const pairs = [{ title: query.title || '', artist: query.artist || '' }];
-  if (Array.isArray(query.alternates)) {
-    for (const alt of query.alternates) {
-      if (alt && alt.title) {
-        pairs.push({ title: alt.title, artist: alt.artist || '' });
-      }
-    }
-  }
+  const pairs = [{ title: query.title || '', artist: query.artist || '' }, ...(query.alternates || [])]
+    .filter((pair) => pair && pair.title);
+  const context = query.context || '';
+  const durationDiff = query.duration > 0 && candidate.duration > 0 ? Math.abs(query.duration - candidate.duration) : null;
+  const artistInContext = isInContext(artistVariants(candidate.artistName), context);
 
-  let bestBaseScore = -100;
+  let base = -100;
   for (const pair of pairs) {
     const titleSim = matchTextSimilarity(candidate.trackName, pair.title);
     if (titleSim < 0.5) continue;
+    // The "title" is this singer's name: we misread the video title, so any of their songs would seem to match
+    if (matchArtistSimilarity(candidate.artistName, pair.title) >= 0.9
+      && normalizeForCompare(candidate.trackName) !== normalizeForCompare(candidate.artistName)) continue;
+    // "我們" inside "如果我們不曾相遇" is another song unless the length says otherwise
+    if (titleSim < 0.73 && (durationDiff === null || durationDiff > SAME_RECORDING_SEC)) continue;
 
-    let baseScore = Math.round(titleSim * 50);
+    let score = Math.round(titleSim * 50);
     const effectiveArtist = pair.artist || query.artist || '';
-    if (effectiveArtist) {
-      const artistSim = matchTextSimilarity(candidate.artistName, effectiveArtist);
-      if (artistSim >= 0.9) baseScore += 35;
-      else if (artistSim >= 0.5) baseScore += 20;
-      else {
-        // Artist didn't match at all — only allow if title is exact AND reasonably distinctive (>= 4 chars)
-        const normTitle = normalizeForCompare(pair.title);
-        if (titleSim < 0.95 || normTitle.length < 4) {
-          baseScore = -50;
-        } else {
-          baseScore -= 15;
-        }
-      }
+    const artistSim = effectiveArtist ? matchArtistSimilarity(candidate.artistName, effectiveArtist) : 0;
+    if (artistSim >= 0.9 || artistInContext) score += 35;
+    else if (artistSim >= 0.5) score += 20;
+    else if (effectiveArtist || context) {
+      // Another singer: only the same, distinctive title with the same length (or an unknown one)
+      const titleIsASinger = pairs.some((p) => p.artist && matchArtistSimilarity(p.artist, pair.title) >= 0.9);
+      const sameLength = durationDiff === null ? !(query.duration > 0) : durationDiff <= (COVER_RE.test(context) ? COVER_TOLERANCE_SEC : SAME_RECORDING_SEC);
+      if (titleSim < 0.95 || normalizeForCompare(pair.title).length < 4 || titleIsASinger || !sameLength) score = -50;
+      else score -= 15;
     }
+    base = Math.max(base, score);
+  }
 
-    if (baseScore > bestBaseScore) {
-      bestBaseScore = baseScore;
-    }
+  // Titles we could not take apart: both names are written in the title, in whatever order
+  if (base < 0 && artistInContext && isInContext([candidate.trackName], context)
+    && matchArtistSimilarity(candidate.artistName, candidate.trackName) < 0.5) {
+    base = 70;
   }
 
   // Hard gate: MUST match the song title meaningfully (and pass artist check)!
-  if (bestBaseScore < 0) {
-    return bestBaseScore;
-  }
+  if (base < 0) return base;
 
-  let score = bestBaseScore;
-
+  let score = base;
   if (hasSynced) score += 30;
   else if (hasPlain) score += 12;
 
-  if (typeof query.duration === 'number' && query.duration > 0 && typeof candidate.duration === 'number') {
-    const diff = Math.abs(query.duration - candidate.duration);
-    if (diff <= 4) score += 20;
-    else if (diff <= 12) score += 10;
-    else if (diff <= 30) score += 4;
+  const versionNote = String(candidate.trackName || '').match(OTHER_VERSION_RE);
+  if (versionNote && context && !context.includes(normalizeForCompare(versionNote[0]))) score -= 12;
+
+  if (durationDiff !== null) {
+    if (durationDiff <= 4) score += 20;
+    else if (durationDiff <= 12) score += 10;
+    else if (durationDiff <= 30) score += 4;
     // Note: Do not heavily penalize >30s diff because YouTube Official MVs often have intros/outros!
   }
 
@@ -239,7 +267,7 @@ class LyricsService {
   }
 
   _cacheKey(track) {
-    const raw = `v3::${(track.artist || '').toLowerCase()}::${(track.title || '').toLowerCase()}::${Math.round((track.duration || 0) / 10)}`;
+    const raw = `v4::${(track.artist || '').toLowerCase()}::${(track.title || '').toLowerCase()}::${Math.round((track.duration || 0) / 10)}`;
     return crypto.createHash('sha1').update(raw).digest('hex');
   }
 
@@ -315,40 +343,39 @@ class LyricsService {
    */
   async _fetchProviderSynced(provider, query, signal, deadline) {
     const getJson = (url, headers) => this._fetchFallbackJson(url, { headers, signal });
-    const pairs = [{ artist: query.artist, title: query.title }, ...(query.alternates || [])]
-      .filter((pair) => pair && pair.title)
-      .slice(0, 3);
-    const seen = new Set();
+    const pairs = [{ artist: query.artist, title: query.title }, ...(query.alternates || [])].filter((pair) => pair && pair.title);
+    const keywords = [...new Set([...pairs.map((pair) => `${pair.artist || ''} ${pair.title}`.trim()), query.searchText || '']
+      .filter(Boolean).map(toSimplified))];
+    // Search engines rank by popularity, so word order does not matter: "歌名 歌手" repeats "歌手 歌名"
+    const distinct = keywords.filter((k, i) => keywords.findIndex((o) => [...o].sort().join('') === [...k].sort().join('')) === i);
+    const tried = new Set();
 
-    for (const pair of pairs) {
+    for (const keyword of distinct.slice(0, FALLBACK_KEYWORDS)) {
       if (Date.now() > deadline) return null;
-      const keyword = toSimplified(`${pair.artist || ''} ${pair.title}`.trim());
-      if (seen.has(keyword)) continue;
-      seen.add(keyword);
+      // Search results carry no lyrics yet; score title / artist / duration as a synced candidate
+      // (scoreCandidate rejects lyric-less records) and verify the real lyrics after fetching them.
+      const ranked = (await provider.search(keyword, getJson))
+        .map((candidate) => ({ ...candidate, score: scoreCandidate({ ...candidate, syncedLyrics: '[pending]' }, query) }))
+        .filter((candidate) => candidate.score >= MIN_SCORE && !tried.has(candidate.id))
+        .sort((x, y) => y.score - x.score);
 
-      let best = null;
-      for (const candidate of await provider.search(keyword, getJson)) {
-        // Search results carry no lyrics yet; score title / artist / duration as a synced candidate
-        // (scoreCandidate rejects lyric-less records) and verify the real lyrics after fetching them.
-        const score = scoreCandidate({ ...candidate, syncedLyrics: '[pending]' }, query);
-        if (score >= 30 && (!best || score > best.score)) best = { ...candidate, score };
+      for (const best of ranked.slice(0, 2)) {
+        tried.add(best.id);
+        const syncedLyrics = stripCreditLines(await provider.lyric(best, getJson), best.trackName);
+        const parsed = parseLRC(syncedLyrics);
+        if (parsed.length < FALLBACK_MIN_LINES) continue;
+        const lastTime = parsed[parsed.length - 1].time;
+        if (query.duration && lastTime > query.duration + FALLBACK_MAX_OVERRUN_SEC) continue;
+
+        return {
+          trackName: best.trackName,
+          artistName: best.artistName,
+          duration: best.duration,
+          instrumental: false,
+          syncedLyrics,
+          plainLyrics: null
+        };
       }
-      if (!best) continue;
-
-      const syncedLyrics = stripCreditLines(await provider.lyric(best, getJson), best.trackName);
-      const parsed = parseLRC(syncedLyrics);
-      if (parsed.length < FALLBACK_MIN_LINES) continue;
-      const lastTime = parsed[parsed.length - 1].time;
-      if (query.duration && lastTime > query.duration + FALLBACK_MAX_OVERRUN_SEC) continue;
-
-      return {
-        trackName: best.trackName,
-        artistName: best.artistName,
-        duration: best.duration,
-        instrumental: false,
-        syncedLyrics,
-        plainLyrics: null
-      };
     }
     return null;
   }
@@ -383,7 +410,11 @@ class LyricsService {
       title: track.title || '',
       artist: track.artist || '',
       duration: track.duration || null,
-      alternates: track.alternates || []
+      alternates: track.alternates || [],
+      // What the video itself says, to check candidates against
+      // (a manual search is the user's own words: typing only the song name must accept any singer)
+      context: track.rawTitle && !track.isManual ? normalizeForCompare(`${track.rawTitle} ${track.rawArtist || ''}`) : '',
+      searchText: track.rawTitle ? stripNoise(track.rawTitle).slice(0, 60) : ''
     };
 
     // Stage 1: Exact /api/get when both title & artist exist
@@ -410,91 +441,67 @@ class LyricsService {
       }
     }
 
-    // Build prioritized search attempts
-    const attempts = [];
+    // One search per reading of the title, in both scripts (LRCLIB does not match 簡體 with 繁體)
     const seen = new Set();
-    const pushAttempt = (paramsObj) => {
-      const qs = new URLSearchParams(paramsObj).toString();
-      if (!qs || seen.has(qs)) return;
-      seen.add(qs);
-      attempts.push(qs);
-    };
-
-    const addPairAttempts = (artist, title) => {
-      if (title && artist) {
-        pushAttempt({ track_name: title, artist_name: artist });
-        pushAttempt({ q: `${artist} ${title}` });
-      } else if (title) {
-        pushAttempt({ q: title });
-      }
-      const sTitle = toSimplified(title);
-      const sArtist = toSimplified(artist);
-      if (sTitle !== title || sArtist !== artist) {
-        if (sTitle && sArtist) {
-          pushAttempt({ track_name: sTitle, artist_name: sArtist });
-          pushAttempt({ q: `${sArtist} ${sTitle}` });
-        } else if (sTitle) {
-          pushAttempt({ q: sTitle });
-        }
-      }
-    };
-
-    addPairAttempts(primaryQuery.artist, primaryQuery.title);
-
-    if (Array.isArray(track.alternates)) {
-      for (const alt of track.alternates) {
-        addPairAttempts(alt.artist || '', alt.title || '');
-      }
-    }
-
-    // Fallback: search by track_name alone (still strictly gated by scoreCandidate!)
-    if (primaryQuery.title) {
-      pushAttempt({ track_name: primaryQuery.title });
-      const sTitle = toSimplified(primaryQuery.title);
-      if (sTitle !== primaryQuery.title) {
-        pushAttempt({ track_name: sTitle });
-      }
-    }
+    const attemptsFor = (pairs) => pairs.flatMap(({ artist, title }) => {
+      if (!title) return [];
+      const text = `${artist || ''} ${title}`.trim();
+      return [text, toSimplified(text), toTraditional(text)];
+    }).filter((q) => q && !seen.has(q) && seen.add(q));
 
     let bestScore = bestRecord ? scoreCandidate(bestRecord, primaryQuery) : -Infinity;
-
-    for (const qs of attempts.slice(0, 16)) {
-      try {
-        const list = await this._fetchJson(`${LRCLIB_BASE}/search?${qs}`, signal);
-        if (!Array.isArray(list) || list.length === 0) continue;
-
-        for (const item of list) {
-          const sc = scoreCandidate(item, primaryQuery);
-          if (sc > bestScore) {
-            bestScore = sc;
-            bestRecord = item;
+    let searches = 0;
+    /** @returns {Promise<boolean>} false when LRCLIB asked us to slow down */
+    const searchLrclib = async (texts, goodEnough) => {
+      for (const q of texts) {
+        if (searches >= MAX_LRCLIB_SEARCHES) break;
+        searches++;
+        try {
+          const list = await this._fetchJson(`${LRCLIB_BASE}/search?${new URLSearchParams({ q })}`, signal);
+          for (const item of Array.isArray(list) ? list : []) {
+            const score = scoreCandidate(item, primaryQuery);
+            if (score > bestScore) {
+              bestScore = score;
+              bestRecord = item;
+            }
           }
+          if (bestRecord && bestRecord.syncedLyrics && bestScore >= goodEnough) break;
+        } catch (err) {
+          if (err && err.name === 'AbortError') throw err;
+          if (err && err.isRateLimit) return false;
         }
-        // High-confidence synced hit -> stop early
-        if (bestRecord && bestRecord.syncedLyrics && bestScore >= 95) {
-          break;
-        }
-      } catch (err) {
-        if (err && err.name === 'AbortError') throw err;
-        if (err && err.isRateLimit) return null;
       }
-    }
+      return true;
+    };
+    const finish = (record) => {
+      this._writeCache(key, record);
+      return formatLyricsResult(record, convertTraditional);
+    };
 
-    const lrclibHit = bestRecord && bestScore >= 30 ? bestRecord : null;
+    const pairs = [{ artist: primaryQuery.artist, title: primaryQuery.title }, ...primaryQuery.alternates].filter((p) => p && p.title);
+    const distinctPairs = pairs.filter((p, i) => pairs.findIndex((o) => `${o.artist}|${o.title}` === `${p.artist}|${p.title}`) === i);
 
-    // LRCLIB has nothing, or only untimed text: try the fallback providers for a synced version before settling.
-    if (!lrclibHit || (!lrclibHit.syncedLyrics && !lrclibHit.instrumental)) {
-      const fallback = await this._fetchFallbackSynced(primaryQuery, signal);
-      if (fallback) {
-        this._writeCache(key, fallback);
-        return formatLyricsResult(fallback, convertTraditional);
-      }
-    }
+    const reachable = await searchLrclib(attemptsFor(distinctPairs.slice(0, QUICK_PAIRS)), CONFIDENT_SCORE);
+    const settled = Boolean(bestRecord && bestScore >= GOOD_SCORE && (bestRecord.syncedLyrics || bestRecord.instrumental));
+    // A cover found under the original singer has the right words but the wrong timing
+    const isOtherRecording = settled && COVER_RE.test(primaryQuery.context) && primaryQuery.duration > 0 && bestRecord.duration > 0
+      && Math.abs(primaryQuery.duration - bestRecord.duration) > COVER_TOLERANCE_SEC;
+    if (settled && !isOtherRecording) return finish(bestRecord);
 
-    if (lrclibHit) {
-      this._writeCache(key, lrclibHit);
-      return formatLyricsResult(lrclibHit, convertTraditional);
+    // LRCLIB has nothing good, or only untimed text: the fallback providers know most Mandarin songs
+    const fallback = await this._fetchFallbackSynced(primaryQuery, signal);
+    if (fallback && (!settled || scoreCandidate(fallback, primaryQuery) > bestScore)) return finish(fallback);
+    if (settled) return finish(bestRecord);
+
+    if (reachable) {
+      await searchLrclib(attemptsFor([
+        ...distinctPairs.slice(QUICK_PAIRS),
+        { artist: '', title: primaryQuery.title },
+        { artist: '', title: primaryQuery.searchText }
+      ]), GOOD_SCORE);
     }
+    if (bestRecord && bestScore >= MIN_SCORE) return finish(bestRecord);
+    if (!reachable) return null; // not an answer, so do not remember it
 
     this.memoryCache.set(key, null);
     return null;
