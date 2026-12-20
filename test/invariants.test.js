@@ -192,3 +192,29 @@ test('LRCLIB requests have a time limit, and a dead LRCLIB is given up after two
   await assert.rejects(svc.fetchLyrics({ ...SONG, alternates }));
   assert.equal(calls, 2);
 });
+
+test('a song nobody has is given up after few waits in a row, not one wait per question', async () => {
+  const svc = new LyricsService();
+  let waits = 0;
+  let open = 0;
+  let mostAtOnce = 0;
+  const answer = async (value) => {
+    if (open++ === 0) waits++;
+    mostAtOnce = Math.max(mostAtOnce, open);
+    await new Promise((resolve) => setImmediate(resolve));
+    open--;
+    return value;
+  };
+  svc._fetchJson = (url) => answer(url.includes('/get?') ? null : []);
+  svc._fetchFallbackJson = () => answer({});
+  const alternates = ['一', '二', '三', '四', '五', '六', '七', '八'].map((artist) => ({ artist, title: '果實' }));
+  assert.equal(await svc.fetchLyrics({ ...SONG, alternates }), null);
+  assert.ok(mostAtOnce <= 4, `${mostAtOnce} questions at once is not polite to a free service`);
+  assert.ok(waits <= 17, `${waits} waits in a row`);
+});
+
+test('the lyrics bar has no endless CSS animation', () => {
+  // One 14-pixel icon animated by CSS redrew the transparent window on every screen refresh and used most of a CPU core
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'styles.css'), 'utf8');
+  assert.doesNotMatch(css, /animation[^;]*infinite/);
+});

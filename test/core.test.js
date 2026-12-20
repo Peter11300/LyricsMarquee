@@ -535,6 +535,7 @@ test('parseTrackMetadata reads the title formats that real music uploads use', (
     ['Hello Nico【光 Light】Official MV', 'Hello Nico', 'Hello Nico', '光'],
     ["aespa 에스파 'Dirty Work' MV", 'SMTOWN', 'aespa', 'Dirty Work'],
     ["ILLIT (아일릿) 'NOT CUTE ANYMORE’ Official MV", 'HYBE LABELS', 'ILLIT', 'NOT CUTE ANYMORE'],
+    ['Beyoncé 碧昂絲 - Déjà Vu 似曾相識 (Official Video)', 'Beyoncé', '碧昂絲', '似曾相識'],
     ['ITZY "TUNNEL VISION" M/V', 'JYP Entertainment', 'ITZY', 'TUNNEL VISION'],
     ['[MV] IU(아이유) _ above the time(시간의 바깥)', '1theK (원더케이)', 'IU', 'above the time'],
     ['老王樂隊｜安九 Enjoy (Official Music Video)', '老王樂隊', '老王樂隊', '安九'],
@@ -583,6 +584,15 @@ test('scoreCandidate rejects a same-title song of another singer, unless the vid
 
   const part = { title: '我們', artist: '五月天', duration: 250, context: context('五月天 - 我們') };
   assert.ok(scoreCandidate({ trackName: '如果我們不曾相遇', artistName: '五月天', duration: 230, syncedLyrics: synced }, part) < 0, 'another song that merely contains the title');
+});
+
+test('a singer is recognised whatever the order of the two names and whatever sign they start with', () => {
+  const title = 'Santé - ?te 壞特｜Official Lyric Video';
+  const context = toSimplified(title).normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '');
+  const query = { ...parseTrackMetadata(title, 'ChynaHouse'), duration: 215, context };
+  const hit = (artistName) => scoreCandidate({ trackName: 'Santé', artistName, duration: 213, syncedLyrics: '[00:01.00]a' }, query);
+  for (const name of ['坏特 ?te', '?te 壞特', '?te壞特', '壞特']) assert.ok(hit(name) >= 95, `${name}: ${hit(name)}`);
+  assert.ok(scoreCandidate({ trackName: 'You Say Goodbye Easily', artistName: '坏特 ?te', duration: 189, syncedLyrics: '[00:01.00]a' }, query) < 0);
 });
 
 test('manual search with only a song name accepts any singer', async () => {

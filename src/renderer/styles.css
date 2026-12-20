@@ -256,23 +256,13 @@ html, body {
   width: 3px;
   border-radius: 2px;
   background: var(--accent);
-  height: 4px;
-  animation: eqBounce 0.95s ease-in-out infinite;
+  height: 15px;
+  transform: scaleY(0.3);
+  transform-origin: bottom;
 }
-
-.eq-icon span:nth-child(1) { animation-delay: 0s; height: 9px; }
-.eq-icon span:nth-child(2) { animation-delay: 0.22s; height: 14px; }
-.eq-icon span:nth-child(3) { animation-delay: 0.44s; height: 7px; }
 
 .eq-icon.paused span {
-  animation: none;
-  height: 4px;
   opacity: 0.45;
-}
-
-@keyframes eqBounce {
-  0%, 100% { height: 4px; opacity: 0.7; }
-  50% { height: 15px; opacity: 1; }
 }
 
 .track-meta {

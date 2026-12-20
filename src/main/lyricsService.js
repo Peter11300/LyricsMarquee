@@ -12,6 +12,7 @@ const USER_AGENT = `LyricsMarquee/${require('../../package.json').version} (http
 // Fallback providers (see lyricsProviders.js) are tried in order when LRCLIB has no synced lyrics.
 const LRCLIB_TIMEOUT_MS = 10000;
 const MAX_LRCLIB_FAILURES = 2; // then it is treated as down for this song
+const LRCLIB_AT_ONCE = 4; // for the last resort, when the song is probably nowhere
 const MAX_LRCLIB_SEARCHES = 12;
 const QUICK_PAIRS = 2; // readings of the title tried on LRCLIB before asking the fallback providers
 const CONFIDENT_SCORE = 95;
@@ -464,23 +465,22 @@ class LyricsService {
 
     let bestScore = bestRecord ? scoreCandidate(bestRecord, primaryQuery) : -Infinity;
     let searches = 0;
-    const searchLrclib = async (texts, goodEnough) => {
-      for (const q of texts) {
-        if (!lrclibReachable || searches >= MAX_LRCLIB_SEARCHES) break;
-        searches++;
-        try {
-          const list = await this._fetchJson(`${LRCLIB_BASE}/search?${new URLSearchParams({ q })}`, signal);
-          for (const item of Array.isArray(list) ? list : []) {
+    const searchLrclib = async (texts, goodEnough, atOnce) => {
+      for (let i = 0; i < texts.length && lrclibReachable && searches < MAX_LRCLIB_SEARCHES; i += atOnce) {
+        const batch = texts.slice(i, i + Math.min(atOnce, MAX_LRCLIB_SEARCHES - searches));
+        searches += batch.length;
+        const answers = await Promise.allSettled(batch.map((q) => this._fetchJson(`${LRCLIB_BASE}/search?${new URLSearchParams({ q })}`, signal)));
+        for (const { reason, value } of answers) {
+          if (reason) noteLrclibFailure(reason);
+          for (const item of Array.isArray(value) ? value : []) {
             const score = scoreCandidate(item, primaryQuery);
             if (score > bestScore) {
               bestScore = score;
               bestRecord = item;
             }
           }
-          if (bestRecord && bestRecord.syncedLyrics && bestScore >= goodEnough) break;
-        } catch (err) {
-          noteLrclibFailure(err);
         }
+        if (bestRecord && bestRecord.syncedLyrics && bestScore >= goodEnough) break;
       }
     };
     const finish = (record) => {
@@ -491,7 +491,7 @@ class LyricsService {
     const pairs = [{ artist: primaryQuery.artist, title: primaryQuery.title }, ...primaryQuery.alternates].filter((p) => p && p.title);
     const distinctPairs = pairs.filter((p, i) => pairs.findIndex((o) => `${o.artist}|${o.title}` === `${p.artist}|${p.title}`) === i);
 
-    await searchLrclib(attemptsFor(distinctPairs.slice(0, QUICK_PAIRS)), CONFIDENT_SCORE);
+    await searchLrclib(attemptsFor(distinctPairs.slice(0, QUICK_PAIRS)), CONFIDENT_SCORE, 1);
     const settled = Boolean(bestRecord && bestScore >= GOOD_SCORE && (bestRecord.syncedLyrics || bestRecord.instrumental));
     // A cover found under the original singer has the right words but the wrong timing
     const isOtherRecording = settled && COVER_RE.test(primaryQuery.context) && primaryQuery.duration > 0 && bestRecord.duration > 0
@@ -508,7 +508,7 @@ class LyricsService {
       ...distinctPairs.slice(QUICK_PAIRS),
       { artist: '', title: primaryQuery.title },
       { artist: '', title: primaryQuery.searchText }
-    ]), GOOD_SCORE);
+    ]), GOOD_SCORE, LRCLIB_AT_ONCE);
     if (bestRecord && bestScore >= MIN_SCORE) {
       // Plain lyrics are shown, but not remembered while a source that may have synced ones was down
       if (bestRecord.syncedLyrics || complete) return finish(bestRecord);

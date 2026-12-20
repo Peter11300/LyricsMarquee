@@ -86,32 +86,15 @@ function unwrapOuterBrackets(text) {
 function splitBilingualParts(text) {
   const s = collapseSpaces(text);
   if (!s) return [];
-  const parts = [s];
-
-  // CJK followed by Latin (with or without space): "艾怡良 Eve Ai" or "徐暐翔Vash Hsu"
-  const cjkFirst = s.match(/^([\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af][\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\s·]*?)\s*([A-Za-z][A-Za-z0-9\s.,:'&?!-]+)$/);
-  if (cjkFirst) {
-    const cjk = collapseSpaces(cjkFirst[1]);
-    const latin = collapseSpaces(cjkFirst[2]);
-    // A one-character name ("光 Light") needs the space, otherwise it is part of one word
-    if ((cjk.length >= 2 || s.startsWith(`${cjk} `)) && latin.length >= 2) {
-      parts.push(cjk);
-      parts.push(latin);
-    }
-  }
-
-  // Latin followed by CJK (with or without space): "Eve Ai 艾怡良" or "G.E.M.鄧紫棋"
-  const latinFirst = s.match(/^([A-Za-z][A-Za-z0-9\s.'&-]+?)\s*([\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af][\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\s·]*)$/);
-  if (latinFirst) {
-    const latin = collapseSpaces(latinFirst[1]);
-    const cjk = collapseSpaces(latinFirst[2]);
-    if (cjk.length >= 2 && latin.length >= 2) {
-      parts.push(cjk);
-      parts.push(latin);
-    }
-  }
-
-  return [...new Set(parts)];
+  // The other name may start with a sign or an accented letter: "?te 壞特", "Beyoncé 碧昂絲"
+  const cjkFirst = s.match(/^([\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af][\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\s·]*?)(\s*)([^\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\s()[\]][^\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af()[\]]*)$/);
+  const latinFirst = s.match(/^([^\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af()[\]]*[^\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af()[\]\s])(\s*)([\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af][\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af\s·]*)$/);
+  const [cjk, space, latin] = cjkFirst ? [cjkFirst[1], cjkFirst[2], cjkFirst[3]] : latinFirst ? [latinFirst[3], latinFirst[2], latinFirst[1]] : [];
+  if (!cjk || !/\p{Script=Latin}/u.test(latin)) return [s];
+  const [a, b] = [collapseSpaces(cjk), collapseSpaces(latin)];
+  // A one-character name ("光 Light") needs the space, otherwise it is part of one word
+  if (b.length < 2 || (a.length < 2 && !(space && cjkFirst))) return [s];
+  return [...new Set([s, a, b])];
 }
 
 const HANGUL_RE = /[\uac00-\ud7af]/;

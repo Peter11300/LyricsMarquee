@@ -390,6 +390,40 @@
     });
   }
 
+  // Text that moves needs every frame. Everything else only changes when the next line starts, and asking for frames
+  // anyway keeps the graphics card busy all the time (171 times a second on a fast screen).
+  const IDLE_CHECK_MS = 50;
+
+  function isTextMoving() {
+    if (!appState || !appState.track || !appState.track.isPlaying) return false;
+    if (shouldUseTickerMode(appState)) return true;
+    if (shouldUseMultiLineMode(appState)) return multiLineModeKind === 'plain';
+    return syncedOverflowDist > 4 && syncedLineScrollOffset < syncedOverflowDist;
+  }
+
+  // The equalizer icon moves 8 times a second from here. As an endless CSS animation it redrew the window on every
+  // screen refresh, which cost more than everything else together.
+  const EQ_STEP_MS = 125;
+  const eqBars = [...els.eqIcon.children];
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let lastEqTs = 0;
+
+  function updateEqualizer(now) {
+    if (now - lastEqTs < EQ_STEP_MS) return;
+    lastEqTs = now;
+    const moving = Boolean(appState?.track?.isPlaying && appState.settings.showTrackBadge) && !reducedMotion.matches;
+    eqBars.forEach((bar, i) => {
+      const height = moving ? 0.3 + 0.7 * Math.abs(Math.sin(now / 300 + i * 1.3)) : 0.3;
+      const transform = `scaleY(${height.toFixed(2)})`;
+      if (bar.style.transform !== transform) bar.style.transform = transform;
+    });
+  }
+
+  function scheduleTick() {
+    if (isTextMoving()) requestAnimationFrame(tick);
+    else setTimeout(() => tick(performance.now()), IDLE_CHECK_MS);
+  }
+
   function tick(now) {
     const dt = Math.min(0.05, Math.max(0, (now - lastFrameTs) / 1000));
     lastFrameTs = now;
@@ -498,7 +532,8 @@
       }
     }
 
-    requestAnimationFrame(tick);
+    updateEqualizer(now);
+    scheduleTick();
   }
 
   function handleStateUpdate(state) {
@@ -532,5 +567,5 @@
     if (initial) handleStateUpdate(initial);
   });
 
-  requestAnimationFrame(tick);
+  scheduleTick();
 })();
