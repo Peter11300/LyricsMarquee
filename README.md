@@ -26,15 +26,15 @@
 前往 **[下載頁面（Releases）](https://github.com/Peter11300/LyricsMarquee/releases/latest)** 選擇你的電腦系統：
 
 ### 🪟 Windows 10 / 11
-1. 下載 **`LyricsMarquee-Setup-1.3.0.exe`**（推薦一鍵安裝；若想免安裝可選 `LyricsMarquee-1.3.0-win.zip`）。
+1. 下載 **`LyricsMarquee-Setup-1.4.0.exe`**（推薦一鍵安裝；若想免安裝可選 `LyricsMarquee-1.4.0-win.zip`）。
 2. 點兩下自動安裝（免系統管理員權限），幾秒內就會建立桌面捷徑並自動開啟 **「快速設定中心」**。
 3. **若 Windows 跳出藍色保護畫面**「Windows 已保護您的電腦」：這是個人免費開源軟體未購買商業憑證的正常現象，點 **「其他資訊」→「仍要執行」** 即可。
 4. 打開 Spotify、Chrome / Edge（YouTube / YouTube Music）或 Apple Music 播歌就會自動出現歌詞！
 
 ### 🍎 macOS（Apple Silicon M1–M4 / Intel）
 1. 依 Mac 晶片下載對應映像檔（或用 Homebrew 一行安裝：`brew install --cask peter11300/tap/lyricsmarquee`）：
-   - **M1 / M2 / M3 / M4 晶片**：下載 **`LyricsMarquee-1.3.0-arm64.dmg`**
-   - **舊款 Intel Mac**：下載 **`LyricsMarquee-1.3.0-x64.dmg`**
+   - **M1 / M2 / M3 / M4 晶片**：下載 **`LyricsMarquee-1.4.0-arm64.dmg`**
+   - **舊款 Intel Mac**：下載 **`LyricsMarquee-1.4.0-x64.dmg`**
 2. 雙擊 `.dmg`，將 **LyricsMarquee** 拖進 **Applications（應用程式）** 資料夾。
 3. **首次開啟若遇未簽章提示**：打開「系統設定 → 隱私權與安全性」滑到底按 **「仍要打開」**（或對 App 按右鍵 → 打開）。
 4. 首次讀取 Spotify / Apple Music 時 macOS 會詢問自動化權限，請按 **「允許」**。
@@ -49,7 +49,6 @@
 - **不干擾打字與工作**：預設**滑鼠穿透**，不影響點網頁、玩遊戲，也不搶中文輸入法選字焦點。
 - **看影片自動隱身**：在 YouTube 看 VLOG、開箱、教學、超過 12 分鐘長影片或全螢幕看劇時自動隱藏不擋字幕；快捷鍵 **`Ctrl + Shift + L`**（macOS 為 **`⌘ + ⇧ + L`**）隨時開關。
 - **YouTube MV 自動對時**：遇到有片頭劇情或中段插播的 Official MV，自動扣除劇情段讓歌詞準確對齊；Windows 第一次啟動會在背景自動裝好對時元件，不用任何操作（沒裝成功時可到設定中心按「重試安裝」；macOS 執行 `brew install yt-dlp ffmpeg`），連冷門華語 MV 也能自動聽聲音對齊。
-- **華語歌也有對時歌詞**：主要來源 LRCLIB 沒有對時版本時，會自動改查網易雲音樂、QQ 音樂。
 - **外觀自己配**：六種配色一鍵套用，也能自己調文字與背景顏色、濃度、圓角、粗細和字體，邊調邊看效果。
 - **位置、寬度自己決定**：在設定中心點「拖曳移動／調寬度」，按住歌詞列拖到喜歡的位置、拉左右兩側調整寬度（在側邊把手上點兩下恢復自動寬度），再按「鎖定位置」。
 - **自動檢查更新 & 開機自啟**：有新版時會自動提醒，點一下就能下載升級並保留所有設定與快取。
@@ -82,9 +81,9 @@
 | `src/main/mediaMonitor.js` | 跨平台媒體監聽（Windows GSMTC / macOS `media-control` & AppleScript） |
 | `src/main/titleCleaner.js` | 清掉 YouTube 標題裡的雜訊、戲劇名與標籤 |
 | `src/main/trackParser.js` | 從標題列出可能的「歌手／歌名」組合、雙語拆解、非音樂影片過濾 |
-| `src/main/lyricsService.js` | LRCLIB 查詢、多候補評分、對時歌詞備援、OpenCC 繁簡轉換、磁碟快取與 `429` 限流保護 |
+| `src/main/lyricsService.js` | LRCLIB 查詢、多候補評分、OpenCC 繁簡轉換、磁碟快取與 `429` 限流保護 |
 | `src/shared/appearance.js` | 自訂外觀的配色、檢查與套用 |
-| `src/main/lyricsProviders.js` | 對時歌詞備援來源（網易雲音樂、QQ 音樂）與製作名單過濾 |
+| `src/main/lyricsProviders.js` | 其他歌詞來源的接口（目前沒有使用任何來源） |
 | `src/main/mvSyncService.js` | 三層 YouTube MV 自動對時（SponsorBlock / 手動 CC / 8 頻段音訊頻譜對齊） |
 | `src/main/updateService.js` | GitHub Releases 自動版本檢查、PE/DMG 驗證與一鍵更新 |
 | `src/main/index.js` | Electron 主程序、零搶焦點懸浮視窗、系統匣選單、快速設定中心 |
@@ -104,7 +103,6 @@ python scripts/make-demo.py   # 介面改版後，重錄示範影片／GIF／教
 
 ### 致謝
 - [LRCLIB](https://lrclib.net/) · [SponsorBlock](https://sponsor.ajay.app/) · [opencc-js](https://github.com/nk2028/opencc-js)
-- 對時歌詞備援：網易雲音樂、QQ 音樂。這兩個是非官方的公開介面，可能隨時變動或失效；查詢時只會送出歌名與歌手，不含任何個人資料。
 
 </details>
 
