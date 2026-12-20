@@ -140,7 +140,7 @@ test('titles that name the song first, or the singer after it, are read the righ
     ['溫室雜草 Easy Weeds【在這個年代，找不到浪漫】Official Live Video', 'WiFi Music 放飛音樂', '溫室雜草', '在這個年代，找不到浪漫'],
     ['Sweety-櫻花草『La…… 恋人手中樱花草』【動態歌詞Lyrics】', 'Share & Enjoy Music', 'Sweety', '櫻花草'],
     ['【新版】F*yy Cover - 萬有引力【原唱:汪蘇瀧】【動態歌詞】♪', 'Angelic Music World', 'F*yy', '萬有引力'],
-    ['米津玄師-IRIS OUT 中文翻唱 Cover by 計畫通行', '計畫通行', '米津玄師', 'IRIS OUT'],
+    ['米津玄師-IRIS OUT 中文翻唱 Cover by 計畫通行', '計畫通行', '計畫通行', 'IRIS OUT'],
     ['麋先生MIXER【廢廢Veg Out】Official Music Video / 公視迷你劇集《大債時代》片尾曲', '麋先生MIXER', '麋先生', '廢廢'],
     ['楊丞琳 Rainie Yang - 雨愛 歌詞 lyrics SMDlyrics', 'SMD lyrics', '楊丞琳', '雨愛'],
     ['[또 오해영 (Another Miss Oh) OST Part 5] 정승환 (Jung Seung-Hwan) 너였다면 (If It Is You) MV', 'STONE MUSIC', '정승환', '너였다면'],
@@ -152,7 +152,17 @@ test('titles that name the song first, or the singer after it, are read the righ
     ['back number-Blue Amber', 'back number', 'back number', 'Blue Amber'],
     ['玖壹壹(Nine one one) - LOCAL 官方MV首播', '玖壹壹', '玖壹壹', 'LOCAL'],
     ['Angela 張韶涵 - That Girl官方完整HD版MV [That Girl Official HD MV]', '張韶涵Angela Zhang', '張韶涵', 'That Girl'],
-    ['完整版——周传雄《寂寞沙洲冷》空灵女声版 ，【动态歌词lyrics】#治愈女声', 'Chole (柯唯)', '周传雄', '寂寞沙洲冷'],
+    ['完整版——周传雄《寂寞沙洲冷》空灵女声版 ，【动态歌词lyrics】#治愈女声', 'Some Uploader', '周传雄', '寂寞沙洲冷'],
+    ['完整版——周传雄《寂寞沙洲冷》空灵女声版 ，【动态歌词lyrics】#治愈女声 #柯唯Chole #经典老歌', 'Chole (柯唯)', 'Chole', '寂寞沙洲冷'],
+    ['Dandadan - Opening FULL "Otonoke" by Creepy Nuts (Lyrics)', 'Jamong', 'Creepy Nuts', 'Otonoke'],
+    ['Secrets of the Silent Witch Opening FULL — Hitsujibungaku『Feel』Lyrics (KAN/ROM/ENG)', 'MAFUYU', 'Hitsujibungaku', 'Feel'],
+    ['幼女戦記 Full ED 歌詞 - Los! Los! Los! by 碧悠木', 'The Soul of Wind', '碧悠木', 'Los! Los! Los!'],
+    ['Lewis Capaldi - Still Into You (Paramore cover) in the Live Lounge', 'BBCRadio1VEVO', 'Lewis Capaldi', 'Still Into You'],
+    ['Post Malone - I Like You (A Happier Song) w. Doja Cat [Official Music Video]', 'Post Malone', 'Post Malone', 'I Like You'],
+    ['Canfree | 安樂活 LIVE GOOD (Official Music Video) feat. Trout Fresh/呂士軒', 'Canfree', 'Canfree', '安樂活'],
+    ['Uh huh - Ape 高愷蔚｜Official Music Visual (HD)', 'ChynaHouse', '高愷蔚', 'Uh huh'],
+    ['「カーテンコール」優里 "ヒロアカ" スペシャルミュージックビデオ／『僕のヒーローアカデミア』7期第2クールOPテーマ アニメMV', 'TOHO animation チャンネル', '優里', 'カーテンコール'],
+    ['M2M ♪ The Day You Went Away 320k 經典情歌 中英文字幕 動態歌詞 Lyrics ♬ 高音質 KTV Aina Music', 'Aina Music', 'M2M', 'The Day You Went Away'],
     ['蕭敬騰 複製人 完整版MV -華納official HQ官方版MV', '華納音樂 Warner Music Taiwan', '蕭敬騰', '複製人'],
     ['【歌手·单曲纯享】#YELLOW #黄宣《#独上C楼》标志性的形象搭配独特的音乐风格 #OneTake | Singer 2024 EP2 | MangoTV', '湖南卫视芒果TV官方频道', '黄宣', '独上C楼'],
     ['林必媜 Gean Lim丨舞女(闽南语版)【情深深雨濛濛 专辑】官方4k MV首播｜Official 4K Music Video', 'Metro Muzik Chinese 樂都唱片', '林必媜', '舞女'],
@@ -197,6 +207,9 @@ test('what was found corrects the names on the badge, but a cover keeps its own 
   // The song was found although the title could not be taken apart: its own names are used
   assert.deepEqual(await look('伍佰&China Blue 我們註定在一起 HD 官方 MV', 'UNIVERSAL MUSIC TAIWAN 環球音樂', { trackName: '我們註定在一起', artistName: '伍佰 & China Blue', duration: 299 }), { artist: '伍佰 & China Blue', title: '我們註定在一起' });
   assert.deepEqual(await look('英皇娛樂 許靖韻 Angela Hui《連自己都不夠快樂》(People Pleaser) [Official MV]', '許靖韻「小背心」Angela Hui', { trackName: '連自己都不夠快樂 (Live)', artistName: '許靖韻', duration: 215 }), { artist: '許靖韻', title: '連自己都不夠快樂' });
+  // Records can be as messy as titles
+  assert.equal(await look('RADWIMPS - KANATAHALUKA [Official Music Video]', 'RADWIMPS', { trackName: 'RADWIMPS - KANATAHALUKA [Official Music Video]', artistName: 'RADWIMPS', duration: 397 }), null);
+  assert.deepEqual(await look('伍佰   浪人情歌 無損音樂FLAC 歌詞LYRICS 純享', 'MusicDelta', { trackName: '伍佰 - 浪人情歌', artistName: '伍佰 - 浪人情歌', duration: 269 }), null);
   // Several singers: naming one of them is right, and the other order is still recognised
   assert.deepEqual(await look("LISA / 和你在一起 When I'm With You (feat. 泰拉 Tyla) (中字MV)", '台灣索尼音樂 Sony Music Taiwan', { trackName: "When I'm With You", artistName: 'LISA Tyla', duration: 173 }), { artist: 'LISA', title: "When I'm With You" });
   assert.equal(await look('Bii畢書盡 & 徐暐翔Vash Hsu《想要保護的 As Long As》Official Music Video', '台灣索尼音樂', { trackName: '想要保護的', artistName: '畢書盡 徐暐翔', duration: 256 }), null);
@@ -204,5 +217,6 @@ test('what was found corrects the names on the badge, but a cover keeps its own 
   assert.equal((await look('(G)I-DLE /. Queencard 美麗女王【MV 韓繁中字 Chinese Lyrics】', 'JT的翻譯小窩', { trackName: '퀸카 (Queencard)', artistName: '(G)I-DLE', duration: 161 })).title, 'Queencard');
   // Already right, and a cover under the original singer's lyrics: no change
   assert.equal(await look('陳粒 - 果實', '黑市音樂', { trackName: '果實', artistName: '陳粒', duration: 262 }), null);
+  assert.equal(await look('完整版——张惠妹《趁早》空灵女声版，【动态歌词lyrics】#柯唯Chole', 'Chole (柯唯)', { trackName: '趁早', artistName: '張惠妹', duration: 322 }), null);
   assert.equal(await look('趙乃吉 - 多想留在你身邊【動態歌詞】翻唱歌曲 (原唱:劉增瞳)', '4K Music Make', { trackName: '多想留在你身邊', artistName: '劉增瞳', duration: 213 }), null);
 });

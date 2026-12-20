@@ -144,7 +144,7 @@ function isInContext(names, context) {
 
 const SAME_RECORDING_SEC = 4;
 const COVER_TOLERANCE_SEC = 12; // a cover keeps the song but rarely the exact length
-const COVER_RE = /歌ってみた|cover|翻唱/i;
+const COVER_RE = /歌ってみた|cover|翻唱|[女男][声聲]版/i;
 const OTHER_VERSION_RE = /live|remix|instrumental|karaoke|伴奏|现场|現場|纯音乐|純音樂|dj\s|sped\s*up|slowed|acoustic/i;
 
 /**
@@ -222,7 +222,10 @@ function scoreCandidate(candidate, query) {
  * @returns {{ artist: string, title: string } | null} the right names when the first reading was not, else null
  */
 function correctReading(record, query, convert) {
-  const titleFits = (title) => matchTextSimilarity(record.trackName, title) >= 0.9;
+  // Some records are copied from a video title themselves: "RADWIMPS - KANATAHALUKA [Official Music Video]"
+  const found = stripNoise(record.trackName) || record.trackName;
+  const song = found.includes(' - ') && isInContext([found.split(' - ')[0]], normalizeForCompare(record.artistName)) ? found.slice(found.indexOf(' - ') + 3) : found;
+  const titleFits = (title) => Math.max(matchTextSimilarity(song, title), matchTextSimilarity(record.trackName, title)) >= 0.9;
   const allSingers = normalizeForCompare(record.artistName);
   const singerFits = (artist) => matchArtistSimilarity(record.artistName, artist) >= 0.9 || isInContext(artistVariants(artist || ''), allSingers);
   const sameSinger = singerFits(query.artist);
@@ -237,7 +240,7 @@ function correctReading(record, query, convert) {
   const right = (query.alternates || []).find((pair) => pair.artist && titleFits(pair.title) && singerFits(pair.artist));
   if (right) return { artist: right.artist, title: right.title };
   if (!sameSinger && !namedInTitle) return null;
-  const names = nameVariants(stripNoise(record.trackName) || record.trackName);
+  const names = nameVariants(song);
   const written = names.find((name) => isInContext([name], query.context)) || names[0];
   return {
     artist: sameSinger ? query.artist : convert(record.artistName),

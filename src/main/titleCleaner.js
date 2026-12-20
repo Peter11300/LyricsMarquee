@@ -28,11 +28,11 @@ const THEME_INSIDE_RE = new RegExp(`《[^《》]*${THEME_WORDS}》`, 'gi');
 const ALBUM_RE = /(?:(?:19|20)\d\d\s*年?\s*)《[^《》]*》\s*(?:專輯|专辑)?|《[^《》]*》\s*(?:專輯|专辑)|【[^【】]*(?:專輯|专辑)】/g;
 const SHOW_RE = /《?\s*(?:我是)?歌手\s*(?:20\d\d|\d)?\s*》|SINGER\s*20\d\d|I\s*AM\s*A\s*SINGER\s*\d*/gi;
 
-const TRAILING_NOISE_RE = /[\s\-–—:,.~/&]*(?:\b(?:official|music\s*video|lyrics?\s*videos?|lyrics?|pinyin(?:\s*lyrics)?|jyutping|cantonese|mandarin|english|translation|cover|m\/?v|p\/?v|hd|4k|hq|flac|full\s*version|audio|video|visualizer|animation|performance|dance|anime|collaboration|topic)\b|官方|首播|完整版?|單曲|(?:HD|高清)版|高畫質|高清(?:音[質质])?|抖音版|動態歌詞|动态歌词|歌詞版?|歌词版?|字幕|拼音|無損音[樂质質]|无损音[乐质]|高音質|高音质|純享版?|纯享版?|粵語版?|粤语版?|國語版?|アニメ|가사|主題曲|主题曲|(?:中文|英文|日文)?翻唱(?:歌曲)?|(?:中英|中日|英文)?(?:翻譯|翻译))\s*$/i;
+const TRAILING_NOISE_RE = /[\s\-–—:,.~/&]*(?:\b(?:official|music\s*video|lyrics?\s*videos?|lyrics?|pinyin(?:\s*lyrics)?|jyutping|cantonese|mandarin|english|translation|cover|m\/?v|p\/?v|hd|4k|hq|flac|full\s*version|audio|video|visualizer|animation|performance|dance|anime|collaboration|topic)\b|官方|首播|完整版?|單曲|(?:HD|高清)版|高畫質|高清(?:音[質质])?|抖音版|\b\d{3}k\b|\bKTV\b|中英文?字幕|[經经]典情歌|動態歌詞|动态歌词|歌詞版?|歌词版?|字幕|拼音|無損音[樂质質]|无损音[乐质]|高音質|高音质|純享版?|纯享版?|粵語版?|粤语版?|國語版?|アニメ|가사|主題曲|主题曲|(?:中文|英文|日文)?翻唱(?:歌曲)?|(?:中英|中日|英文)?(?:翻譯|翻译))\s*$/i;
 // "完整版——周传雄《...》", "... -華納official HQ官方版MV"
 const LEADING_NOISE_RE = /^\s*(?:(?:完整版|官方|首播|新歌|抖音|MV|主題[一二三四五])\s*[-–—:|]+\s*)+/i;
 const LABEL_TAIL_RE = /\s*[-–—]\s*[^\s|《》〈〉【】「」『』"'()[\]]{0,6}official\s.*$/i;
-const PERFORMED_BY_RE = /\s+(?:(?:performed|cover(?:ed)?|sung)\s+by\s+|(?:歌|踊|弾)ってみた).*$/i;
+const PERFORMED_BY_RE = /\s+(?:(?:performed|cover(?:ed)?|sung)\s+by\s+|(?:歌|踊|弾)ってみた|in\s+the\s+live\s+lounge).*$/i;
 // "Song - Remastered 2011", "Song - Live at Wembley": a version note, not a second name
 const VERSION_SUFFIX_RE = /\s+[-–—]\s+(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?(?:\s+version)?|live(?:\s+(?:at|in|from|on)\b.*)?|radio\s+edit|single\s+version|album\s+version|acoustic(?:\s+version)?|from\s+["“].*)\s*$/i;
 
@@ -59,6 +59,7 @@ function unifySymbols(text) {
     .replace(/＜/g, '〈').replace(/＞/g, '〉').replace(/＆/g, '&').replace(/：/g, ':')
     .replace(/[“”＂]/g, '"').replace(/[‘’＇]/g, "'")
     .replace(/[｜│┃¦∣丨]/g, '|').replace(/〖/g, '【').replace(/〗/g, '】').replace(/《\s*#/g, '《').replace(/／/g, ' / ').replace(/－/g, '-')
+    .replace(/(?<=[\p{L}\p{N}]\s*)[♪♫♬♩](?=\s*[\p{L}\p{N}])/gu, ' | ')
     .replace(/[\p{Extended_Pictographic}♪♫♬♩★☆❤]/gu, ' ')
     .replace(/(?<=\S)\s{3,}(?=\S)/g, ' | ') // a wide gap separates names: "王菲   容易受傷的女人"
     .replace(/\sl\s|\sI\s{2,}|\s{2,}I\s|\sI\s(?=(?:19|20)\d\d)/g, ' | ') // "l" / "I" typed as a vertical bar
