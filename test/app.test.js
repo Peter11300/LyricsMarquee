@@ -61,6 +61,7 @@ const EVENTS = {
   'nothing playing': ({ app }) => app._handleDetectedTrack(null),
   'hide / show': ({ app }) => app._toggleVisible(),
   'manual search': ({ app }) => { app._startManualSearch('M', '歌手'); },
+  'cancel manual search': ({ app }) => app._clearManualOverride(),
   'oldest lookup answers': ({ pending }) => { const p = pending.shift(); if (p) p.resolve(lyricsFor(p.track)); },
   'oldest lookup fails': ({ pending }) => { const p = pending.shift(); if (p) p.reject(new Error('HTTP 500')); }
 };
@@ -114,7 +115,7 @@ async function explore(depth, { events = Object.keys(EVENTS) } = {}) {
 }
 
 test('invariant: in every order of 4 events, status, lyrics and visibility match what is playing', async () => {
-  assert.equal(await explore(4), 8 ** 4);
+  assert.equal(await explore(4), 9 ** 4);
 });
 
 test('a lookup that could not reach the sources is repeated by itself while the song is still playing', async (t) => {
@@ -157,4 +158,51 @@ test('the timing of a song that was just adjusted is the last one to be forgotte
   app.currentTrack = song('最愛的歌');
   assert.equal(app._getCurrentTrackManualOffset(), 1);
   assert.equal(Object.keys(app.trackOffsets).length, 500);
+});
+
+test('a length that was wrong at first is corrected, but a live stream that keeps growing does not restart the lookup forever', async () => {
+  const ctx = makeApp();
+  const { app, pending } = ctx;
+  const answer = async () => { const p = pending.shift(); p.resolve({ ...lyricsFor(p.track), duration: p.track.duration }); await settle(); };
+  app._handleDetectedTrack(song('A', 30)); // the length of the previous song
+  await answer();
+  app._handleDetectedTrack(song('A', 240));
+  assert.equal(pending.length, 1, 'looked up again with the right length');
+  await answer();
+  let lookups = 0;
+  for (let length = 260; length < 2000; length += 20) {
+    app._handleDetectedTrack(song('A', length));
+    while (pending.length) { lookups++; await answer(); }
+  }
+  assert.ok(lookups <= 2, `${lookups} lookups`);
+  app.cleanupTimers();
+});
+
+test('"not found" is announced once, not again for every automatic retry', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { app, pending } = makeApp();
+  let notices = 0;
+  const start = app._startNotFoundNotice.bind(app);
+  app._startNotFoundNotice = () => { notices++; start(); };
+  app._handleDetectedTrack(song('A'));
+  for (const wait of [20_000, 60_000, 180_000, 600_000]) {
+    const p = pending.shift();
+    if (p) p.reject(new LyricsUnavailableError());
+    await settle();
+    t.mock.timers.tick(wait + 1000);
+    await settle();
+  }
+  assert.equal(notices, 1);
+});
+
+test('looking a song up by hand also works for a video that was skipped as not being music', async () => {
+  const { app, pending } = makeApp();
+  const long = { ...song('A', 3000) };
+  app._handleDetectedTrack(long);
+  assert.equal(app.skippedReason, 'nonMusic');
+  app._refetchCurrentLyrics(true);
+  app._handleDetectedTrack(long);
+  assert.equal(pending.filter((p) => !p.signal.aborted).length, 1, 'the next poll must not cancel it');
+  app._handleDetectedTrack(song('B', 3000));
+  assert.equal(app.skippedReason, 'nonMusic', 'only for that video');
 });

@@ -14,7 +14,9 @@ const { sanitizeAppearance } = require('../src/shared/appearance');
 const { isNewerVersion } = require('../src/main/updateService');
 
 const SINGERS = ['陳粒', '老王樂隊', '周杰倫', '拍謝少年', '米津玄師', 'Hello Nico', 'deca joins', 'YOASOBI', 'IU', 'Taylor Swift', '9m88'];
-const SONGS = ['Stay With Me', '果實', '花', '安九', '群青', '那些失眠的夜', '望時間會留', 'Shape of You', 'Love Story', 'above the time', 'FOCUS'];
+// The second line: real songs whose names contain the very words we remove as noise
+const SONGS = ['Just Dance', 'Lost in Translation', 'The Last Performance', 'I Knew I Loved You', 'Live Forever', 'Video Games', 'Piano Man', 'Break My Cover',
+  'Stay With Me', '果實', '花', '安九', '群青', '那些失眠的夜', '望時間會留', 'Shape of You', 'Love Story', 'above the time', 'FOCUS'];
 const LABELS = ['黑市音樂', '華研國際', 'HYBE LABELS', 'JYP Entertainment', 'THE FIRST TAKE', 'CST Music Channel'];
 const WORKS = ['《棋魂》片尾曲', '(電影《太空潛航者》主題曲)', 'TVアニメ『ブルーロック』主題歌', '【三立八點檔『炮仔聲』片頭曲】'];
 const NOISE = ['', ' Official Music Video', ' (Official Music Video)', '【動態歌詞Lyrics】', '【高音質 動態歌詞 Lyrics】', ' [Official MV]', ' 官方MV', ' M/V', '（官方完整版）', ' #翻唱 #新歌', ' 🎵', ' - YouTube'];
@@ -50,6 +52,16 @@ test('property: a singer and a song written in any known way are read back', () 
     assert.equal(stripNoise(stripNoise(title)), stripNoise(title), `cleaning "${title}" twice gives something else`);
   }, 3000);
   assert.equal(seen.size, WRITTEN.length);
+});
+
+test('property: what a music player or the user typed is taken literally', () => {
+  forAll((r) => {
+    const [singer, song] = [r.pick(SINGERS), r.pick([...SONGS, '#SELFIE', 'Clean', 'Cover Me', 'Lyrics', 'Audio', '(Everything I Do) I Do It For You', 'Lost - In Space', 'HD'])];
+    const read = parseTrackMetadata(song, singer, { trustArtist: true });
+    const names = [read, ...read.alternates].map((x) => x.title);
+    assert.ok(names.includes(song), `"${song}" became ${names.join(' / ')}`);
+    assert.equal(read.artist, singer);
+  });
 });
 
 test('property: any text at all is read quickly and without failing', () => {
@@ -172,6 +184,14 @@ test('titles that name the song first, or the singer after it, are read the righ
     ['【纯享版】张碧晨侯明昊全新演绎《甲乙丙丁(你我怎么两清)》 把爱情里的拉扯唱到极致！#天赐的声音7', '浙江卫视音乐频道', '张碧晨侯明昊', '甲乙丙丁'],
     ['[60fps] 張韶涵 Angela Zhang - 昔漣 Ripples of Past Reverie [Official Music Video] 官方完整版MV（《崩壞：星穹鐵道》中文單曲）', 'Mainland China CPOP MV 2', '張韶涵', '昔漣'],
     ['HOW THE WORLD GOES (Official MV) | A Message to the World', 'Supa Fantastic', 'Supa Fantastic', 'HOW THE WORLD GOES'],
+    ['The Chainsmokers - #SELFIE (Official Music Video)', 'TheChainsmokersVEVO', 'The Chainsmokers', 'SELFIE'],
+    ["David Bowie - Let's Dance (Official Video)", 'David Bowie', 'David Bowie', "Let's Dance"],
+    ["Bryan Adams - (Everything I Do) I Do It For You", 'BryanAdamsVEVO', 'Bryan Adams', 'I Do It For You'],
+    ['Things I Wish I Knew', 'Some Singer - Topic', 'Some Singer', 'Things I Wish I Knew'],
+    ['纯享：康姆士《你要如何我们就如何》独特口音唱出专属浪漫 | 乐队的夏天2 | iQiyi综艺精选', 'iQIYI 潮综艺', '康姆士', '你要如何我们就如何'],
+    ['【影視劇ost】劉宇寧 | 折月亮《折月亮》影視劇主題曲 When I Meet The Moon OST #林一 #盧昱曉', '剧好听', '劉宇寧', '折月亮'],
+    ['于冬然 - 座位『你身邊的那位代替了我的座位，他的手捧著玫瑰承諾餘生都奉陪。』【動態歌詞 | Pinyin Lyrics】【PENGUIN MUSIC】', 'Pen Q Music', '于冬然', '座位'],
+    ['Lyra·雲音 翻唱 超好聽 | 《再回首》 | 女聲版1 |  原唱:姜育恆 |再回首,我心依舊', '好聽歌曲(Good songs)', 'Lyra·雲音', '再回首'],
     ['[Ado]  "Bad Apple!!" Cover ', 'Ado Fan', 'Ado', 'Bad Apple!!'],
     ['Santé - ?te 壞特｜Official Lyric Video', 'ChynaHouse', 'Santé', '壞特']
   ];
@@ -179,6 +199,19 @@ test('titles that name the song first, or the singer after it, are read the righ
     .filter(({ got, artist, song }) => got.artist !== artist || got.title !== song)
     .map(({ title, got, artist, song }) => `${title} → ${got.artist} / ${got.title}，應為 ${artist} / ${song}`);
   assert.deepEqual(wrong, []);
+});
+
+test('a record with singer and song swapped does not win over the correct ones', async () => {
+  const svc = new LyricsService();
+  const lrc = '[00:01.00]a\n[00:02.00]b';
+  const swapped = { trackName: 'OneRepublic', artistName: 'If I Lose Myself', duration: 242, syncedLyrics: lrc };
+  const correct = { trackName: 'If I Lose Myself', artistName: 'OneRepublic', duration: 242, syncedLyrics: lrc };
+  svc._fetchJson = async (url) => (url.includes('/get?') ? swapped : [swapped, correct, correct, correct]);
+  svc._fetchFallbackJson = async () => ({});
+  const title = 'If I Lose Myself - OneRepublic (Lyrics) 🎵';
+  const found = await svc.fetchLyrics({ ...parseTrackMetadata(title, 'Pillow'), rawTitle: title, rawArtist: 'Pillow', duration: 242 });
+  assert.equal(found.trackName, 'If I Lose Myself');
+  assert.deepEqual(found.reading, { artist: 'OneRepublic', title: 'If I Lose Myself' });
 });
 
 test('of several singers with the same song name and length, the one most records agree on is used', async () => {
@@ -210,6 +243,7 @@ test('what was found corrects the names on the badge, but a cover keeps its own 
   // Records can be as messy as titles
   assert.equal(await look('RADWIMPS - KANATAHALUKA [Official Music Video]', 'RADWIMPS', { trackName: 'RADWIMPS - KANATAHALUKA [Official Music Video]', artistName: 'RADWIMPS', duration: 397 }), null);
   assert.deepEqual(await look('伍佰   浪人情歌 無損音樂FLAC 歌詞LYRICS 純享', 'MusicDelta', { trackName: '伍佰 - 浪人情歌', artistName: '伍佰 - 浪人情歌', duration: 269 }), null);
+  assert.deepEqual(await look('always be my always - Kimberley Chen 陳芳語 ｜official music video', 'Kimberley Chen', { trackName: 'always be my always - Chinese', artistName: 'Kimberley Chen', duration: 262 }), { artist: 'Kimberley Chen', title: 'always be my always' });
   // Several singers: naming one of them is right, and the other order is still recognised
   assert.deepEqual(await look("LISA / 和你在一起 When I'm With You (feat. 泰拉 Tyla) (中字MV)", '台灣索尼音樂 Sony Music Taiwan', { trackName: "When I'm With You", artistName: 'LISA Tyla', duration: 173 }), { artist: 'LISA', title: "When I'm With You" });
   assert.equal(await look('Bii畢書盡 & 徐暐翔Vash Hsu《想要保護的 As Long As》Official Music Video', '台灣索尼音樂', { trackName: '想要保護的', artistName: '畢書盡 徐暐翔', duration: 256 }), null);

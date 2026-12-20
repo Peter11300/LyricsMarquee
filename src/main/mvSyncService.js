@@ -554,7 +554,8 @@ try {
       }
     }
 
-    if (results.length === 0) return null;
+    // There is always something to find, so an empty list means the page is built differently now
+    if (results.length === 0) throw new Error('YouTube results page not understood');
 
     // Score by BOTH title similarity AND duration closeness so same-duration songs by the same artist never collide!
     const scored = results

@@ -310,7 +310,7 @@
 
     if (useTicker) {
       const text = buildTickerText(state);
-      const sig = `${text}::${settings.fontSize}`;
+      const sig = `${text}::${settings.fontSize}::${settings.appearance.weight}::${settings.appearance.fontFamily}`; // all that decides the width
       if (sig !== lastTickerSignature) {
         lastTickerSignature = sig;
         els.tickerCopyA.textContent = text;
@@ -398,7 +398,7 @@
     if (!appState || !appState.track || !appState.track.isPlaying) return false;
     if (shouldUseTickerMode(appState)) return true;
     if (shouldUseMultiLineMode(appState)) return multiLineModeKind === 'plain';
-    return syncedOverflowDist > 4 && syncedLineScrollOffset < syncedOverflowDist;
+    return appState.lyricsStatus === 'synced' && syncedOverflowDist > 4 && syncedLineScrollOffset < syncedOverflowDist;
   }
 
   // The equalizer icon moves 8 times a second from here. As an endless CSS animation it redrew the window on every

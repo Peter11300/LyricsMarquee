@@ -23,6 +23,12 @@ async function fetchProviderJson(url, { headers = {}, signal } = {}) {
 }
 
 const query = (params) => new URLSearchParams(params).toString();
+/** Both services refuse with HTTP 200 and an error code in the body. */
+function checkCode(data, okCode) {
+  if (data && data.code !== undefined && data.code !== okCode) throw new Error(`Refused with code ${data.code}`);
+  return data;
+}
+
 const text = (value) => (typeof value === 'string' ? value : '');
 
 /**
@@ -35,10 +41,10 @@ const PROVIDERS = [
   {
     name: 'netease',
     async search(keyword, getJson) {
-      const data = await getJson(
+      const data = checkCode(await getJson(
         `https://music.163.com/api/search/get?${query({ s: keyword, type: '1', limit: '8' })}`,
         { Referer: 'https://music.163.com/' }
-      );
+      ), 200);
       const songs = Array.isArray(data?.result?.songs) ? data.result.songs : [];
       return songs.filter((song) => song && song.id).map((song) => ({
         id: String(song.id),
@@ -58,10 +64,10 @@ const PROVIDERS = [
   {
     name: 'qq',
     async search(keyword, getJson) {
-      const data = await getJson(
+      const data = checkCode(await getJson(
         `https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?${query({ format: 'json', key: keyword })}`,
         { Referer: 'https://y.qq.com/' }
-      );
+      ), 0);
       const items = Array.isArray(data?.data?.song?.itemlist) ? data.data.song.itemlist : [];
       // This endpoint returns no duration; the caller checks the lyric length against the track instead.
       return items.filter((item) => item && item.mid).map((item) => ({

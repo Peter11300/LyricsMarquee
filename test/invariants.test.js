@@ -218,3 +218,34 @@ test('the lyrics bar has no endless CSS animation', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'styles.css'), 'utf8');
   assert.doesNotMatch(css, /animation[^;]*infinite/);
 });
+
+test('second-best lyrics are shown but not remembered while a source is down', async () => {
+  const cases = {
+    'instrumental from /get, search down': [(url) => (url.includes('/get?') ? { trackName: '果實', artistName: '陳粒', duration: 262, instrumental: true } : networkDown()), networkDown],
+    'only a live version of another length': [networkDown, (url) => (url.includes('/search/get')
+      ? { code: 200, result: { songs: [{ id: 1, name: '果实 (Live)', artists: [{ name: '陈粒' }], duration: 320000 }] } }
+      : { lrc: { lyric: LRC } })],
+    'NetEase refuses with HTTP 200': [(url) => (url.includes('/get?') ? null : [PLAIN_RECORD]), (url) => (url.includes('163.com') ? { code: -460 } : {})]
+  };
+  for (const [label, [lrclib, other]] of Object.entries(cases)) {
+    const svc = new LyricsService();
+    svc._fetchJson = async (url) => lrclib(url);
+    svc._fetchFallbackJson = async (url) => other(url);
+    assert.ok(await svc.fetchLyrics(SONG), label);
+    svc._fetchJson = async (url) => (url.includes('/get?') ? null : [SYNCED_RECORD]);
+    svc._fetchFallbackJson = async () => ({});
+    const later = await svc.fetchLyrics(SONG);
+    assert.equal(later.duration, 262, label);
+    assert.equal(later.hasSynced, true, label);
+  }
+});
+
+test('a YouTube page without any video in it is a failure, not "this video needs no sync"', async () => {
+  const realFetch = global.fetch;
+  global.fetch = async () => ({ ok: true, text: async () => '<script>var ytInitialData = {"contents":{"somethingNew":[]}};</script>' });
+  try {
+    await assert.rejects(new MvSyncService().findYouTubeVideo('T', 'A', 260));
+  } finally {
+    global.fetch = realFetch;
+  }
+});

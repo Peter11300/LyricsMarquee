@@ -35,6 +35,7 @@ if (!gotLock) {
 const ENGINE_AUTO_INSTALL_MAX_TRIES = 3;
 const UPDATE_SNOOZE_MS = 3 * 24 * 60 * 60 * 1000; // "Later" on the update dialog: ask again after three days
 const LOOKUP_RETRY_MS = [20_000, 60_000, 180_000]; // a lyrics source was down: ask again after this long
+const MAX_LENGTH_CORRECTIONS = 2; // per song: the "length" of a live stream never stops growing
 const SAME_LENGTH_SEC = 12; // lyrics found without knowing the length are kept when they differ by no more
 const NOT_FOUND_NOTICE_MS = 4000; // how long "lyrics not found" stays up before the bar hides itself
 
@@ -116,7 +117,9 @@ class LyricsMarqueeApp {
     this.notFoundNoticeTimer = null;
     this.lookupRetryTimer = null;
     this.lookupRetries = 0;
-    this.lookupLackedLength = false; // the running / last lookup did not know how long the song is
+    this.lookupLength = null; // length of the song the running / last lookup was made with
+    this.lengthCorrections = 0;
+    this.forcedKey = null; // video the user looked up by hand although it was skipped as not being music
     this.currentTrackKey = '';
     this.lyricsStatus = 'idle'; // 'idle' | 'searching' | 'synced' | 'plain' | 'instrumental' | 'notFound'
     this.lyricsData = null;
@@ -1178,6 +1181,7 @@ class LyricsMarqueeApp {
   async _resolveMvSync(track, lyricsData, bypassCache = false) {
     this._cancelMvSync();
     if (!this.settings.autoMvSync || this.manualTrack) return;
+    if (lyricsData.fromYouTubeCC) return; // the video's own captions are already on its timeline
     if (!this.mvSyncService.shouldAnalyze(track, lyricsData)) return;
 
     const controller = new AbortController();
@@ -1509,8 +1513,11 @@ class LyricsMarqueeApp {
     if (this.currentTrack) {
       this._handleDetectedTrack(this.currentTrack);
     } else {
+      this._stopLookup();
+      this._cancelMvSync();
       this.lyricsStatus = 'idle';
       this.lyricsData = null;
+      this._updateVisibility();
       this._rebuildTrayMenu();
       this._broadcastState();
     }
@@ -1595,7 +1602,8 @@ class LyricsMarqueeApp {
     }
 
     // 2. Non-music / long video heuristic filter (saves LRCLIB quota & avoids blocking subtitles)
-    if (this.settings.filterNonMusic) {
+    if (newKey !== this.forcedKey) this.forcedKey = null;
+    if (this.settings.filterNonMusic && !this.forcedKey) {
       const check = isLikelyNonMusic(
         track.rawTitle || track.title,
         track.rawArtist || track.artist,
@@ -1637,13 +1645,16 @@ class LyricsMarqueeApp {
     if (trackChanged) {
       this.currentTrackKey = newKey;
       this.lookupRetries = 0;
+      this.lengthCorrections = 0;
       this._loadLyricsForTrack(track, false);
-    } else if (this.lookupLackedLength && track.duration) {
-      // Browsers often report the length a moment after the title. It decides which recording fits and whether the
+    } else if (track.duration && this.lengthCorrections < MAX_LENGTH_CORRECTIONS
+      && (!this.lookupLength || Math.abs(this.lookupLength - track.duration) > SAME_LENGTH_SEC)) {
+      this.lengthCorrections++;
+      // Browsers may report the length a moment after the title, or that of the previous video first. It decides which recording fits and whether the
       // video needs MV sync, so what was found without it is checked now.
       const found = this.lyricsStatus === 'synced' && this.lyricsData;
       if (found && found.duration && Math.abs(found.duration - track.duration) <= SAME_LENGTH_SEC) {
-        this.lookupLackedLength = false;
+        this.lookupLength = track.duration;
         this._resolveMvSync(track, found);
         this._broadcastState();
       } else {
@@ -1662,6 +1673,7 @@ class LyricsMarqueeApp {
     // Allow user to force-fetch even if a track was auto-skipped as non-music
     this.skippedReason = null;
     this.currentTrackKey = this._trackIdentityKey(track);
+    if (!this.manualTrack) this.forcedKey = this.currentTrackKey;
     await this._loadLyricsForTrack(track, bypassCache);
   }
 
@@ -1691,7 +1703,7 @@ class LyricsMarqueeApp {
     this._cancelMvSync();
     const controller = new AbortController();
     this.activeFetchController = controller;
-    this.lookupLackedLength = !track.duration;
+    this.lookupLength = track.duration || null;
 
     this.lyricsStatus = 'searching';
     this.lyricsData = null;
@@ -1741,13 +1753,13 @@ class LyricsMarqueeApp {
     }
     this.activeFetchController = null;
 
-    if (this.lyricsStatus === 'notFound') this._startNotFoundNotice();
+    if (this.lyricsStatus === 'notFound' && this.lookupRetries === 0) this._startNotFoundNotice(); // not again for every retry
     this._updateVisibility();
     this._rebuildTrayMenu();
     this._broadcastState();
 
-    // Launch non-blocking MV auto-sync (skip if lyrics already came directly from YouTube CC!)
-    if (this.lyricsStatus === 'synced' && this.lyricsData && !this.lyricsData.fromYouTubeCC && !this.manualTrack) {
+    // Launch non-blocking MV auto-sync
+    if (this.lyricsStatus === 'synced' && this.lyricsData && !this.manualTrack) {
       this._resolveMvSync(track, this.lyricsData, bypassCache);
     }
   }

@@ -5,7 +5,7 @@
  * titles into clean (artist, title) candidates for accurate lyrics lookup.
  */
 
-const { NOISE_WORD_RE, THEME_RE, stripTrailingNoise, cleanTitle, collapseSpaces, stripNoise, stripPlatformSuffix } = require('./titleCleaner');
+const { NOISE_WORD_RE, THEME_RE, stripTrailingNoise, cleanPlayerTitle, cleanTitle, collapseSpaces, stripNoise, stripPlatformSuffix } = require('./titleCleaner');
 
 // "with" only in brackets: "Stay With Me" is a song name
 const FEAT_RE = /\s*[(\[]\s*with\s+[^)\]]+[)\]]|\s+w[./]\s+.*$|\s*[(\[]?\s*\b(?:(?:feat|ft)\.\s*|(?:feat|ft|featuring)\s+)[^)\]]+[)\]]?/gi;
@@ -14,7 +14,7 @@ const FEAT_RE = /\s*[(\[]\s*with\s+[^)\]]+[)\]]|\s+w[./]\s+.*$|\s*[(\[]?\s*\b(?:
 const CHANNEL_NOISE_RE = /(?:records?|music|vevo|official|channel|entertainment|tv|studio|labels?|lyrics?|smtown|1thek|jyp|first take|sessions?|network|anime|movies?|vibes?|唱片|音樂|音乐|娛樂|娱乐|官方|頻道|频道|歌詞|歌词|華研|チャンネル|公式)/i;
 
 // "| ..." parts that describe the video instead of naming the artist or the song
-const NOISE_SEGMENT_RE = /\b(?:live|sessions?|first take|singer|lyrics?|songs?|official|subs?|vocal|version|classic|tribute|cover|ost|mango\s*tv)\b|大團誕生|翻唱|愛奇藝|爱奇艺|[經经]典情歌|台劇|公視|公视|華語|华语|歌詞|歌词|女声|女聲|男声/i;
+const NOISE_SEGMENT_RE = /\b(?:live\s+(?:at|in|from|ver|video)|20\d\d\s+live|sessions?|first take|singer|lyrics?|(?:chinese|mandarin|theme)\s+songs?|official|subs?|vocal|version|classic|tribute|cover\s+by|ost|mango\s*tv)\b|大團誕生|翻唱|愛奇藝|爱奇艺|[經经]典情歌|台劇|公視|公视|華語|华语|歌詞|歌词|女声|女聲|男声/i;
 
 // Parentheses that hold a version note, so their content is never another name of the song
 const VERSION_NOTE_RE = /feat|ft\.|prod|from|ver|版|live|cover|remix|reloaded|mix|ost|part|\d{4}|^[國国粵粤台]$/i;
@@ -152,8 +152,8 @@ function splitArtistTitle(text) {
   // "蘇宥蓉-心若下車": without spaces only when a CJK name touches the dash, so "Jay-Z" stays whole
   const m = spaced || text.match(/^([^-–—]*[\u3400-\u9fff\u3040-\u30ff])[-–—]([^-–—]{2,})$/) || text.match(/^([^-–—]{2,})[-–—]([\u3400-\u9fff\u3040-\u30ff][^-–—]*)$/);
   if (!m) return null;
-  const left = stripTrailingNoise(m[1].replace(/^(?:\s*(?:【[^【】]*】|\[[^\[\]]*\]))+(?=\s*\S)/, ''));
-  const right = collapseSpaces(m[2]);
+  const left = stripTrailingNoise(m[1].replace(/^(?:\s*(?:【[^【】]*】|\[[^\[\]]*\]))+(?=\s*\S)/, '').replace(/\s+cover$/i, ''));
+  const right = collapseSpaces(m[2].replace(/(?<=\S)\s*(?:『[^『』]{10,}』|「[^「」]{10,}」).*$/, '')); // a quoted line of the lyrics
   return left && right ? { artist: left, title: right } : null;
 }
 
@@ -231,12 +231,10 @@ function isSongFirst(rawTitle) {
  * Possible readings of a cleaned title as { artist, title }, most likely first.
  * Every reading is only a search suggestion: the lyrics lookup verifies it against the title before using it.
  */
-function readTitle(cleaned, channel, { trustArtist, songFirst, songEnds }) {
+function readTitle(cleaned, channel, { songFirst, songEnds }) {
   const readings = [];
   const add = (artist, title) => { if (title) readings.push({ artist: artist || '', title }); };
   const singer = channel && !CHANNEL_NOISE_RE.test(channel) ? channel : '';
-
-  if (trustArtist) add(channel, cleaned.replace(/\s*\|.*$/, ''));
 
   const all = cleaned.split('|').map(collapseSpaces).filter(Boolean);
   const isStrong = (seg) => Boolean((findMarkedSong(seg) || {}).strong);
@@ -332,6 +330,11 @@ function readTitle(cleaned, channel, { trustArtist, songFirst, songEnds }) {
   return readings;
 }
 
+/** "Break My Cover" is a song, "(Cover by ...)", "『...』 Cover" and 翻唱 are not part of one. */
+function isCoverTitle(rawTitle) {
+  return /翻唱|歌ってみた|[女男][声聲]版|\bcover(?:ed)?\s*(?:by\b|[:：])|[(（[【][^)）\]】]*\bcover\b|["”'’」』》)\]】\u3040-\u9fff]\s*cover\b/i.test(String(rawTitle || ''));
+}
+
 // Covers usually name the original singer, whose lyrics are the ones that exist
 const ORIGINAL_SINGER_RES = [
   /(?:原唱|original\s+(?:singer|artist)|originally\s+by|tribute\s+to)\s*[:：]?\s*([^()（）\[\]【】|｜#,，]{2,40})/i,
@@ -357,11 +360,18 @@ const MAX_CANDIDATES = 10;
 function parseTrackMetadata(rawTitle, rawArtist = '', { trustArtist = false } = {}) {
   const channel = collapseSpaces(String(rawArtist || '').replace(/\s*-\s*Topic$/i, ''));
   const isTopic = /-\s*Topic$/i.test(String(rawArtist || ''));
+  if ((trustArtist || isTopic) && channel) {
+    const names = nameVariants(cleanPlayerTitle(rawTitle));
+    const singers = artistVariants(channel);
+    const literal = collapseSpaces(stripPlatformSuffix(rawTitle));
+    const pairs = [...singers.slice(0, 2).flatMap((artist) => names.slice(0, 3).map((title) => ({ artist, title }))), { artist: singers[0], title: literal }, { artist: channel, title: names[0] }];
+    return { title: names[0], artist: singers[0], alternates: pairs.filter((x, n) => pairs.findIndex((y) => y.artist === x.artist && y.title === x.title) === n) };
+  }
   let cleaned = cleanTitle(rawTitle) || collapseSpaces(stripPlatformSuffix(rawTitle));
   // Lyrics channels sign their titles: "楊丞琳 - 雨愛 歌詞 lyrics SMDlyrics"
   const signature = [channel, channel.replace(/\s+/g, '')].find((name) => name && cleaned.endsWith(` ${name}`));
   if (signature && CHANNEL_NOISE_RE.test(channel)) cleaned = stripTrailingNoise(cleaned.slice(0, -signature.length)).replace(/[\s/|]+$/, '');
-  const readings = readTitle(cleaned, channel, { trustArtist: (trustArtist || isTopic) && Boolean(channel), songFirst: isSongFirst(rawTitle), songEnds: /^[^|｜]*[(（][^()（）]*\b(?:official|mv|video|lyrics?)\b[^()（）]*[)）]\s*[|｜]/i.test(rawTitle) });
+  const readings = readTitle(cleaned, channel, { songFirst: isSongFirst(rawTitle), songEnds: /^[^|｜]*[(（][^()（）]*\b(?:official|mv|video|lyrics?)\b[^()（）]*[)）]\s*[|｜]/i.test(rawTitle) });
 
   const candidates = [];
   const push = (artist, title) => {
@@ -374,9 +384,10 @@ function parseTrackMetadata(rawTitle, rawArtist = '', { trustArtist = false } = 
   // Best names of every reading first, then the other-language names
   const original = findOriginalSinger(rawTitle);
   // A cover whose uploader also signs the title: "周传雄《寂寞沙洲冷》空灵女声版 #柯唯Chole" by "Chole (柯唯)"
-  const isCover = /翻唱|[女男][声聲]版|\bcover\b/i.test(rawTitle);
-  const coverSinger = isCover && channel && !CHANNEL_NOISE_RE.test(channel)
-    ? artistVariants(channel).find((name) => name.length >= 2 && String(rawTitle).includes(name)) : '';
+  const isCover = isCoverTitle(rawTitle);
+  const coverBy = (String(rawTitle || '').match(/^([^\s\-–—|｜《]{2,20})\s*翻唱/) || [])[1]; // "Lyra·雲音 翻唱 | 《再回首》"
+  const coverSinger = coverBy || (isCover && channel && !CHANNEL_NOISE_RE.test(channel)
+    ? artistVariants(channel).find((name) => name.length >= 2 && String(rawTitle).includes(name)) : '');
   if (coverSinger && expanded[0]) push(coverSinger, expanded[0].titles[0] || '');
   expanded.forEach((e, i) => {
     push(e.artists[0] || '', e.titles[0] || '');
@@ -412,6 +423,7 @@ module.exports = {
   VERSION_NOTE_RE,
   extractPrimaryLanguagePart,
   splitBilingualParts,
+  isCoverTitle,
   isLabelChannel: (name) => CHANNEL_NOISE_RE.test(name || ''),
   isLikelyNonMusic,
   isMusicPlayer,

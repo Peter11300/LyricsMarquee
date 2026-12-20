@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { nameVariants, artistVariants, stripNoise, isLabelChannel } = require('./trackParser');
+const { nameVariants, artistVariants, stripNoise, isCoverTitle, isLabelChannel } = require('./trackParser');
 const { PROVIDERS, fetchProviderJson, stripCreditLines } = require('./lyricsProviders');
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
@@ -144,7 +144,6 @@ function isInContext(names, context) {
 
 const SAME_RECORDING_SEC = 4;
 const COVER_TOLERANCE_SEC = 12; // a cover keeps the song but rarely the exact length
-const COVER_RE = /歌ってみた|cover|翻唱|[女男][声聲]版/i;
 const OTHER_VERSION_RE = /live|remix|instrumental|karaoke|伴奏|现场|現場|纯音乐|純音樂|dj\s|sped\s*up|slowed|acoustic/i;
 
 /**
@@ -183,7 +182,7 @@ function scoreCandidate(candidate, query) {
     else if (effectiveArtist || context) {
       // Another singer: only the same, distinctive title with the same length (or an unknown one)
       const titleIsASinger = pairs.some((p) => p.artist && matchArtistSimilarity(p.artist, pair.title) >= 0.9);
-      const sameLength = durationDiff === null ? !(query.duration > 0) : durationDiff <= (COVER_RE.test(context) ? COVER_TOLERANCE_SEC : SAME_RECORDING_SEC);
+      const sameLength = durationDiff === null ? !(query.duration > 0) : durationDiff <= (query.isCover ? COVER_TOLERANCE_SEC : SAME_RECORDING_SEC);
       if (titleSim < 0.95 || normalizeForCompare(pair.title).length < 4 || titleIsASinger || !sameLength) score = -50;
       else score -= 15;
     }
@@ -225,7 +224,7 @@ function correctReading(record, query, convert) {
   // Some records are copied from a video title themselves: "RADWIMPS - KANATAHALUKA [Official Music Video]"
   const found = stripNoise(record.trackName) || record.trackName;
   const song = found.includes(' - ') && isInContext([found.split(' - ')[0]], normalizeForCompare(record.artistName)) ? found.slice(found.indexOf(' - ') + 3) : found;
-  const titleFits = (title) => Math.max(matchTextSimilarity(song, title), matchTextSimilarity(record.trackName, title)) >= 0.9;
+  const titleFits = (title) => Math.max(matchTextSimilarity(song, title), matchTextSimilarity(record.trackName, title), matchTextSimilarity(song.split(/\s+-\s+/)[0], title)) >= 0.9;
   const allSingers = normalizeForCompare(record.artistName);
   const singerFits = (artist) => matchArtistSimilarity(record.artistName, artist) >= 0.9 || isInContext(artistVariants(artist || ''), allSingers);
   const sameSinger = singerFits(query.artist);
@@ -234,12 +233,13 @@ function correctReading(record, query, convert) {
   // Another singer but the right song is a cover, unless the "singer" is only the label that uploaded it
   const uploader = normalizeForCompare(query.artist) === normalizeForCompare(query.uploader) && isLabelChannel(query.uploader);
   const namedInTitle = isInContext(artistVariants(record.artistName), query.context);
-  if (titleFits(query.title) && query.artist && !uploader && (COVER_RE.test(query.context) || !namedInTitle)) return null;
+  if (titleFits(query.title) && query.artist && !uploader && (query.isCover || !namedInTitle)) return null;
 
   // As written in the video title when one of the other readings fits, otherwise as the database writes it
   const right = (query.alternates || []).find((pair) => pair.artist && titleFits(pair.title) && singerFits(pair.artist));
   if (right) return { artist: right.artist, title: right.title };
-  if (!sameSinger && !namedInTitle) return null;
+  // "《動畫名》 AIZO 中文翻唱 Cover by 計畫通行": the uploader sings, the record knows which words are the song
+  if (!sameSinger && !namedInTitle) return query.isCover && query.artist && isInContext([song], query.context) ? { artist: query.artist, title: convert(song) } : null;
   const names = nameVariants(song);
   const written = names.find((name) => isInContext([name], query.context)) || names[0];
   return {
@@ -454,6 +454,7 @@ class LyricsService {
       // (a manual search is the user's own words: typing only the song name must accept any singer)
       context: track.rawTitle && !track.isManual ? normalizeForCompare(`${track.rawTitle} ${track.rawArtist || ''}`) : '',
       searchText: track.rawTitle ? stripNoise(track.rawTitle).slice(0, 60) : '',
+      isCover: isCoverTitle(track.rawTitle),
       uploader: track.isManual ? '' : track.rawArtist || ''
     };
     const present = (record) => ({ ...formatLyricsResult(record, convertTraditional), reading: correctReading(record, primaryQuery, convertTraditional ? toTraditional : (x) => x) });
@@ -476,7 +477,10 @@ class LyricsService {
       try {
         const exact = await this._fetchJson(`${LRCLIB_BASE}/get?${params.toString()}`, signal);
         if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) {
-          if (exact.syncedLyrics) {
+          // "A - B" may be read either way, and some records have the two names swapped: look at more than this one
+          const eitherWay = primaryQuery.alternates.some((alt) => alt.artist === primaryQuery.title && alt.title === primaryQuery.artist)
+            && normalizeForCompare(primaryQuery.artist) !== normalizeForCompare(primaryQuery.uploader);
+          if (exact.syncedLyrics && !eitherWay) {
             this._writeCache(key, exact);
             return present(exact);
           }
@@ -519,8 +523,10 @@ class LyricsService {
         if (bestRecord && bestRecord.syncedLyrics && bestScore >= goodEnough) break;
       }
     };
+    // Remembered for good only when it is certain: every source answered, or it is synced and of the right length
     const finish = (record) => {
-      this._writeCache(key, record);
+      const isRightLength = !(primaryQuery.duration > 0 && record.duration > 0) || Math.abs(primaryQuery.duration - record.duration) <= COVER_TOLERANCE_SEC;
+      if (complete || (record.syncedLyrics && isRightLength)) this._writeCache(key, record);
       return present(record);
     };
 
@@ -530,26 +536,22 @@ class LyricsService {
     await searchLrclib(attemptsFor(distinctPairs.slice(0, QUICK_PAIRS)), CONFIDENT_SCORE, 1);
     const settled = Boolean(bestRecord && bestScore >= GOOD_SCORE && (bestRecord.syncedLyrics || bestRecord.instrumental));
     // A cover found under the original singer has the right words but the wrong timing
-    const isOtherRecording = settled && COVER_RE.test(primaryQuery.context) && primaryQuery.duration > 0 && bestRecord.duration > 0
+    const isOtherRecording = settled && primaryQuery.isCover && primaryQuery.duration > 0 && bestRecord.duration > 0
       && Math.abs(primaryQuery.duration - bestRecord.duration) > COVER_TOLERANCE_SEC;
     if (settled && !isOtherRecording) return finish(bestRecord);
 
     // LRCLIB has nothing good, or only untimed text: the fallback providers know most Mandarin songs
     const { record: fallback, complete: fallbackComplete } = await this._fetchFallbackSynced(primaryQuery, signal);
+    complete = complete && fallbackComplete;
     if (fallback && (!settled || scoreCandidate(fallback, primaryQuery) > bestScore)) return finish(fallback);
     if (settled) return finish(bestRecord);
 
-    complete = complete && fallbackComplete;
     await searchLrclib(attemptsFor([
       ...distinctPairs.slice(QUICK_PAIRS),
       { artist: '', title: primaryQuery.title },
       { artist: '', title: primaryQuery.searchText }
     ]), GOOD_SCORE, LRCLIB_AT_ONCE);
-    if (bestRecord && bestScore >= MIN_SCORE) {
-      // Plain lyrics are shown, but not remembered while a source that may have synced ones was down
-      if (bestRecord.syncedLyrics || complete) return finish(bestRecord);
-      return present(bestRecord);
-    }
+    if (bestRecord && bestScore >= MIN_SCORE) return finish(bestRecord);
     if (!complete) throw new LyricsUnavailableError();
 
     this.memoryCache.set(key, null);
