@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [Unreleased]
+## [1.5.0] - 2026-12-21
 ### Added
 - **Words light up as they are sung**, like karaoke, in one line, several lines and full screen. Word timing comes from the AMLL TTML database, LRCLIB and Unison; songs without it keep showing whole lines. Can be switched off in the settings window.
 - Songs without time-synced lyrics on LRCLIB are also looked up in those word-by-word collections.
