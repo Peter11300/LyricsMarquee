@@ -113,10 +113,6 @@ function languageVariants(text) {
   return [...ordered, full];
 }
 
-function extractPrimaryLanguagePart(text) {
-  return languageVariants(text)[0] || collapseSpaces(text);
-}
-
 /** "above the time(시간의 바깥)" -> every name that may appear in a lyrics database, best first. */
 function nameVariants(text) {
   const clean = unwrapOuterBrackets(collapseSpaces(String(text || '').replace(FEAT_RE, ' ')).replace(/^[\s\-–—:,]+|[\s–—:,]+$/g, ''));
@@ -194,11 +190,6 @@ function findMarkedSong(text) {
     }
   }
   return opening;
-}
-
-function extractBracketedSong(text) {
-  const found = findMarkedSong(text);
-  return found && found.before ? { artist: found.before.replace(/\s*[-–—]$/, ''), title: found.title } : null;
 }
 
 const sameName = (a, b) => {
@@ -415,17 +406,11 @@ function manualLockReleased(lockedKey, detectedKey) {
 module.exports = {
   manualLockReleased,
   parseTrackMetadata,
-  stripPlatformSuffix,
   stripNoise,
-  extractBracketedSong,
   nameVariants,
   artistVariants,
-  VERSION_NOTE_RE,
-  extractPrimaryLanguagePart,
-  splitBilingualParts,
   isCoverTitle,
   isLabelChannel: (name) => CHANNEL_NOISE_RE.test(name || ''),
   isLikelyNonMusic,
-  isMusicPlayer,
-  MAX_MUSIC_DURATION_SEC
+  isMusicPlayer
 };

@@ -4,25 +4,20 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { nameVariants, artistVariants, stripNoise, isCoverTitle, isLabelChannel } = require('./trackParser');
-const { PROVIDERS, fetchProviderJson, stripCreditLines } = require('./lyricsProviders');
 const { toTraditional, toTraditionalChars, toSimplified } = require('./chineseConversion');
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
 const USER_AGENT = `LyricsMarquee/${require('../../package.json').version} (https://github.com/Peter11300/LyricsMarquee)`;
 
-// Fallback providers (see lyricsProviders.js) are tried in order when LRCLIB has no synced lyrics.
+// Only add another source when its terms allow it: NetEase Cloud Music and QQ Music, used up to 1.3.0, do not.
 const LRCLIB_TIMEOUT_MS = 10000;
 const MAX_LRCLIB_FAILURES = 2; // then it is treated as down for this song
 const LRCLIB_AT_ONCE = 4; // for the last resort, when the song is probably nowhere
 const MAX_LRCLIB_SEARCHES = 12;
-const QUICK_PAIRS = 2; // readings of the title tried on LRCLIB before asking the fallback providers
+const QUICK_PAIRS = 2; // readings of the title asked for one after the other; the rest goes out LRCLIB_AT_ONCE
 const CONFIDENT_SCORE = 95;
 const GOOD_SCORE = 70;
 const MIN_SCORE = 30;
-const FALLBACK_KEYWORDS = 5;
-const FALLBACK_MIN_LINES = 5;
-const FALLBACK_BUDGET_MS = 12000; // total time allowed for all fallback providers on one track
-const FALLBACK_MAX_OVERRUN_SEC = 15; // synced lyrics may not run this much past the end of the track
 
 /**
  * Parse LRC formatted synced lyrics into sorted [{ time, text }] entries.
@@ -275,7 +270,6 @@ class LyricsUnavailableError extends Error {
 class LyricsService {
   constructor(options = {}) {
     this.cacheDir = options.cacheDir || null;
-    this.providers = options.providers || PROVIDERS;
     this.memoryCache = new Map();
     this.rateLimitUntil = 0;
     if (this.cacheDir) {
@@ -315,10 +309,6 @@ class LyricsService {
     } catch (_) {}
   }
 
-  clearMemoryCache() {
-    this.memoryCache.clear();
-  }
-
   async _fetchJson(url, signal) {
     if (Date.now() < this.rateLimitUntil) {
       const err = new Error('LRCLIB rate limited (cooldown active)');
@@ -349,74 +339,6 @@ class LyricsService {
       throw new Error(`LRCLIB HTTP ${res.status}`);
     }
     return res.json();
-  }
-
-  // Seam for tests: every fallback-provider request goes through here.
-  _fetchFallbackJson(url, options) {
-    return fetchProviderJson(url, options);
-  }
-
-  /**
-   * Ask one fallback provider for synced lyrics. Returns an LRCLIB-shaped record or null.
-   * Candidates pass the same scoreCandidate gate as LRCLIB (a same-title song by another artist is rejected),
-   * then the fetched lyrics themselves are checked: enough timed lines, and not longer than the track.
-   */
-  async _fetchProviderSynced(provider, query, signal, deadline) {
-    const getJson = (url, headers) => this._fetchFallbackJson(url, { headers, signal });
-    const pairs = [{ artist: query.artist, title: query.title }, ...(query.alternates || [])].filter((pair) => pair && pair.title);
-    const keywords = [...new Set([...pairs.map((pair) => `${pair.artist || ''} ${pair.title}`.trim()), query.searchText || '']
-      .filter(Boolean).map(toSimplified))];
-    // Search engines rank by popularity, so word order does not matter: "歌名 歌手" repeats "歌手 歌名"
-    const distinct = keywords.filter((k, i) => keywords.findIndex((o) => [...o].sort().join('') === [...k].sort().join('')) === i);
-    const tried = new Set();
-
-    for (const keyword of distinct.slice(0, FALLBACK_KEYWORDS)) {
-      if (Date.now() > deadline) return null;
-      // Search results carry no lyrics yet; score title / artist / duration as a synced candidate
-      // (scoreCandidate rejects lyric-less records) and verify the real lyrics after fetching them.
-      const ranked = (await provider.search(keyword, getJson))
-        .map((candidate) => ({ ...candidate, score: scoreCandidate({ ...candidate, syncedLyrics: '[pending]' }, query) }))
-        .filter((candidate) => candidate.score >= MIN_SCORE && !tried.has(candidate.id))
-        .sort((x, y) => y.score - x.score);
-
-      for (const best of ranked.slice(0, 2)) {
-        tried.add(best.id);
-        const syncedLyrics = stripCreditLines(await provider.lyric(best, getJson), best.trackName);
-        const parsed = parseLRC(syncedLyrics);
-        if (parsed.length < FALLBACK_MIN_LINES) continue;
-        const lastTime = parsed[parsed.length - 1].time;
-        if (query.duration && lastTime > query.duration + FALLBACK_MAX_OVERRUN_SEC) continue;
-
-        return {
-          trackName: best.trackName,
-          artistName: best.artistName,
-          duration: best.duration,
-          instrumental: false,
-          syncedLyrics,
-          plainLyrics: null
-        };
-      }
-    }
-    return null;
-  }
-
-  /** @returns {Promise<{ record: object | null, complete: boolean }>} complete: every provider really answered */
-  async _fetchFallbackSynced(query, signal) {
-    const deadline = Date.now() + FALLBACK_BUDGET_MS;
-    let complete = true;
-    for (const provider of this.providers) {
-      try {
-        const record = await this._fetchProviderSynced(provider, query, signal, deadline);
-        if (record) return { record, complete };
-      } catch (err) {
-        // The caller cancelled (track changed): propagate. Anything else (timeout, HTTP error,
-        // changed API shape) just means this provider has no answer; try the next one.
-        throwIfAborted(signal);
-        complete = false;
-      }
-      if (Date.now() > deadline) return { record: null, complete: false };
-    }
-    return { record: null, complete };
   }
 
   /**
@@ -510,17 +432,7 @@ class LyricsService {
       if (exact && (exact.syncedLyrics || exact.plainLyrics || exact.instrumental)) consider(exact);
     }
     if (!(bestRecord && bestRecord.syncedLyrics && bestScore >= CONFIDENT_SCORE)) await searchLrclib(quick, CONFIDENT_SCORE, 1);
-    const settled = Boolean(bestRecord && bestScore >= GOOD_SCORE && (bestRecord.syncedLyrics || bestRecord.instrumental));
-    // A cover found under the original singer has the right words but the wrong timing
-    const isOtherRecording = settled && primaryQuery.isCover && primaryQuery.duration > 0 && bestRecord.duration > 0
-      && Math.abs(primaryQuery.duration - bestRecord.duration) > COVER_TOLERANCE_SEC;
-    if (settled && !isOtherRecording) return finish(bestRecord);
-
-    // LRCLIB has nothing good, or only untimed text: the fallback providers know most Mandarin songs
-    const { record: fallback, complete: fallbackComplete } = await this._fetchFallbackSynced(primaryQuery, signal);
-    complete = complete && fallbackComplete;
-    if (fallback && (!settled || scoreCandidate(fallback, primaryQuery) > bestScore)) return finish(fallback);
-    if (settled) return finish(bestRecord);
+    if (bestRecord && bestScore >= GOOD_SCORE && (bestRecord.syncedLyrics || bestRecord.instrumental)) return finish(bestRecord);
 
     await searchLrclib(attemptsFor([
       ...distinctPairs.slice(QUICK_PAIRS),
@@ -543,7 +455,6 @@ module.exports = {
   normalizeForCompare,
   parseLRC,
   scoreCandidate,
-  matchTextSimilarity,
   formatLyricsResult,
   toTraditional,
   toSimplified

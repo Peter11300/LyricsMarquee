@@ -934,8 +934,6 @@ try {
 
 module.exports = {
   MvSyncService,
-  extractSpectralFlux,
-  alignChunkSpectral,
   buildRegionsFromChunks,
   computeTitleOverlap
 };

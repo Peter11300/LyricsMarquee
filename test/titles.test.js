@@ -207,7 +207,6 @@ test('a record with singer and song swapped does not win over the correct ones',
   const swapped = { trackName: 'OneRepublic', artistName: 'If I Lose Myself', duration: 242, syncedLyrics: lrc };
   const correct = { trackName: 'If I Lose Myself', artistName: 'OneRepublic', duration: 242, syncedLyrics: lrc };
   svc._fetchJson = async (url) => (url.includes('/get?') ? swapped : [swapped, correct, correct, correct]);
-  svc._fetchFallbackJson = async () => ({});
   const title = 'If I Lose Myself - OneRepublic (Lyrics) 🎵';
   // The second look must not cost a second wait
   let open = 0;
@@ -229,7 +228,6 @@ test('of several singers with the same song name and length, the one most record
   const svc = new LyricsService();
   const record = (artistName) => ({ trackName: 'Golden', artistName, duration: 199, syncedLyrics: '[00:01.00]a\n[00:02.00]b' });
   svc._fetchJson = async (url) => (url.includes('/get?') ? null : [record('Mt. Wolf'), record('HUNTR/X'), record('HUNTR/X'), record('HUNTR/X')]);
-  svc._fetchFallbackJson = async () => ({});
   const title = '‘Golden’ Lyric Video | KPop Demon Hunters | Netflix Family';
   const found = await svc.fetchLyrics({ ...parseTrackMetadata(title, 'Netflix Family'), rawTitle: title, rawArtist: 'Netflix Family', duration: 199 });
   assert.equal(found.artistName, 'HUNTR/X');
@@ -239,7 +237,6 @@ test('what was found corrects the names on the badge, but a cover keeps its own 
   const look = async (title, channel, record) => {
     const svc = new LyricsService();
     svc._fetchJson = async (url) => (url.includes('/get?') ? null : [{ syncedLyrics: '[00:01.00]a\n[00:02.00]b', ...record }]);
-    svc._fetchFallbackJson = async () => ({});
     const found = await svc.fetchLyrics({ ...parseTrackMetadata(title, channel), rawTitle: title, rawArtist: channel, duration: record.duration });
     const again = await svc.fetchLyrics({ ...parseTrackMetadata(title, channel), rawTitle: title, rawArtist: channel, duration: record.duration });
     assert.deepEqual(again.reading, found.reading, 'the same from the cache');

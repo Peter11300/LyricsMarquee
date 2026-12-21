@@ -61,7 +61,6 @@ class UpdateService {
   constructor(options = {}) {
     this.currentVersion = options.currentVersion || '1.0.0';
     this.userAgent = `LyricsMarquee/${this.currentVersion} (https://github.com/${REPO_OWNER}/${REPO_NAME})`;
-    this.latestInfo = null;
   }
 
   async checkForUpdates({ signal } = {}) {
@@ -83,7 +82,7 @@ class UpdateService {
       const hasUpdate = Boolean(latestVersion) && isNewerVersion(latestVersion, this.currentVersion);
       const asset = pickInstallerAsset(data.assets || [], process.platform, process.arch);
 
-      const info = {
+      return {
         ok: true,
         hasUpdate,
         currentVersion: this.currentVersion,
@@ -103,9 +102,6 @@ class UpdateService {
           : null,
         checkedAt: Date.now()
       };
-
-      this.latestInfo = info;
-      return info;
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
       return {
@@ -190,8 +186,6 @@ class UpdateService {
 
 module.exports = {
   UpdateService,
-  parseSemver,
   isNewerVersion,
-  pickInstallerAsset,
-  RELEASES_PAGE_URL
+  pickInstallerAsset
 };

@@ -1428,7 +1428,6 @@ class LyricsMarqueeApp {
 
     ipcMain.handle('lyrics:manualSearch', (_event, { title, artist }) => this._startManualSearch(title, artist));
 
-    ipcMain.on('lyrics:clearManual', () => this._clearManualOverride());
 
     ipcMain.on('search:close', () => {
       if (this.searchWindow && !this.searchWindow.isDestroyed()) {
@@ -1889,7 +1888,6 @@ class LyricsMarqueeApp {
       lyricsStatus: this.lyricsStatus,
       lyricsData: this.lyricsData,
       mvSyncMap: this.mvSyncMap,
-      mvSyncStatus: this.mvSyncStatus,
       effectiveManualOffsetSec: this._getCurrentTrackManualOffset(),
       autoLaunchEnabled: this._getAutoLaunchEnabled(),
       appVersion: app.getVersion(),

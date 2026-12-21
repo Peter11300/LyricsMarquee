@@ -130,7 +130,6 @@ test('changing the song while a helper program runs is reported as cancelled', a
 // --- "No lyrics" / "only plain lyrics" may only be remembered when every source really answered ---
 
 const { LyricsService } = require('../src/main/lyricsService');
-const { TEST_PROVIDERS } = require('./support/providers');
 
 const SONG = { title: '果實', artist: '陳粒', duration: 262, alternates: [], rawTitle: '陳粒 - 果實', rawArtist: '' };
 const LRC = ['甲', '乙', '丙', '丁', '戊', '己'].map((t, i) => `[00:1${i}.00]${t}`).join('\n');
@@ -138,40 +137,35 @@ const SYNCED_RECORD = { trackName: '果實', artistName: '陳粒', duration: 262
 const PLAIN_RECORD = { trackName: '果實', artistName: '陳粒', duration: 262, plainLyrics: '甲\n乙' };
 const networkDown = () => { throw new TypeError('fetch failed'); };
 
-/** Every combination of "works / has nothing / is down" for LRCLIB and both fallback sources. */
-test('invariant: whatever was down, the song is looked up again once the sources are back', async () => {
-  const lrclib = { synced: () => [SYNCED_RECORD], plain: () => [PLAIN_RECORD], nothing: () => [], down: networkDown };
-  const other = { nothing: () => ({}), down: networkDown };
+test('invariant: whatever was down, the song is looked up again once LRCLIB is back', async () => {
+  const exact = { nothing: () => null, down: networkDown };
+  const search = { synced: () => [SYNCED_RECORD], plain: () => [PLAIN_RECORD], nothing: () => [], down: networkDown };
   let remembered = 0;
-  for (const [lrclibState, lrclibAnswer] of Object.entries(lrclib)) {
-    for (const [firstState, firstSource] of Object.entries(other)) {
-      for (const [secondState, secondSource] of Object.entries(other)) {
-        await withTempDir(async (cacheDir) => {
-          const label = `LRCLIB ${lrclibState}, first ${firstState}, second ${secondState}`;
-          const first = new LyricsService({ cacheDir, providers: TEST_PROVIDERS });
-          first._fetchJson = async (url) => (url.includes('/get?') ? (lrclibState === 'down' ? networkDown() : null) : lrclibAnswer());
-          first._fetchFallbackJson = async (url) => (url.includes('first.example') ? firstSource() : secondSource());
-          const anyDown = [lrclibState, firstState, secondState].includes('down');
-          const before = await first.fetchLyrics(SONG).catch((err) => {
-            assert.equal(err.name, 'LyricsUnavailableError', label);
-            return 'unavailable';
-          });
-          if (lrclibState === 'synced') assert.equal(before.hasSynced, true, label);
-          else if (lrclibState === 'plain') assert.equal(before.hasPlain, true, label);
-          else assert.equal(before, anyDown ? 'unavailable' : null, label);
-
-          // Same program, everything is back
-          let asked = 0;
-          first._fetchJson = async (url) => { asked++; return url.includes('/get?') ? null : [SYNCED_RECORD]; };
-          first._fetchFallbackJson = async () => ({});
-          const after = await first.fetchLyrics(SONG);
-          if (lrclibState !== 'synced' && anyDown) assert.equal(after && after.hasSynced, true, `${label}: not looked up again`);
-          else { assert.equal(asked, 0, `${label}: should have been remembered`); remembered++; }
+  for (const [exactState, exactAnswer] of Object.entries(exact)) {
+    for (const [searchState, searchAnswer] of Object.entries(search)) {
+      await withTempDir(async (cacheDir) => {
+        const label = `exact lookup ${exactState}, search ${searchState}`;
+        const svc = new LyricsService({ cacheDir });
+        svc._fetchJson = async (url) => (url.includes('/get?') ? exactAnswer() : searchAnswer());
+        const anyDown = [exactState, searchState].includes('down');
+        const before = await svc.fetchLyrics(SONG).catch((err) => {
+          assert.equal(err.name, 'LyricsUnavailableError', label);
+          return 'unavailable';
         });
-      }
+        if (searchState === 'synced') assert.equal(before.hasSynced, true, label);
+        else if (searchState === 'plain') assert.equal(before.hasPlain, true, label);
+        else assert.equal(before, anyDown ? 'unavailable' : null, label);
+
+        // Same program, everything is back
+        let asked = 0;
+        svc._fetchJson = async (url) => { asked++; return url.includes('/get?') ? null : [SYNCED_RECORD]; };
+        const after = await svc.fetchLyrics(SONG);
+        if (searchState !== 'synced' && anyDown) assert.equal(after && after.hasSynced, true, `${label}: not looked up again`);
+        else { assert.equal(asked, 0, `${label}: should have been remembered`); remembered++; }
+      });
     }
   }
-  assert.equal(remembered, 6);
+  assert.equal(remembered, 4);
 });
 
 test('LRCLIB requests have a time limit, and a dead LRCLIB is given up after two failures', async () => {
@@ -188,7 +182,6 @@ test('LRCLIB requests have a time limit, and a dead LRCLIB is given up after two
   const svc = new LyricsService();
   let calls = 0;
   svc._fetchJson = async () => { calls++; return networkDown(); };
-  svc._fetchFallbackJson = async () => ({});
   const alternates = ['一', '二', '三', '四', '五'].map((artist) => ({ artist, title: '果實' }));
   await assert.rejects(svc.fetchLyrics({ ...SONG, alternates }));
   assert.equal(calls, 2);
@@ -207,7 +200,6 @@ test('a song nobody has is given up after few waits in a row, not one wait per q
     return value;
   };
   svc._fetchJson = (url) => answer(url.includes('/get?') ? null : []);
-  svc._fetchFallbackJson = () => answer({});
   const alternates = ['一', '二', '三', '四', '五', '六', '七', '八'].map((artist) => ({ artist, title: '果實' }));
   assert.equal(await svc.fetchLyrics({ ...SONG, alternates }), null);
   assert.ok(mostAtOnce <= 4, `${mostAtOnce} questions at once is not polite to a free service`);
@@ -221,20 +213,17 @@ test('the lyrics bar has no endless CSS animation', () => {
 });
 
 test('second-best lyrics are shown but not remembered while a source is down', async () => {
+  const isExact = (url) => url.includes('/get?');
   const cases = {
-    'instrumental from /get, search down': [(url) => (url.includes('/get?') ? { trackName: '果實', artistName: '陳粒', duration: 262, instrumental: true } : networkDown()), networkDown],
-    'only a live version of another length': [networkDown, (url) => (url.includes('/search/get')
-      ? { code: 200, result: { songs: [{ id: 1, name: '果实 (Live)', artists: [{ name: '陈粒' }], duration: 320000 }] } }
-      : { lrc: { lyric: LRC } })],
-    'the other source is down': [(url) => (url.includes('/get?') ? null : [PLAIN_RECORD]), networkDown]
+    'instrumental from the exact lookup, search down': (url) => (isExact(url) ? { trackName: '果實', artistName: '陳粒', duration: 262, instrumental: true } : networkDown()),
+    'plain lyrics from the search, exact lookup down': (url) => (isExact(url) ? networkDown() : [PLAIN_RECORD]),
+    'only a live version of another length': (url) => (isExact(url) ? networkDown() : [{ ...SYNCED_RECORD, trackName: '果實 (Live)', duration: 320 }])
   };
-  for (const [label, [lrclib, other]] of Object.entries(cases)) {
-    const svc = new LyricsService({ providers: TEST_PROVIDERS });
-    svc._fetchJson = async (url) => lrclib(url);
-    svc._fetchFallbackJson = async (url) => other(url);
+  for (const [label, answer] of Object.entries(cases)) {
+    const svc = new LyricsService();
+    svc._fetchJson = async (url) => answer(url);
     assert.ok(await svc.fetchLyrics(SONG), label);
-    svc._fetchJson = async (url) => (url.includes('/get?') ? null : [SYNCED_RECORD]);
-    svc._fetchFallbackJson = async () => ({});
+    svc._fetchJson = async (url) => (isExact(url) ? null : [SYNCED_RECORD]);
     const later = await svc.fetchLyrics(SONG);
     assert.equal(later.duration, 262, label);
     assert.equal(later.hasSynced, true, label);

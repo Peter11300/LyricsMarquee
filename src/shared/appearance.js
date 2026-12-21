@@ -80,7 +80,7 @@
     }
   }
 
-  const api = { DEFAULT_APPEARANCE, WEIGHTS, MAX_RADIUS, PRESETS, sanitizeAppearance, contrastRatio, appearanceVars, applyAppearance };
+  const api = { DEFAULT_APPEARANCE, PRESETS, sanitizeAppearance, contrastRatio, appearanceVars, applyAppearance };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.LyricsAppearance = api;
 })();

@@ -20,7 +20,6 @@ contextBridge.exposeInMainWorld('lyricsAPI', {
   endOverlayResize: () => ipcRenderer.send('overlay:resizeEnd'),
   resetOverlayWidth: () => ipcRenderer.send('overlay:resizeReset'),
   submitManualSearch: (query) => ipcRenderer.invoke('lyrics:manualSearch', query),
-  clearManualOverride: () => ipcRenderer.send('lyrics:clearManual'),
   closeSearchWindow: () => ipcRenderer.send('search:close'),
 
   // Quick Control Center / Welcome Panel APIs

@@ -31,7 +31,6 @@
     chkFullscreenHide: document.getElementById('chkFullscreenHide'),
     chkMvSync: document.getElementById('chkMvSync'),
     chkWordByWord: document.getElementById('chkWordByWord'),
-    engineCard: document.getElementById('engineCard'),
     engineStatusText: document.getElementById('engineStatusText'),
     engineSubText: document.getElementById('engineSubText'),
     engineActionWrap: document.getElementById('engineActionWrap'),

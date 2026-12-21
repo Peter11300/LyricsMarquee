@@ -10,7 +10,6 @@ const { findActiveLineIndex, mapMvElapsedToSongTime } = require('../src/shared/t
 const { isNewerVersion, pickInstallerAsset } = require('../src/main/updateService');
 const { MESSAGES, detectSystemLanguage, resolveLanguage, t } = require('../src/shared/i18n');
 const { createTrayIconPng } = require('../src/main/trayIcon');
-const { TEST_PROVIDERS } = require('./support/providers');
 
 test('parseTrackMetadata parses YouTube CJK bracketed MV titles (tab title only)', () => {
   const res = parseTrackMetadata('周杰倫 Jay Chou【晴天 Sunny Day】Official Music Video - YouTube');
@@ -172,31 +171,17 @@ test('isLikelyNonMusic never blocks dedicated music players or explicit music vi
   assert.equal(isLikelyNonMusic('Podcast Theme Song (Official Music Video)', 'Band', 210, 'Edge').nonMusic, false);
 });
 
-test('LyricsService stops asking LRCLIB after HTTP 429, asks the other sources, and does not remember "no lyrics"', async () => {
-  const rateLimited = () => {
-    const svc = new LyricsService();
-    svc.lrclibCalls = 0;
-    svc._fetchJson = async () => {
-      svc.lrclibCalls++;
-      throw Object.assign(new Error('LRCLIB HTTP 429'), { isRateLimit: true });
-    };
-    return svc;
+test('LyricsService stops asking LRCLIB after HTTP 429 and does not remember "no lyrics"', async () => {
+  const svc = new LyricsService();
+  let calls = 0;
+  svc._fetchJson = async () => {
+    calls++;
+    throw Object.assign(new Error('LRCLIB HTTP 429'), { isRateLimit: true });
   };
   const track = { title: 'Needed Me - Rihanna', artist: 'Scalez Pro', alternates: [{ artist: 'Rihanna', title: 'Needed Me' }] };
-
-  const nothing = rateLimited();
-  stubFallbackNetwork(nothing, {});
-  await assert.rejects(nothing.fetchLyrics(track), (err) => err.name === 'LyricsUnavailableError');
-  assert.equal(nothing.lrclibCalls, 1);
-  assert.equal(nothing.memoryCache.size, 0);
-
-  const helped = rateLimited();
-  stubFallbackNetwork(helped, {
-    'first.example': (url) => (url.includes('/search/get')
-      ? { result: { songs: [{ id: 7, name: 'Needed Me', artists: [{ name: 'Rihanna' }], duration: 191000 }] } }
-      : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
-  });
-  assert.equal((await helped.fetchLyrics(track)).hasSynced, true);
+  await assert.rejects(svc.fetchLyrics(track), (err) => err.name === 'LyricsUnavailableError');
+  assert.equal(calls, 1);
+  assert.equal(svc.memoryCache.size, 0);
 });
 
 test('mapMvElapsedToSongTime subtracts SponsorBlock intro and mid-song segments accurately', () => {
@@ -332,133 +317,6 @@ test('stripNoise removes CJK-only noise tags in brackets, so they are never mist
 test('parseTrackMetadata still trusts 《》 as the song title even when a dash precedes it', () => {
   const res = parseTrackMetadata('杰威爾音樂 - 周杰倫《晴天》Official MV');
   assert.equal(res.title, '晴天');
-});
-
-// --- Fallback providers for synced lyrics (fixture lines are made up, not real lyrics) ---
-const { stripCreditLines } = require('../src/main/lyricsProviders');
-
-const FALLBACK_FIXTURE_LRC = [
-  '[00:00.00]果实 - 陈粒',
-  '[00:00.50] 作词 : 某人',
-  '[00:01.00]制作人/编曲Produced &Music Arranged by：某人',
-  '[00:04.50]第一句歌词',
-  '[00:07.98]第二句歌词',
-  '[00:11.49]他说：第三句歌词',
-  '[00:13.26]第四句歌词',
-  '[00:18.60]第五句歌词',
-  '[04:21.14]混音制作Mixed by：某人',
-  '[04:21.38] OP/SP/出品 : 某公司',
-  '[04:21.62] ©️版权所有 未经许可请勿使用'
-].join('\n');
-
-const EXPECTED_FALLBACK_LINES = [
-  [4.5, '第一句歌詞'], [7.98, '第二句歌詞'], [11.49, '他說：第三句歌詞'], [13.26, '第四句歌詞'], [18.6, '第五句歌詞']
-];
-
-function makePlainOnlyLrclibService() {
-  const svc = new LyricsService();
-  svc._fetchJson = async (url) => (url.includes('/get?')
-    ? { trackName: '果实', artistName: '陈粒', duration: 262, plainLyrics: '纯文字一\n纯文字二', syncedLyrics: null }
-    : []);
-  return svc;
-}
-
-// Fake network: `routes` maps a host substring to a handler; any other provider answers "nothing found".
-function stubFallbackNetwork(svc, routes) {
-  svc.providers = TEST_PROVIDERS;
-  const calls = [];
-  svc._fetchFallbackJson = async (url) => {
-    calls.push(url);
-    for (const [host, handler] of Object.entries(routes)) {
-      if (url.includes(host)) return handler(url);
-    }
-    return {};
-  };
-  return calls;
-}
-
-const QUERY_TRACK = { title: '果實', artist: '陳粒', duration: 265, alternates: [] };
-
-test('stripCreditLines drops credit runs at both ends but keeps a mid-song lyric line containing a colon', () => {
-  const kept = stripCreditLines(FALLBACK_FIXTURE_LRC, '果实').split('\n');
-  assert.equal(kept.length, 5);
-  assert.equal(kept[0], '[00:04.50]第一句歌词');
-  assert.equal(kept[2], '[00:11.49]他说：第三句歌词');
-  assert.equal(kept[4], '[00:18.60]第五句歌词');
-});
-
-test('LyricsService falls back to synced lyrics of another source when LRCLIB only has plain lyrics', async () => {
-  const svc = makePlainOnlyLrclibService();
-  const calls = stubFallbackNetwork(svc, {
-    'first.example': (url) => (url.includes('/search/get')
-      ? { result: { songs: [
-        { id: 9, name: '果实', artists: [{ name: '别的歌手' }], duration: 262000 },
-        { id: 7, name: '果实', artists: [{ name: '陈粒' }], duration: 262000 }
-      ] } }
-      : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
-  });
-  const res = await svc.fetchLyrics(QUERY_TRACK);
-  assert.equal(res.hasSynced, true);
-  assert.ok(calls[1].includes('id=7'), `should fetch lyrics of the artist-matching song, got ${calls[1]}`);
-  assert.equal(calls.length, 2, 'must stop at the first provider that answers');
-  assert.deepEqual(res.syncedLines.map((l) => [l.time, l.text]), EXPECTED_FALLBACK_LINES,
-    'credit lines must be dropped and text converted to Traditional');
-});
-
-test('LyricsService moves on to the next source when one fails', async () => {
-  const svc = makePlainOnlyLrclibService();
-  const calls = stubFallbackNetwork(svc, {
-    'first.example': () => { throw new Error('HTTP 500'); },
-    'second.example': (url) => (url.includes('smartbox')
-      ? { data: { song: { itemlist: [{ mid: 'abc123', name: '果实', singer: '陈粒' }] } } }
-      : { retcode: 0, lyric: FALLBACK_FIXTURE_LRC })
-  });
-  const res = await svc.fetchLyrics(QUERY_TRACK);
-  assert.equal(res.hasSynced, true);
-  assert.ok(calls.some((u) => u.includes('songmid=abc123')), 'should fetch the lyrics by id');
-  assert.deepEqual(res.syncedLines.map((l) => [l.time, l.text]), EXPECTED_FALLBACK_LINES);
-});
-
-test('LyricsService rejects fallback lyrics from another artist or longer than the track, and keeps LRCLIB plain lyrics', async () => {
-  const wrongArtist = makePlainOnlyLrclibService();
-  const wrongCalls = stubFallbackNetwork(wrongArtist, {
-    'first.example': (url) => (url.includes('/search/get')
-      ? { result: { songs: [{ id: 9, name: '果实', artists: [{ name: '别的歌手' }], duration: 262000 }] } }
-      : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
-  });
-  const a = await wrongArtist.fetchLyrics(QUERY_TRACK);
-  assert.equal(a.hasSynced, false);
-  assert.equal(a.hasPlain, true);
-  assert.ok(!wrongCalls.some((u) => u.includes('/song/lyric')), 'must not take synced lyrics from a different artist');
-
-  // Same title and artist, but the lyric timeline runs far past the end of a 100 s track: a different recording.
-  const tooLong = makePlainOnlyLrclibService();
-  stubFallbackNetwork(tooLong, {
-    'second.example': (url) => (url.includes('smartbox')
-      ? { data: { song: { itemlist: [{ mid: 'abc123', name: '果实', singer: '陈粒' }] } } }
-      : { retcode: 0, lyric: '[00:10.00]甲\n[00:50.00]乙\n[01:30.00]丙\n[02:10.00]丁\n[02:50.00]戊\n[03:30.00]己' })
-  });
-  const b = await tooLong.fetchLyrics({ ...QUERY_TRACK, duration: 100 });
-  assert.equal(b.hasSynced, false);
-  assert.equal(b.hasPlain, true);
-
-  const broken = makePlainOnlyLrclibService();
-  stubFallbackNetwork(broken, { 'first.example': () => { throw new Error('HTTP 500'); }, 'second.example': () => { throw new Error('HTTP 500'); } });
-  const c = await broken.fetchLyrics(QUERY_TRACK);
-  assert.equal(c.hasSynced, false);
-  assert.equal(c.hasPlain, true);
-});
-
-test('LyricsService does not call any fallback provider when LRCLIB already has synced lyrics', async () => {
-  const svc = new LyricsService();
-  // /get misses, /search finds the synced record: exercises the same code path that decides on the fallback
-  svc._fetchJson = async (url) => (url.includes('/get?')
-    ? null
-    : [{ trackName: '果实', artistName: '陈粒', duration: 262, syncedLyrics: '[00:01.00]甲\n[00:02.00]乙' }]);
-  const calls = stubFallbackNetwork(svc, {});
-  const res = await svc.fetchLyrics(QUERY_TRACK);
-  assert.equal(res.hasSynced, true);
-  assert.equal(calls.length, 0);
 });
 
 // --- Lyrics bar width (pulled by the side handles) ---
@@ -620,29 +478,8 @@ test('manual search with only a song name accepts any singer', async () => {
   svc._fetchJson = async (url) => (url.includes('/search')
     ? [{ trackName: '晴天', artistName: '周杰倫', duration: 269, syncedLyrics: '[00:01.00]甲\n[00:02.00]乙' }]
     : null);
-  stubFallbackNetwork(svc, {});
   const res = await svc.fetchLyrics({ ...parseTrackMetadata('晴天', '', { trustArtist: true }), rawTitle: '晴天', rawArtist: '', isManual: true });
   assert.equal(res && res.artistName, '周杰倫');
-});
-
-test('LyricsService asks the fallback providers after two LRCLIB readings, not after every reading', async () => {
-  const svc = new LyricsService();
-  let lrclib = 0;
-  let before = -1;
-  svc._fetchJson = async (url) => { lrclib++; return url.includes('/get?') ? null : []; };
-  stubFallbackNetwork(svc, {
-    'first.example': (url) => {
-      if (before < 0) before = lrclib;
-      return url.includes('/search/get')
-        ? { result: { songs: [{ id: 7, name: '果实', artists: [{ name: '陈粒' }], duration: 262000 }] } }
-        : { lrc: { lyric: FALLBACK_FIXTURE_LRC } };
-    }
-  });
-  const alternates = ['甲', '乙', '丙', '丁', '戊'].map((artist) => ({ artist, title: '果實' }));
-  const res = await svc.fetchLyrics({ ...QUERY_TRACK, alternates });
-  assert.equal(res.hasSynced, true);
-  assert.ok(before <= 7, `waited for ${before} LRCLIB requests before trying the next source`);
-  assert.equal(lrclib, before, 'no further LRCLIB requests once a fallback answered');
 });
 
 test('scoreCandidate never takes a song by the singer whose name was misread as the song title', () => {
@@ -652,37 +489,26 @@ test('scoreCandidate never takes a song by the singer whose name was misread as 
   assert.ok(scoreCandidate({ trackName: '草東沒有派對', artistName: '草東沒有派對', duration: 200, syncedLyrics: '[00:01.00]甲' }, selfTitled) >= 30);
 });
 
-test('a cover prefers its own recording over the original singer\'s lyrics of another length', async () => {
-  const make = () => {
-    const svc = new LyricsService();
-    svc._fetchJson = async (url) => (url.includes('/get?') ? null : [{ trackName: '我不难过', artistName: '孙燕姿', duration: 320, syncedLyrics: '[00:01.00]甲\n[00:02.00]乙' }]);
-    return svc;
-  };
+test('a cover uses the original singer\'s lyrics when LRCLIB has nothing better', async () => {
+  const svc = new LyricsService();
+  svc._fetchJson = async (url) => (url.includes('/get?') ? null : [{ trackName: '我不难过', artistName: '孙燕姿', duration: 320, syncedLyrics: '[00:01.00]甲\n[00:02.00]乙' }]);
   const title = 'en(王翊恩) - 我不難過【動態歌詞Lyrics】翻唱歌曲 (原唱:孫燕姿)';
   const track = { ...parseTrackMetadata(title, '4K Music Make'), rawTitle: title, rawArtist: '4K Music Make', duration: 291 };
-  const own = make();
-  stubFallbackNetwork(own, {
-    'first.example': (url) => (url.includes('/search/get')
-      ? { result: { songs: [{ id: 5, name: '我不难过', artists: [{ name: 'en（王翊恩）' }], duration: 290000 }] } }
-      : { lrc: { lyric: FALLBACK_FIXTURE_LRC } })
-  });
-  assert.equal((await own.fetchLyrics(track)).duration, 290);
-  const none = make();
-  stubFallbackNetwork(none, {});
-  assert.equal((await none.fetchLyrics(track)).duration, 320, 'the original is still better than nothing');
+  assert.equal((await svc.fetchLyrics(track)).duration, 320);
 });
 
 test('no lyrics source is asked whose terms do not allow it', () => {
   // NetEase Cloud Music and QQ Music were removed in 1.4.0: their terms do not allow third-party software to use the
-  // service or to copy whole lyrics. A new source must be checked first, then added to this list.
-  const ALLOWED = [];
-  const { PROVIDERS } = require('../src/main/lyricsProviders');
-  assert.deepEqual(PROVIDERS.map((p) => p.name), ALLOWED);
-  const code = ['lyricsService', 'lyricsProviders', 'index', 'mvSyncService'].map((f) => require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'main', `${f}.js`), 'utf8')).join('\n');
-  assert.doesNotMatch(code, /163\.com|qq\.com|kugou|kuwo/i);
+  // service or to copy whole lyrics. A new source must be checked first, then added here.
+  const hostsIn = (file) => {
+    const code = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'main', `${file}.js`), 'utf8');
+    assert.doesNotMatch(code, /163\.com|qq\.com|kugou|kuwo/i);
+    return [...new Set([...code.matchAll(/https:\/\/([\w.-]+)/g)].map((m) => m[1]))].sort();
+  };
+  assert.deepEqual(hostsIn('lyricsService'), ['github.com', 'lrclib.net'], 'github.com: our own address in the User-Agent');
+  for (const file of ['index', 'mvSyncService']) hostsIn(file);
   // Word-by-word lyrics. AMLL: contributions are CC0. LRCLIB: open. Unison: open-source apps, with the credit shown.
-  const words = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'main', 'wordLyrics.js'), 'utf8');
-  assert.deepEqual([...new Set([...words.matchAll(/https:\/\/([\w.-]+)/g)].map((m) => m[1]))].sort(), ['lrclib.net', 'raw.githubusercontent.com', 'unison.betterlyrics.org']);
+  assert.deepEqual(hostsIn('wordLyrics'), ['lrclib.net', 'raw.githubusercontent.com', 'unison.betterlyrics.org']);
 });
 
 test('play / pause goes to the player whose song is on screen', () => {

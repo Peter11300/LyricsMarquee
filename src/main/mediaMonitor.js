@@ -611,6 +611,5 @@ class MediaMonitor extends EventEmitter {
 
 module.exports = {
   MediaMonitor,
-  mapSourceName,
   SYSTEM_SOURCE
 };
