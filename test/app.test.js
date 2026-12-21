@@ -162,6 +162,24 @@ test('the timing of a song that was just adjusted is the last one to be forgotte
   assert.equal(Object.keys(app.trackOffsets).length, 500);
 });
 
+test('damaged settings and timings come back from their backup at the next start', () => {
+  const { settingsPath, trackOffsetsPath } = new LyricsMarqueeApp();
+  const first = new LyricsMarqueeApp();
+  first.settings = { ...first.settings, fontSize: 32, hasSeenWelcome: true };
+  first._saveSettings();
+  first.trackOffsets = { 'a::40': 1.5 };
+  first._saveTrackOffsets();
+  try {
+    for (const file of [settingsPath, trackOffsetsPath]) fs.writeFileSync(file, '');
+    const next = new LyricsMarqueeApp();
+    assert.equal(next.settings.fontSize, 32);
+    assert.equal(next.settings.hasSeenWelcome, true);
+    assert.deepEqual(next.trackOffsets, { 'a::40': 1.5 });
+  } finally {
+    for (const file of [settingsPath, trackOffsetsPath]) { fs.rmSync(file, { force: true }); fs.rmSync(`${file}.bak`, { force: true }); }
+  }
+});
+
 test('a length that was wrong at first is corrected, but a live stream that keeps growing does not restart the lookup forever', async () => {
   const ctx = makeApp();
   const { app, pending } = ctx;

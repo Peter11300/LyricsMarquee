@@ -16,6 +16,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
+const { readUserFile, writeUserFile } = require('./userFile');
 const { MediaMonitor, SYSTEM_SOURCE } = require('./mediaMonitor');
 const { LyricsService, LyricsUnavailableError, toTraditional } = require('./lyricsService');
 const { WordLyricsService } = require('./wordLyrics');
@@ -147,23 +148,21 @@ class LyricsMarqueeApp {
   }
 
   _loadTrackOffsets() {
-    try {
-      if (fs.existsSync(this.trackOffsetsPath)) {
-        const parsed = JSON.parse(fs.readFileSync(this.trackOffsetsPath, 'utf8'));
-        if (parsed && typeof parsed === 'object') return parsed;
-      }
-    } catch (_) {}
-    return {};
+    return readUserFile(this.trackOffsetsPath, (err) => logFatalError('track-offsets', err)) || {};
   }
 
   _saveTrackOffsets() {
+    const entries = Object.entries(this.trackOffsets);
+    if (entries.length > 500) this.trackOffsets = Object.fromEntries(entries.slice(-500));
+    this._saveUserFile(this.trackOffsetsPath, this.trackOffsets);
+  }
+
+  _saveUserFile(file, value) {
     try {
-      fs.mkdirSync(path.dirname(this.trackOffsetsPath), { recursive: true });
-      const entries = Object.entries(this.trackOffsets);
-      const trimmed = entries.length > 500 ? Object.fromEntries(entries.slice(-500)) : this.trackOffsets;
-      this.trackOffsets = trimmed;
-      fs.writeFileSync(this.trackOffsetsPath, JSON.stringify(trimmed, null, 2), 'utf8');
-    } catch (_) {}
+      writeUserFile(file, value);
+    } catch (err) {
+      logFatalError(path.basename(file), err); // still in use until the app is closed; the next change tries again
+    }
   }
 
   _trackOffsetKey(track) {
@@ -182,12 +181,8 @@ class LyricsMarqueeApp {
   }
 
   _loadSettings() {
-    try {
-      if (fs.existsSync(this.settingsPath)) {
-        const parsed = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8'));
-        return { ...DEFAULT_SETTINGS, ...parsed, appearance: sanitizeAppearance(parsed.appearance) };
-      }
-    } catch (_) {}
+    const stored = readUserFile(this.settingsPath, (err) => logFatalError('settings', err));
+    if (stored) return { ...DEFAULT_SETTINGS, ...stored, appearance: sanitizeAppearance(stored.appearance) };
     const detected = resolveLanguage('auto', app.getLocale());
     return {
       ...DEFAULT_SETTINGS,
@@ -204,10 +199,7 @@ class LyricsMarqueeApp {
   }
 
   _saveSettings() {
-    try {
-      fs.mkdirSync(path.dirname(this.settingsPath), { recursive: true });
-      fs.writeFileSync(this.settingsPath, JSON.stringify(this.settings, null, 2), 'utf8');
-    } catch (_) {}
+    this._saveUserFile(this.settingsPath, this.settings);
   }
 
   init() {
