@@ -363,6 +363,18 @@ test('Ctrl+Alt+P plays or pauses, and the tray shows the shortcut only when it w
   delete fakeElectron.globalShortcut.register;
 });
 
+test('when the player cannot be told to play or pause, the lyrics bar says so', () => {
+  const { app } = makeApp();
+  const notices = [];
+  app._showOverlayNotice = (text) => notices.push(text);
+  app.monitor = { togglePlayPause: () => true };
+  app._togglePlayPause();
+  assert.deepEqual(notices, []);
+  app.monitor = { togglePlayPause: () => false };
+  app._togglePlayPause();
+  assert.deepEqual(notices, [app._t('playPauseFailed')]);
+});
+
 test('word-by-word colouring can be switched from the tray menu', () => {
   let menu = null;
   fakeElectron.Menu.buildFromTemplate = (t) => t;

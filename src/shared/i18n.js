@@ -52,6 +52,7 @@ const MESSAGES = {
     offsetEarlier: '歌詞提早 {sec} 秒',
     offsetLater: '歌詞延後 {sec} 秒',
     offsetZero: '歌詞時間已還原',
+    playPauseFailed: '目前無法控制這個播放器，請直接在播放器上按',
     trayTooltipHidden: 'LyricsMarquee（歌詞已隱藏，點此顯示）',
     shortcutTaken: '快捷鍵 {shortcut} 被其他程式占用，無法使用。要隱藏或顯示歌詞，請用下方按鈕或右下角圖示。',
 
@@ -315,6 +316,7 @@ const MESSAGES = {
     offsetEarlier: '歌词提早 {sec} 秒',
     offsetLater: '歌词延后 {sec} 秒',
     offsetZero: '歌词时间已还原',
+    playPauseFailed: '目前无法控制这个播放器，请直接在播放器上按',
     trayTooltipHidden: 'LyricsMarquee（歌词已隐藏，点此显示）',
     shortcutTaken: '快捷键 {shortcut} 被其他程序占用，无法使用。要隐藏或显示歌词，请用下方按钮或右下角图标。',
 
@@ -574,6 +576,7 @@ const MESSAGES = {
     offsetEarlier: 'Lyrics {sec}s earlier',
     offsetLater: 'Lyrics {sec}s later',
     offsetZero: 'Lyrics timing reset',
+    playPauseFailed: 'This player cannot be controlled right now. Use its own button',
     trayTooltipHidden: 'LyricsMarquee (lyrics hidden, click to show)',
     shortcutTaken: 'The shortcut {shortcut} is used by another app. To hide or show lyrics, use the button below or the tray icon.',
 
@@ -833,6 +836,7 @@ const MESSAGES = {
     offsetEarlier: '歌詞を {sec} 秒早く',
     offsetLater: '歌詞を {sec} 秒遅く',
     offsetZero: '歌詞の時間を元に戻しました',
+    playPauseFailed: '今はこのプレーヤーを操作できません。プレーヤー側で操作してください',
     trayTooltipHidden: 'LyricsMarquee（歌詞は非表示中・クリックで表示）',
     shortcutTaken: 'ショートカット {shortcut} は他のアプリが使用中です。歌詞の表示切替は下のボタンか右下のアイコンから行えます。',
 

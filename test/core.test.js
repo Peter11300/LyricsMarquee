@@ -709,3 +709,43 @@ test('play / pause goes to the player whose song is on screen', () => {
   assert.equal(mac.togglePlayPause(), true);
   assert.deepEqual(runs.pop(), ['/opt/homebrew/bin/media-control', 'toggle-play-pause']);
 });
+
+test('pressing play / pause twice brings back what was playing, also with a second player running (Windows worker)', { skip: process.platform !== 'win32' }, async () => {
+  const { execFile } = require('node:child_process');
+  const { join } = require('node:path');
+  const press = (...args) => new Promise((resolve, reject) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(__dirname, 'support', 'fakePlayers.ps1'),
+      '-Source', join(__dirname, '..', 'src', 'main', 'windowsGsmtc.ps1'), ...args], { timeout: 30_000 },
+    (err, stdout) => (err ? reject(err) : resolve(stdout.trim().split(/\r?\n/).at(-1))));
+  });
+  const [once, twice, later, alone] = await Promise.all([
+    press('-Presses', '1', '-UndoSeconds', '10'),
+    press('-Presses', '2', '-UndoSeconds', '10'),
+    press('-Presses', '2', '-UndoSeconds', '0'),
+    press('-Presses', '2', '-UndoSeconds', '10', '-Chrome', 'Paused')
+  ]);
+  assert.equal(once, 'Spotify=Paused Chrome=Playing');
+  assert.equal(twice, 'Spotify=Playing Chrome=Playing');
+  assert.equal(later, 'Spotify=Paused Chrome=Paused', 'long after, it is about the player on the lyrics bar');
+  assert.equal(alone, 'Spotify=Playing Chrome=Paused');
+});
+
+test('pressing play / pause twice brings back what was playing, also with a second player running (macOS)', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { MediaMonitor } = require('../src/main/mediaMonitor');
+  const press = (waitMs) => {
+    const mac = new MediaMonitor();
+    mac.platform = 'darwin';
+    mac.mediaControlPath = null;
+    const told = [];
+    mac._run = (_cmd, args) => told.push(/application "(\w+)"/.exec(args[1])[1]);
+    mac.lastTrack = { source: 'Spotify', isPlaying: true };
+    mac.togglePlayPause();
+    mac.lastTrack = { source: 'Apple Music', isPlaying: true }; // still playing, so it is on the bar now
+    t.mock.timers.tick(waitMs);
+    mac.togglePlayPause();
+    return told;
+  };
+  assert.deepEqual(press(2000), ['Spotify', 'Spotify']);
+  assert.deepEqual(press(60_000), ['Spotify', 'Music']);
+});

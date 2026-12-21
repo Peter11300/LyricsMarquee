@@ -862,7 +862,7 @@ class LyricsMarqueeApp {
       {
         label: this._withShortcut('trayPlayPause', 'play'),
         enabled: Boolean(this.currentTrack),
-        click: () => this.monitor.togglePlayPause()
+        click: () => this._togglePlayPause()
       },
       {
         label: this._t('trayOpenControlCenter'),
@@ -1172,6 +1172,10 @@ class LyricsMarqueeApp {
     }
   }
 
+  _togglePlayPause() {
+    if (!this.monitor.togglePlayPause()) this._showOverlayNotice(this._t('playPauseFailed'));
+  }
+
   _adjustOffset(delta) {
     const track = this._getEffectiveTrack();
     const next = Math.round((this._getCurrentTrackManualOffset() + delta) * 10) / 10;
@@ -1389,7 +1393,7 @@ class LyricsMarqueeApp {
       this.shortcutOk = false;
     }
     try {
-      this.playShortcutOk = globalShortcut.register('CommandOrControl+Alt+P', () => this.monitor.togglePlayPause());
+      this.playShortcutOk = globalShortcut.register('CommandOrControl+Alt+P', () => this._togglePlayPause());
     } catch (_) {
       this.playShortcutOk = false;
     }

@@ -136,6 +136,12 @@ try {
 $stdin = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
 $request = $stdin.ReadLineAsync()
 
+# Pressing play / pause a second time soon after brings back what the first press paused, even when another player
+# is still running and has taken its place on the lyrics bar.
+$undoSeconds = 10
+$pausedByUs = $null
+$pausedAt = [DateTime]::MinValue
+
 while ($true) {
     try {
         $sessions = $manager.GetSessions()
@@ -202,7 +208,16 @@ while ($true) {
         $line = $request.Result
         if ($null -eq $line) { exit 0 } # the app is gone
         if ($line -eq 'toggle' -and $chosen) {
-            try { $null = $chosen.TryTogglePlayPauseAsync() } catch {}
+            $undo = $false
+            if ($pausedByUs -and ([DateTime]::UtcNow - $pausedAt).TotalSeconds -lt $undoSeconds) {
+                try { $undo = "$($pausedByUs.GetPlaybackInfo().PlaybackStatus)" -eq 'Paused' } catch {} # that player is gone
+            }
+            $target = if ($undo) { $pausedByUs } else { $chosen }
+            try {
+                $pausedByUs = if (-not $undo -and "$($target.GetPlaybackInfo().PlaybackStatus)" -eq 'Playing') { $target } else { $null }
+                $pausedAt = [DateTime]::UtcNow
+                $null = $target.TryTogglePlayPauseAsync()
+            } catch {}
         }
         $request = $stdin.ReadLineAsync()
     }

@@ -46,6 +46,10 @@ function mapSourceName(rawId = '') {
   return SYSTEM_SOURCE;
 }
 
+// Pressing play / pause a second time soon after brings back what the first press paused, even when another player is
+// still running and has taken its place on the lyrics bar. The same as $undoSeconds in windowsGsmtc.ps1.
+const UNDO_PAUSE_MS = 10_000;
+
 function findMediaControlBinary() {
   const candidates = [
     '/opt/homebrew/bin/media-control',
@@ -69,6 +73,7 @@ class MediaMonitor extends EventEmitter {
     this.winProc = null;
     this.winBuffer = '';
     this.lastTrack = null;
+    this.pausedMacApp = null; // { app, at } of the player we paused last
     this.isFullscreen = false;
     this.scriptsDir = options.scriptsDir || __dirname;
   }
@@ -91,7 +96,9 @@ class MediaMonitor extends EventEmitter {
       return true;
     }
     if (this.platform !== 'darwin') return false;
-    const app = { Spotify: 'Spotify', 'Apple Music': 'Music' }[this.lastTrack && this.lastTrack.source];
+    const undo = this.pausedMacApp && Date.now() - this.pausedMacApp.at < UNDO_PAUSE_MS;
+    const app = undo ? this.pausedMacApp.app : { Spotify: 'Spotify', 'Apple Music': 'Music' }[this.lastTrack && this.lastTrack.source];
+    this.pausedMacApp = app && !undo && this.lastTrack.isPlaying ? { app, at: Date.now() } : null;
     if (app) this._run('/usr/bin/osascript', ['-e', `tell application "${app}" to playpause`]);
     else if (this.mediaControlPath) this._run(this.mediaControlPath, ['toggle-play-pause']);
     else return false;
