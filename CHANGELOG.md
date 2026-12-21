@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [Unreleased]
+## [1.5.1] - 2026-12-21
 ### Changed
 - **Uses about 80 MB less memory**: the Simplified / Traditional Chinese dictionary is kept once instead of four times, with the same results.
 - Takes about 40 MB less disk space: only the four interface languages are shipped with the browser engine.
