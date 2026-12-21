@@ -26,15 +26,15 @@
 **[リリースページ（Releases）](https://github.com/Peter11300/LyricsMarquee/releases/latest)** からお使いの OS 用ファイルをダウンロードしてください：
 
 ### 🪟 Windows 10 / 11
-1. **`LyricsMarquee-Setup-1.5.0.exe`** をダウンロード（ワンクリックインストーラー推奨。ポータブル版は `LyricsMarquee-1.5.0-win.zip`）。
+1. **`LyricsMarquee-Setup-1.5.1.exe`** をダウンロード（ワンクリックインストーラー推奨。ポータブル版は `LyricsMarquee-1.5.1-win.zip`）。
 2. ダブルクリックで数秒で自動インストール（管理者権限不要）、デスクトップアイコンを作成し **「クイック設定センター」** が開きます。
 3. **「Windows によって PC が保護されました」と表示された場合**：個人の無料オープンソースソフトのため商用署名がありません。**「詳細情報」→「実行」** をクリックしてください。
 4. Spotify、Chrome / Edge（YouTube / YouTube Music）、Apple Music で曲を再生すると歌詞が自動表示されます！
 
 ### 🍎 macOS（Apple Silicon M1–M4 / Intel）
 1. Mac のチップに合わせてダウンロード：
-   - **Apple Silicon（M1 / M2 / M3 / M4）**：**`LyricsMarquee-1.5.0-arm64.dmg`**
-   - **Intel Mac**：**`LyricsMarquee-1.5.0-x64.dmg`**
+   - **Apple Silicon（M1 / M2 / M3 / M4）**：**`LyricsMarquee-1.5.1-arm64.dmg`**
+   - **Intel Mac**：**`LyricsMarquee-1.5.1-x64.dmg`**
 2. `.dmg` を開き、**LyricsMarquee** を **Applications** フォルダへドラッグします。
 3. **初回起動時に未署名警告が出た場合**：「システム設定 → プライバシーとセキュリティ」の下部から **「このまま開く」** を押してください。
 4. 初回に Spotify / Apple Music のオートメーション権限を求められたら **「許可」** を選択してください。*(ブラウザの高精度同期には `brew install media-control` がおすすめです。)*
