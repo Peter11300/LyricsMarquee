@@ -8,6 +8,18 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 - Takes about 40 MB less disk space: only the four interface languages are shipped with the browser engine.
 - Drawing the lyrics bar costs a little less CPU: a background blur that never had a visible effect is gone.
 
+### Fixed
+- **Settings and lyric timings could be lost**: a full disk, a power cut or a virus scanner holding the file at startup put everything back to the defaults. The files are now swapped in whole and kept twice.
+- **An update could hang at 99%** when the disk was full or the installer was in use, until the app was restarted. It now ends with the reason and can be tried again.
+- The app closed for an update even when the installer had not started (taken away by a virus scanner, for example).
+- The "new version" dialog opened again every six hours on top of the unanswered one, also during the download.
+- The progress of an update and the reason of a failure were replaced by "Update now" a second later while music was playing.
+- Pressing Play / Pause twice stopped both players when two were running. Within ten seconds, the second press now brings back what the first one paused.
+- Play / Pause says so on the lyrics bar when there is no way to reach the player.
+- Word-by-word lyrics showed wrong Traditional characters in lines with certain words (理发 → 理發 instead of 理髮).
+- After a short failure of LRCLIB, a song could stay without word-by-word lyrics for a week.
+- The timing of a song was forgotten when the browser reported its length late, or a second longer or shorter.
+
 ## [1.5.0] - 2026-12-21
 ### Added
 - **Words light up as they are sung**, like karaoke, in one line, several lines and full screen. Word timing comes from the AMLL TTML database, LRCLIB and Unison; songs without it keep showing whole lines. Can be switched off in the settings window.

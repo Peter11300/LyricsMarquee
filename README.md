@@ -87,6 +87,7 @@
 | `src/main/wordLyrics.js` | 逐字歌詞：讀取 AMLL / LRCLIB / Unison，檢查是不是真的逐字，並對齊到正在播的版本 |
 | `src/shared/appearance.js` | 自訂外觀的配色、檢查與套用 |
 | `src/main/userFile.js` | 設定與時間調整的安全存檔（先寫好再換上，並保留備份） |
+| `src/main/trackOffsets.js` | 每首歌各自的時間調整 |
 | `src/main/mvSyncService.js` | 三層 YouTube MV 自動對時（SponsorBlock / 手動 CC / 8 頻段音訊頻譜對齊） |
 | `src/main/updateService.js` | GitHub Releases 自動版本檢查、PE/DMG 驗證與一鍵更新 |
 | `src/main/index.js` | Electron 主程序、零搶焦點懸浮視窗、系統匣選單、快速設定中心 |
