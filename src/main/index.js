@@ -168,19 +168,29 @@ class LyricsMarqueeApp {
     }
   }
 
-  _trackOffsetKey(track) {
-    if (!track) return '';
-    return `${(track.rawTitle || track.title || '').toLowerCase()}::${Math.round((track.duration || 0) / 5)}`;
+  /**
+   * Under which name the timing of this song is stored ('' = nowhere), and under which it is to be saved. The length
+   * tells versions of a song apart, but a browser may report it late and not always the same: the nearest one counts.
+   */
+  _trackOffsetKeys(track) {
+    const title = `${(track.rawTitle || track.title || '').toLowerCase()}::`;
+    const length = Math.round((track.duration || 0) / 5);
+    const UNKNOWN = 1.5; // one of the two lengths is not known: less sure than the next 5 seconds
+    const [nearest] = Object.keys(this.trackOffsets)
+      .filter((key) => key.startsWith(title) && /^\d+$/.test(key.slice(title.length)))
+      .map((key) => ({ key, stored: Number(key.slice(title.length)) }))
+      .map(({ key, stored }) => ({ key, away: length === stored ? 0 : length && stored ? Math.abs(length - stored) : UNKNOWN }))
+      .filter(({ away }) => away <= UNKNOWN)
+      .sort((x, y) => x.away - y.away);
+    const stored = nearest ? nearest.key : '';
+    return { stored, target: length ? title + length : stored || title + length };
   }
 
   _getCurrentTrackManualOffset() {
     const track = this._getEffectiveTrack();
     if (!track) return Number(this.settings.lyricOffsetSec || 0);
-    const key = this._trackOffsetKey(track);
-    if (key && Object.prototype.hasOwnProperty.call(this.trackOffsets, key)) {
-      return Number(this.trackOffsets[key] || 0);
-    }
-    return 0;
+    const { stored } = this._trackOffsetKeys(track);
+    return stored ? Number(this.trackOffsets[stored] || 0) : 0;
   }
 
   _loadSettings() {
@@ -1176,17 +1186,19 @@ class LyricsMarqueeApp {
     if (!this.monitor.togglePlayPause()) this._showOverlayNotice(this._t('playPauseFailed'));
   }
 
+  _storeTrackOffset(track, sec) {
+    const { stored, target } = this._trackOffsetKeys(track);
+    // Re-added at the end: the list is trimmed from the front, so a song just adjusted is the last to go
+    const { [stored]: _previous, ...others } = this.trackOffsets;
+    this.trackOffsets = sec === 0 ? others : { ...others, [target]: sec };
+    this._saveTrackOffsets();
+  }
+
   _adjustOffset(delta) {
     const track = this._getEffectiveTrack();
     const next = Math.round((this._getCurrentTrackManualOffset() + delta) * 10) / 10;
     if (track) {
-      const key = this._trackOffsetKey(track);
-      if (key) {
-        // Re-added at the end: the list is trimmed from the front, so a song just adjusted is the last to go
-        const { [key]: _previous, ...others } = this.trackOffsets;
-        this.trackOffsets = next === 0 ? others : { ...others, [key]: next };
-        this._saveTrackOffsets();
-      }
+      this._storeTrackOffset(track, next);
       this._rebuildTrayMenu();
       this._broadcastState();
     } else {
@@ -1200,11 +1212,7 @@ class LyricsMarqueeApp {
   _resetOffset() {
     const track = this._getEffectiveTrack();
     if (track) {
-      const key = this._trackOffsetKey(track);
-      if (key && Object.prototype.hasOwnProperty.call(this.trackOffsets, key)) {
-        delete this.trackOffsets[key];
-        this._saveTrackOffsets();
-      }
+      this._storeTrackOffset(track, 0);
       this._rebuildTrayMenu();
       this._broadcastState();
     } else {

@@ -162,6 +162,27 @@ test('the timing of a song that was just adjusted is the last one to be forgotte
   assert.equal(Object.keys(app.trackOffsets).length, 500);
 });
 
+test('the timing of a song is kept when its length arrives later or differs a little', () => {
+  const { app } = makeApp();
+  const at = (length) => { app.currentTrack = song('A', length); return app._getCurrentTrackManualOffset(); };
+  at(null);
+  app._adjustOffset(1.5); // the browser has not said yet how long it is
+  assert.equal(at(212.4), 1.5);
+  app._adjustOffset(0.5);
+  for (const length of [null, 212.4, 212.6, 211]) assert.equal(at(length), 2, `length ${length}`);
+  assert.equal(at(300), 0, 'another version of the song');
+  app._adjustOffset(-1);
+  assert.deepEqual([at(300), at(212.4)], [-1, 2], 'each version keeps its own');
+  at(212.6);
+  app._resetOffset();
+  assert.deepEqual([at(212.4), at(212.6), at(300)], [0, 0, -1]);
+  at(212.4);
+  app._adjustOffset(0.5);
+  at(212.6);
+  app._adjustOffset(-0.5);
+  assert.deepEqual([at(212.4), at(212.6)], [0, 0], 'back to zero by hand');
+});
+
 test('damaged settings and timings come back from their backup at the next start', () => {
   const { settingsPath, trackOffsetsPath } = new LyricsMarqueeApp();
   const first = new LyricsMarqueeApp();
