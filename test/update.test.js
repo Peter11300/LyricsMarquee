@@ -56,6 +56,16 @@ for (const [method, asset] of Object.entries(KINDS)) {
     await assert.rejects(download());
   });
 
+  test(`${method}: an answer without content, or with something else, is an error and leaves nothing behind`, { timeout: 10_000 }, async (t) => {
+    let answer = null;
+    const dir = prepare(t, () => answer);
+    const wrong = [null, Buffer.from('MZ too small'), ...(asset.isWindowsExe ? [Buffer.alloc(SIZE, '<html>')] : [])];
+    for (answer of wrong) {
+      await assert.rejects(download());
+      assert.deepEqual(fs.readdirSync(dir), []);
+    }
+  });
+
   test(`${method}: a connection that breaks leaves no half file behind`, async (t) => {
     const dir = prepare(t, () => new ReadableStream({
       start(controller) { controller.enqueue(body().subarray(0, 1000)); },

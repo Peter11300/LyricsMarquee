@@ -7,28 +7,29 @@ const fs = require('fs');
 const path = require('path');
 
 const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']); // held by a virus scanner or a backup program
-const LOCK_TRIES = 10;
 const LOCK_WAIT_MS = 50;
+const READ_TRIES = 10;
+const REPLACE_TRIES = 3;
 
 const backupOf = (file) => `${file}.bak`;
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-function whileLocked(action) {
+function whileLocked(maxTries, action) {
   for (let tries = 1; ; tries++) {
     try {
       return action();
     } catch (err) {
-      if (!LOCKED.has(err.code) || tries >= LOCK_TRIES) throw err;
+      if (!LOCKED.has(err.code) || tries >= maxTries) throw err;
       pause(LOCK_WAIT_MS);
     }
   }
 }
 
-function replaceFile(file, text, { flush = false } = {}) {
+function replaceFile(file, text) {
   const fresh = `${file}.tmp`;
   try {
-    fs.writeFileSync(fresh, text, { encoding: 'utf8', flush });
-    whileLocked(() => fs.renameSync(fresh, file));
+    fs.writeFileSync(fresh, text, { encoding: 'utf8', flush: true }); // on the disk before the old one goes, in case the power does
+    whileLocked(REPLACE_TRIES, () => fs.renameSync(fresh, file));
   } catch (err) {
     fs.rmSync(fresh, { force: true });
     throw err;
@@ -36,14 +37,19 @@ function replaceFile(file, text, { flush = false } = {}) {
 }
 
 function parseFile(file) {
-  const text = whileLocked(() => fs.readFileSync(file, 'utf8'));
+  const text = whileLocked(READ_TRIES, () => fs.readFileSync(file, 'utf8'));
   const value = JSON.parse(text);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${path.basename(file)} holds no settings`);
   return { value, text };
 }
 
-/** @returns {object | null} null when there is no such file, or neither it nor its backup can be read */
+/**
+ * @param {(err: Error) => void} onError told about problems that lose nothing
+ * @returns {object | null} null when nothing usable was ever saved
+ * @throws when there is a file, but another program does not let us read it: do not save over it
+ */
 function readUserFile(file, onError = () => {}) {
+  let problem;
   try {
     const { value, text } = parseFile(file);
     try {
@@ -53,23 +59,34 @@ function readUserFile(file, onError = () => {}) {
     }
     return value;
   } catch (err) {
-    if (err.code === 'ENOENT') return null;
-    onError(err);
+    problem = err;
   }
   try {
-    return parseFile(backupOf(file)).value;
+    const { value } = parseFile(backupOf(file));
+    onError(problem);
+    return value;
   } catch (err) {
-    onError(err);
+    if (LOCKED.has(problem.code)) throw problem;
+    if (problem.code !== 'ENOENT') onError(problem);
     return null;
   }
 }
 
-/** @throws when it could not be saved; the file is then what it was before */
+/** @throws when it could not be saved; what was saved before is then still there */
 function writeUserFile(file, value) {
   const text = JSON.stringify(value, null, 2);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  replaceFile(file, text, { flush: true }); // on the disk before the old one goes, in case the power does
-  replaceFile(backupOf(file), text);
+  try {
+    replaceFile(backupOf(file), text);
+  } catch (err) {
+    if (!LOCKED.has(err.code)) throw err; // locked: an older backup is still a whole one
+  }
+  try {
+    replaceFile(file, text);
+  } catch (err) {
+    if (!LOCKED.has(err.code)) throw err;
+    fs.writeFileSync(file, text, 'utf8'); // open in a program that allows writing but not replacing; the backup is whole
+  }
 }
 
 module.exports = { readUserFile, writeUserFile };

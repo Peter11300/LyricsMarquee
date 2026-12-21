@@ -162,25 +162,86 @@ test('the timing of a song that was just adjusted is the last one to be forgotte
   assert.equal(Object.keys(app.trackOffsets).length, 500);
 });
 
-test('the timing of a song is kept when its length arrives later or differs a little', () => {
+const timings = (trackOffsets = {}) => {
   const { app } = makeApp();
+  app._saveTrackOffsets = noop;
+  app.trackOffsets = trackOffsets;
   const at = (length) => { app.currentTrack = song('A', length); return app._getCurrentTrackManualOffset(); };
-  at(null);
-  app._adjustOffset(1.5); // the browser has not said yet how long it is
+  return { app, at, set: (length, sec) => app._adjustOffset(sec - at(length)), reset: (length) => { at(length); app._resetOffset(); } };
+};
+const stored = (length) => `歌手 - a::${length}`; // as written up to 1.5.0: length in steps of five seconds, 0 = not known
+
+test('the timing of a song is kept when its length arrives later or differs a little', () => {
+  const { at, set, reset } = timings();
+  set(null, 1.5); // the browser has not said yet how long it is
   assert.equal(at(212.4), 1.5);
-  app._adjustOffset(0.5);
+  set(212.4, 2);
   for (const length of [null, 212.4, 212.6, 211]) assert.equal(at(length), 2, `length ${length}`);
-  assert.equal(at(300), 0, 'another version of the song');
-  app._adjustOffset(-1);
-  assert.deepEqual([at(300), at(212.4)], [-1, 2], 'each version keeps its own');
-  at(212.6);
-  app._resetOffset();
-  assert.deepEqual([at(212.4), at(212.6), at(300)], [0, 0, -1]);
-  at(212.4);
-  app._adjustOffset(0.5);
-  at(212.6);
-  app._adjustOffset(-0.5);
-  assert.deepEqual([at(212.4), at(212.6)], [0, 0], 'back to zero by hand');
+  set(212.6, 1);
+  assert.equal(at(212.4), 1);
+  reset(211.5);
+  for (const length of [null, 212.4, 212.6]) assert.equal(at(length), 0, `length ${length}`);
+});
+
+test('every version of a song keeps its own timing, also when the lengths are close', () => {
+  const { at, set, reset } = timings();
+  set(210, 2);
+  assert.equal(at(216), 0, 'another version');
+  set(216, 1);
+  set(300, -1);
+  assert.deepEqual([at(210), at(216), at(300)], [2, 1, -1]);
+  reset(216);
+  assert.deepEqual([at(210), at(216), at(300)], [2, 0, -1]);
+  assert.equal(at(null), 0, 'length not known yet: no guessing between two versions');
+  set(null, 0.5);
+  assert.deepEqual([at(210), at(300)], [2, -1]);
+});
+
+test('timings stored by 1.5.0 still apply, and setting one back to zero leaves no older one behind', () => {
+  for (const old of [{ [stored(42)]: 2 }, { [stored(0)]: 1.5, [stored(42)]: 2 }, { [stored(42)]: 2, [stored(43)]: 0.5 }]) {
+    const { app, at, set, reset } = timings({ ...old, 'other::42': 9 });
+    assert.equal(at(210), 2);
+    reset(212.4);
+    assert.equal(at(212.4), 0, JSON.stringify(old));
+    set(212.4, 0.5);
+    set(212.4, 0);
+    assert.equal(at(212.6), 0);
+    assert.equal(app.trackOffsets['other::42'], 9);
+  }
+});
+
+test('settings that cannot be read at the start are left alone instead of being replaced by the defaults', (t) => {
+  const { settingsPath } = new LyricsMarqueeApp();
+  fs.writeFileSync(settingsPath, '{"fontSize":32}');
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (target, ...rest) => {
+    if (target === settingsPath) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+    return read(target, ...rest);
+  });
+  const app = new LyricsMarqueeApp();
+  t.mock.restoreAll();
+  try {
+    app.settings = { ...app.settings, hasSeenWelcome: true };
+    app._saveSettings();
+    assert.equal(new LyricsMarqueeApp().settings.fontSize, 32);
+  } finally {
+    for (const file of [settingsPath, `${settingsPath}.bak`]) fs.rmSync(file, { force: true });
+  }
+});
+
+test('what could not be saved is saved when the app closes', (t) => {
+  const app = new LyricsMarqueeApp();
+  const mock = t.mock.method(fs, 'writeFileSync', () => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); });
+  app.settings = { ...app.settings, fontSize: 32 };
+  app._saveSettings();
+  mock.mock.restore();
+  try {
+    assert.equal(fs.existsSync(app.settingsPath), false);
+    app._saveWhatIsLeft();
+    assert.equal(new LyricsMarqueeApp().settings.fontSize, 32);
+  } finally {
+    for (const file of [app.settingsPath, `${app.settingsPath}.bak`]) fs.rmSync(file, { force: true });
+  }
 });
 
 test('damaged settings and timings come back from their backup at the next start', () => {
@@ -490,5 +551,24 @@ test('the app closes for the installer only when that has really started', { ski
     assert.equal(quits, 1);
   } finally {
     fakeElectron.app.quit = noop;
+  }
+});
+
+test('a disk image that cannot be opened is an error, not a finished update (macOS)', async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+  try {
+    const { app } = makeApp();
+    app.updateInfo = { ...UPDATE, installerAsset: { name: 'App.dmg', isMacDmg: true } };
+    app.updateService = { downloadMacDmg: async () => '/tmp/App.dmg' };
+    fakeElectron.shell.openPath = async () => 'damaged';
+    assert.deepEqual(await app._downloadAndInstallUpdate(), { ok: false, message: 'damaged' });
+    assert.equal(app.updateProgress.state, 'error');
+    fakeElectron.shell.openPath = async () => '';
+    assert.equal((await app._downloadAndInstallUpdate()).ok, true);
+    assert.equal(app.updateProgress, null);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+    delete fakeElectron.shell.openPath;
   }
 });

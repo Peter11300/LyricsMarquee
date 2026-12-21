@@ -148,6 +148,7 @@ class UpdateService {
       onProgress({ pct: 100, received: size, total: size });
       return destPath;
     } catch (err) {
+      out.destroy();
       if (!out.closed) await new Promise((resolve) => { out.once('close', resolve); }); // it may still be opening the file
       try { fs.unlinkSync(destPath); } catch (_) {}
       throw err;

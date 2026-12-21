@@ -1,9 +1,10 @@
 # Runs the real loop of windowsGsmtc.ps1 with made-up players. Nothing on this computer is controlled.
-# -Presses: how often play / pause is pressed. -UndoSeconds 0: the presses are far apart. Prints "Spotify=... Chrome=...".
-param($Source, [int]$Presses, [int]$UndoSeconds, $Chrome = 'Playing')
+# -Presses: how often play / pause is pressed. -UndoSeconds 0: the presses are far apart (default: as in the script). Prints "Spotify=... Chrome=...".
+param($Source, [int]$Presses, [int]$UndoSeconds = -1, $Chrome = 'Playing')
 
 $text = [IO.File]::ReadAllText($Source)
 $loop = $text.Substring($text.IndexOf('while ($true) {'))
+if ($UndoSeconds -lt 0) { $UndoSeconds = [int][regex]::Match($text, '(?m)^\$undoSeconds = (\d+)').Groups[1].Value }
 Add-Type 'public static class LyricsFullscreenDetector { public static bool IsForegroundFullscreen() { return false; } }'
 function Await-WinRT($task, $type) { return $task }
 

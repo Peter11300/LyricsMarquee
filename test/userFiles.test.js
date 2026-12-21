@@ -53,7 +53,7 @@ test('a full disk leaves the file as it was, and says so', (t) => {
   });
   assert.throws(() => writeUserFile(file, { fontSize: 21 }), { code: 'ENOSPC' });
   t.mock.restoreAll();
-  assert.deepEqual(readUserFile(file), { fontSize: 32 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { fontSize: 32 }, 'the file itself, not only its backup');
   assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((name) => name.endsWith('.tmp')), []);
 });
 
@@ -81,4 +81,48 @@ test('no room for the backup does not make a good file unreadable', (t) => {
   const errors = [];
   assert.deepEqual(readUserFile(file, (err) => errors.push(err.code)), { fontSize: 32 });
   assert.deepEqual(errors, ['ENOSPC']);
+});
+
+test('a file that is gone is read from its backup', (t) => {
+  const file = withFile(t);
+  writeUserFile(file, { fontSize: 32 });
+  fs.rmSync(file); // quarantined, or deleted by mistake
+  assert.deepEqual(readUserFile(file), { fontSize: 32 });
+});
+
+test('a file that is locked and has no backup is an error, not "nothing saved yet"', (t) => {
+  const file = withFile(t);
+  fs.writeFileSync(file, '{"fontSize":32}');
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (target, ...rest) => { if (target === file) throw failure('EBUSY'); return read(target, ...rest); });
+  assert.throws(() => readUserFile(file), { code: 'EBUSY' });
+});
+
+test('what is saved is on the disk before the old file goes, and a file that cannot be replaced is written in place', (t) => {
+  const file = withFile(t);
+  writeUserFile(file, { fontSize: 32 });
+  const write = fs.writeFileSync;
+  const rename = fs.renameSync;
+  const written = [];
+  let locked = 2;
+  t.mock.method(fs, 'writeFileSync', (target, text, options) => { written.push([path.basename(target), options.flush]); write(target, text, options); });
+  t.mock.method(fs, 'renameSync', (from, to) => { if (to === file && locked-- > 0) throw failure('EPERM'); rename(from, to); });
+  writeUserFile(file, { fontSize: 21 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { fontSize: 21 });
+  assert.deepEqual(written, [['settings.json.bak.tmp', true], ['settings.json.tmp', true]], 'locked for a moment: still replaced as a whole');
+
+  locked = Infinity; // a backup program that has it open: may be written, not replaced
+  writeUserFile(file, { fontSize: 26 });
+  t.mock.restoreAll();
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { fontSize: 26 });
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).sort(), ['settings.json', 'settings.json.bak']);
+});
+
+test('a backup that is locked does not keep the file itself from being saved', (t) => {
+  const file = withFile(t);
+  writeUserFile(file, { fontSize: 32 });
+  const rename = fs.renameSync;
+  t.mock.method(fs, 'renameSync', (from, to) => { if (to.endsWith('.bak')) throw failure('EPERM'); rename(from, to); });
+  writeUserFile(file, { fontSize: 21 });
+  assert.deepEqual(readUserFile(file), { fontSize: 21 });
 });

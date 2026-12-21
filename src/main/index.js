@@ -18,6 +18,7 @@ const path = require('path');
 const fs = require('fs');
 
 const { readUserFile, writeUserFile } = require('./userFile');
+const { getOffset, withOffset } = require('./trackOffsets');
 const { MediaMonitor, SYSTEM_SOURCE } = require('./mediaMonitor');
 const { LyricsService, LyricsUnavailableError, toTraditional } = require('./lyricsService');
 const { WordLyricsService } = require('./wordLyrics');
@@ -87,6 +88,8 @@ const KNOWN_SOURCES = ['Spotify', 'Edge', 'Chrome', 'Firefox', 'VLC', 'Apple Mus
 
 class LyricsMarqueeApp {
   constructor() {
+    this.unsaved = new Map(); // file -> what could not be written to it
+    this.unreadable = new Set(); // files that are there but could not be read: not to be replaced by the defaults
     this.settingsPath = path.join(app.getPath('userData'), 'settings.json');
     this.trackOffsetsPath = path.join(app.getPath('userData'), 'track-offsets.json');
     this.settings = this._loadSettings();
@@ -151,7 +154,7 @@ class LyricsMarqueeApp {
   }
 
   _loadTrackOffsets() {
-    return readUserFile(this.trackOffsetsPath, (err) => logFatalError('track-offsets', err)) || {};
+    return this._readUserFile(this.trackOffsetsPath) || {};
   }
 
   _saveTrackOffsets() {
@@ -160,41 +163,39 @@ class LyricsMarqueeApp {
     this._saveUserFile(this.trackOffsetsPath, this.trackOffsets);
   }
 
-  _saveUserFile(file, value) {
+  _readUserFile(file) {
     try {
-      writeUserFile(file, value);
+      return readUserFile(file, (err) => logFatalError(path.basename(file), err));
     } catch (err) {
-      logFatalError(path.basename(file), err); // still in use until the app is closed; the next change tries again
+      logFatalError(path.basename(file), err);
+      this.unreadable.add(file);
+      return null;
     }
   }
 
-  /**
-   * Under which name the timing of this song is stored ('' = nowhere), and under which it is to be saved. The length
-   * tells versions of a song apart, but a browser may report it late and not always the same: the nearest one counts.
-   */
-  _trackOffsetKeys(track) {
-    const title = `${(track.rawTitle || track.title || '').toLowerCase()}::`;
-    const length = Math.round((track.duration || 0) / 5);
-    const UNKNOWN = 1.5; // one of the two lengths is not known: less sure than the next 5 seconds
-    const [nearest] = Object.keys(this.trackOffsets)
-      .filter((key) => key.startsWith(title) && /^\d+$/.test(key.slice(title.length)))
-      .map((key) => ({ key, stored: Number(key.slice(title.length)) }))
-      .map(({ key, stored }) => ({ key, away: length === stored ? 0 : length && stored ? Math.abs(length - stored) : UNKNOWN }))
-      .filter(({ away }) => away <= UNKNOWN)
-      .sort((x, y) => x.away - y.away);
-    const stored = nearest ? nearest.key : '';
-    return { stored, target: length ? title + length : stored || title + length };
+  _saveUserFile(file, value) {
+    if (this.unreadable.has(file)) return;
+    try {
+      writeUserFile(file, value);
+      this.unsaved.delete(file);
+    } catch (err) {
+      logFatalError(path.basename(file), err);
+      this.unsaved.set(file, value); // tried again with the next change, or when the app closes
+    }
+  }
+
+  _saveWhatIsLeft() {
+    for (const [file, value] of this.unsaved) this._saveUserFile(file, value);
   }
 
   _getCurrentTrackManualOffset() {
     const track = this._getEffectiveTrack();
     if (!track) return Number(this.settings.lyricOffsetSec || 0);
-    const { stored } = this._trackOffsetKeys(track);
-    return stored ? Number(this.trackOffsets[stored] || 0) : 0;
+    return getOffset(this.trackOffsets, track);
   }
 
   _loadSettings() {
-    const stored = readUserFile(this.settingsPath, (err) => logFatalError('settings', err));
+    const stored = this._readUserFile(this.settingsPath);
     if (stored) return { ...DEFAULT_SETTINGS, ...stored, appearance: sanitizeAppearance(stored.appearance) };
     const detected = resolveLanguage('auto', app.getLocale());
     return {
@@ -1187,10 +1188,7 @@ class LyricsMarqueeApp {
   }
 
   _storeTrackOffset(track, sec) {
-    const { stored, target } = this._trackOffsetKeys(track);
-    // Re-added at the end: the list is trimmed from the front, so a song just adjusted is the last to go
-    const { [stored]: _previous, ...others } = this.trackOffsets;
-    this.trackOffsets = sec === 0 ? others : { ...others, [target]: sec };
+    this.trackOffsets = withOffset(this.trackOffsets, track, sec);
     this._saveTrackOffsets();
   }
 
@@ -1964,6 +1962,7 @@ app.on('window-all-closed', (e) => {
 });
 
 app.on('before-quit', () => {
+  instance._saveWhatIsLeft();
   instance.cleanup();
 });
 

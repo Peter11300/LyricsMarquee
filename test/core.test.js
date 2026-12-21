@@ -528,8 +528,9 @@ test('play / pause goes to the player whose song is on screen', () => {
   mac.lastTrack = { source: 'Apple Music' };
   mac.mediaControlPath = null;
   assert.equal(mac.togglePlayPause(), true);
-  assert.deepEqual(runs.pop(), ['/usr/bin/osascript', '-e', 'tell application "Music" to playpause']);
+  assert.deepEqual(runs.pop(), ['/usr/bin/osascript', '-e', 'if application "Music" is running then tell application "Music" to playpause'], 'never starts a player that was closed');
   mac.lastTrack = { source: 'Chrome' };
+  mac.pausedOnMac = null;
   assert.equal(mac.togglePlayPause(), false, 'a browser cannot be told without media-control');
   mac.mediaControlPath = '/opt/homebrew/bin/media-control';
   assert.equal(mac.togglePlayPause(), true);
@@ -545,10 +546,10 @@ test('pressing play / pause twice brings back what was playing, also with a seco
     (err, stdout) => (err ? reject(err) : resolve(stdout.trim().split(/\r?\n/).at(-1))));
   });
   const [once, twice, later, alone] = await Promise.all([
-    press('-Presses', '1', '-UndoSeconds', '10'),
-    press('-Presses', '2', '-UndoSeconds', '10'),
+    press('-Presses', '1'),
+    press('-Presses', '2'),
     press('-Presses', '2', '-UndoSeconds', '0'),
-    press('-Presses', '2', '-UndoSeconds', '10', '-Chrome', 'Paused')
+    press('-Presses', '2', '-Chrome', 'Paused')
   ]);
   assert.equal(once, 'Spotify=Paused Chrome=Playing');
   assert.equal(twice, 'Spotify=Playing Chrome=Playing');
@@ -559,19 +560,20 @@ test('pressing play / pause twice brings back what was playing, also with a seco
 test('pressing play / pause twice brings back what was playing, also with a second player running (macOS)', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   const { MediaMonitor } = require('../src/main/mediaMonitor');
-  const press = (waitMs) => {
+  const press = (first, second, waitMs) => {
     const mac = new MediaMonitor();
     mac.platform = 'darwin';
-    mac.mediaControlPath = null;
+    mac.mediaControlPath = '/bin/media-control';
     const told = [];
-    mac._run = (_cmd, args) => told.push(/application "(\w+)"/.exec(args[1])[1]);
-    mac.lastTrack = { source: 'Spotify', isPlaying: true };
+    mac._run = (cmd, args) => told.push(cmd === '/bin/media-control' ? 'media-control' : /tell application "(\w+)"/.exec(args[1])[1]);
+    mac.lastTrack = { source: first, isPlaying: true };
     mac.togglePlayPause();
-    mac.lastTrack = { source: 'Apple Music', isPlaying: true }; // still playing, so it is on the bar now
+    mac.lastTrack = { source: second, isPlaying: true }; // still playing, so it is on the bar now
     t.mock.timers.tick(waitMs);
     mac.togglePlayPause();
     return told;
   };
-  assert.deepEqual(press(2000), ['Spotify', 'Spotify']);
-  assert.deepEqual(press(60_000), ['Spotify', 'Music']);
+  assert.deepEqual(press('Spotify', 'Apple Music', 2000), ['Spotify', 'Spotify']);
+  assert.deepEqual(press('Spotify', 'Apple Music', 60_000), ['Spotify', 'Music']);
+  assert.deepEqual(press('Chrome', 'Spotify', 2000), ['media-control', 'media-control']);
 });

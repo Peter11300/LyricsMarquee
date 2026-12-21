@@ -73,7 +73,7 @@ class MediaMonitor extends EventEmitter {
     this.winProc = null;
     this.winBuffer = '';
     this.lastTrack = null;
-    this.pausedMacApp = null; // { app, at } of the player we paused last
+    this.pausedOnMac = null; // { command, at } of the last pause
     this.isFullscreen = false;
     this.scriptsDir = options.scriptsDir || __dirname;
   }
@@ -96,13 +96,20 @@ class MediaMonitor extends EventEmitter {
       return true;
     }
     if (this.platform !== 'darwin') return false;
-    const undo = this.pausedMacApp && Date.now() - this.pausedMacApp.at < UNDO_PAUSE_MS;
-    const app = undo ? this.pausedMacApp.app : { Spotify: 'Spotify', 'Apple Music': 'Music' }[this.lastTrack && this.lastTrack.source];
-    this.pausedMacApp = app && !undo && this.lastTrack.isPlaying ? { app, at: Date.now() } : null;
-    if (app) this._run('/usr/bin/osascript', ['-e', `tell application "${app}" to playpause`]);
-    else if (this.mediaControlPath) this._run(this.mediaControlPath, ['toggle-play-pause']);
-    else return false;
+    const undo = this.pausedOnMac && Date.now() - this.pausedOnMac.at < UNDO_PAUSE_MS;
+    const command = undo ? this.pausedOnMac.command : this._macToggleCommand();
+    this.pausedOnMac = command && !undo && this.lastTrack && this.lastTrack.isPlaying ? { command, at: Date.now() } : null;
+    if (!command) return false;
+    this._run(...command);
     return true;
+  }
+
+  /** [program, arguments] that plays or pauses the player whose song is shown, null when there is no way to tell it */
+  _macToggleCommand() {
+    const app = { Spotify: 'Spotify', 'Apple Music': 'Music' }[this.lastTrack && this.lastTrack.source];
+    // "is running": telling a closed program anything would start it
+    if (app) return ['/usr/bin/osascript', ['-e', `if application "${app}" is running then tell application "${app}" to playpause`]];
+    return this.mediaControlPath ? [this.mediaControlPath, ['toggle-play-pause']] : null;
   }
 
   _run(cmd, args) {
