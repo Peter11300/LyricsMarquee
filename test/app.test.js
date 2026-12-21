@@ -378,3 +378,84 @@ test('word-by-word colouring can be switched from the tray menu', () => {
   delete fakeElectron.Menu.buildFromTemplate;
   app.cleanupTimers();
 });
+
+const UPDATE = { ok: true, hasUpdate: true, latestVersion: '9.0.0', currentVersion: '0.0.0', releaseUrl: 'https://example.com', installerAsset: { name: 'Setup.exe', isWindowsExe: true } };
+
+test('there is one update dialog at most, and none while the update is downloading', async () => {
+  const { app } = makeApp();
+  const open = [];
+  fakeElectron.dialog.showMessageBox = (options) => new Promise((resolve) => {
+    const box = { resolve, closed: false };
+    options.signal?.addEventListener('abort', () => { box.closed = true; resolve({ response: options.cancelId }); });
+    open.push(box);
+  });
+  app.updateService = { checkForUpdates: async () => UPDATE };
+  let windowsOpened = 0;
+  app._openWelcomeWindow = () => { windowsOpened++; };
+  try {
+    for (let i = 0; i < 8; i++) { await app._checkForUpdates({ interactive: false }); await settle(); }
+    assert.equal(open.length, 1, 'eight automatic checks, nobody answered');
+
+    // Asked for by hand: the old one may be behind other windows, so it is replaced
+    await app._checkForUpdates({ interactive: true });
+    await settle();
+    assert.deepEqual(open.map((box) => box.closed), [true, false]);
+    assert.equal(app.settings.dismissedUpdateVersion, '', 'being replaced is not "Later"');
+
+    open[1].resolve({ response: 2 });
+    await settle();
+    assert.equal(app.settings.dismissedUpdateVersion, '9.0.0');
+    app.settings = { ...app.settings, dismissedUpdateVersion: '' };
+    app.isDownloadingUpdate = true;
+    await app._checkForUpdates({ interactive: false });
+    assert.equal(windowsOpened, 0);
+    await app._checkForUpdates({ interactive: true });
+    assert.equal(open.length, 2, 'already downloading');
+    assert.equal(windowsOpened, 1, 'asked by hand: shows how far it is');
+  } finally {
+    delete fakeElectron.dialog.showMessageBox;
+    app.cleanupTimers();
+  }
+});
+
+test('"Later" on the update dialog asks again after three days', async (t) => {
+  const { app } = makeApp();
+  let asked = 0;
+  app._promptUpdateDialog = () => { asked++; };
+  app.updateService = { checkForUpdates: async () => UPDATE };
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000_000_000 });
+  app.settings = { ...app.settings, dismissedUpdateVersion: '9.0.0', dismissedUpdateAt: Date.now() };
+  t.mock.timers.tick(2.9 * 24 * 3600 * 1000);
+  await app._checkForUpdates({ interactive: false });
+  assert.equal(asked, 0);
+  t.mock.timers.tick(0.2 * 24 * 3600 * 1000);
+  await app._checkForUpdates({ interactive: false });
+  assert.equal(asked, 1);
+});
+
+test('the app closes for the installer only when that has really started', { skip: process.platform !== 'win32' }, async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let quits = 0;
+  fakeElectron.app.quit = () => { quits++; };
+  try {
+    const install = async (installer) => {
+      const { app } = makeApp();
+      app.updateInfo = UPDATE;
+      app.updateService = { downloadWindowsInstaller: async () => installer };
+      const result = await app._downloadAndInstallUpdate();
+      t.mock.timers.tick(1000);
+      return { app, result };
+    };
+    const gone = await install(path.join(userData, 'quarantined.exe')); // taken away by a virus scanner
+    assert.equal(gone.result.ok, false);
+    assert.equal(quits, 0);
+    assert.equal(gone.app._buildPayload().updateProgress.state, 'error', 'the settings window can show it');
+    assert.equal(gone.app.isDownloadingUpdate, false, 'can be tried again');
+
+    const started = await install(path.join(process.env.SystemRoot, 'System32', 'rundll32.exe')); // does nothing by itself
+    assert.equal(started.result.ok, true);
+    assert.equal(quits, 1);
+  } finally {
+    fakeElectron.app.quit = noop;
+  }
+});

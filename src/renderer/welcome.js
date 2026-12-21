@@ -49,7 +49,7 @@
   // 首次啟動：只顯示必要內容，其餘設定收合（之後從工作列圖示開啟時則預設展開）
   const isFirstRun = new URLSearchParams(window.location.search).has('first');
   els.moreSettings.open = !isFirstRun;
-  let isUpdatingApp = false;
+  let updateProgress = null; // from the main process, which also knows about updates started elsewhere
 
   function tr(key, vars = null) {
     let str = (latestState && latestState.i18n && latestState.i18n[key]) || key;
@@ -105,13 +105,15 @@
       return;
     }
     els.updateBanner.classList.add('visible');
-    if (!isUpdatingApp) {
-      els.updateTitle.textContent = tr('updateBannerTitle', { version: info.latestVersion });
-      els.updateSub.textContent = tr('updateBannerSub');
-      els.btnInstallUpdate.disabled = false;
-      const canAuto = Boolean(info.installerAsset?.isWindowsExe || info.installerAsset?.isMacDmg);
-      els.btnInstallUpdate.textContent = canAuto ? tr('btnUpdateNow') : tr('btnDownloadRelease');
-    }
+    els.updateTitle.textContent = tr('updateBannerTitle', { version: info.latestVersion });
+    els.updateSub.textContent = (updateProgress && updateProgress.text) || tr('updateBannerSub');
+    const step = updateProgress ? updateProgress.state : '';
+    els.btnInstallUpdate.disabled = step === 'downloading' || step === 'installing';
+    const canAuto = Boolean(info.installerAsset?.isWindowsExe || info.installerAsset?.isMacDmg);
+    els.btnInstallUpdate.textContent = step === 'downloading' ? tr('btnDownloadingPct', { pct: updateProgress.pct })
+      : step === 'installing' ? tr('btnInstalling')
+        : step === 'error' ? tr('btnRetryUpdate')
+          : canAuto ? tr('btnUpdateNow') : tr('btnDownloadRelease');
   }
 
   function renderState(state) {
@@ -124,6 +126,7 @@
     if (state.appVersion) {
       els.verTag.textContent = `v${state.appVersion}`;
     }
+    updateProgress = state.updateProgress || null;
     renderUpdateBanner(state.updateInfo);
 
     if (state.track) {
@@ -314,33 +317,14 @@
   });
 
   els.btnInstallUpdate.addEventListener('click', async () => {
-    if (isUpdatingApp) return;
-    isUpdatingApp = true;
-    els.btnInstallUpdate.disabled = true;
-    els.btnInstallUpdate.textContent = tr('btnDownloadingPct', { pct: 0 });
-    const res = await window.lyricsAPI.installUpdate();
-    if (!res || !res.ok) {
-      isUpdatingApp = false;
-      els.btnInstallUpdate.disabled = false;
-      els.btnInstallUpdate.textContent = tr('btnRetryUpdate');
-      if (res && res.message) {
-        els.updateSub.textContent = res.message;
-      }
-    } else if (res.openedBrowser || res.openedDmg) {
-      isUpdatingApp = false;
-      els.btnInstallUpdate.disabled = false;
-      els.btnInstallUpdate.textContent = tr('btnUpdateNow');
-    }
+    els.btnInstallUpdate.disabled = true; // until the main process says how it goes
+    await window.lyricsAPI.installUpdate();
+    renderUpdateBanner(latestState && latestState.updateInfo); // it may only have opened the download page
   });
 
-  window.lyricsAPI.onUpdateProgress((info) => {
-    if (!info) return;
-    if (info.text) els.updateSub.textContent = info.text;
-    if (typeof info.pct === 'number' && info.state === 'downloading') {
-      els.btnInstallUpdate.textContent = tr('btnDownloadingPct', { pct: info.pct });
-    } else if (info.state === 'installing') {
-      els.btnInstallUpdate.textContent = tr('btnInstalling');
-    }
+  window.lyricsAPI.onUpdateProgress((progress) => {
+    updateProgress = progress;
+    renderUpdateBanner(latestState && latestState.updateInfo);
   });
 
   window.lyricsAPI.onStateUpdate(renderState);

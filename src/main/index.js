@@ -13,6 +13,7 @@ const {
   dialog
 } = require('electron');
 const { spawn } = require('child_process');
+const { once } = require('events');
 const path = require('path');
 const fs = require('fs');
 
@@ -139,6 +140,8 @@ class LyricsMarqueeApp {
     this.activeMvSyncController = null;
     this.engineInstallPromise = null;
     this.updateInfo = null;
+    this.updateProgress = null; // { state: 'downloading' | 'installing' | 'error', pct, text } while updating or after it failed
+    this.updateDialog = null; // closes the open "new version" dialog
     this.isDownloadingUpdate = false;
     this.updateStartupTimer = null;
     this.updateIntervalTimer = null;
@@ -283,7 +286,7 @@ class LyricsMarqueeApp {
         (info.latestVersion !== this.settings.dismissedUpdateVersion
           || Date.now() - (Number(this.settings.dismissedUpdateAt) || 0) > UPDATE_SNOOZE_MS)
       ) {
-        this._promptUpdateDialog(info);
+        if (!this.updateDialog && !this.isDownloadingUpdate) this._promptUpdateDialog(info); // else: nobody has answered the last one yet
       }
       return info;
     }
@@ -315,6 +318,13 @@ class LyricsMarqueeApp {
   }
 
   async _promptUpdateDialog(info) {
+    if (this.isDownloadingUpdate) {
+      this._openWelcomeWindow(); // shows how far it is
+      return;
+    }
+    if (this.updateDialog) this.updateDialog.abort(); // asked for by hand: the old one may be behind other windows
+    const dialogControl = new AbortController();
+    this.updateDialog = dialogControl;
     const canWinAuto = process.platform === 'win32' && Boolean(info.installerAsset?.isWindowsExe);
     const canMacAuto = process.platform === 'darwin' && Boolean(info.installerAsset?.isMacDmg);
     const primaryBtn = canWinAuto
@@ -335,8 +345,11 @@ class LyricsMarqueeApp {
       detail: detailText,
       buttons: [primaryBtn, this._t('dlgBtnReleaseNotes'), this._t('dlgBtnLater')],
       defaultId: 0,
-      cancelId: 2
+      cancelId: 2,
+      signal: dialogControl.signal
     });
+    if (dialogControl.signal.aborted) return;
+    this.updateDialog = null;
 
     if (res.response === 0) {
       if (canWinAuto || canMacAuto) {
@@ -371,6 +384,7 @@ class LyricsMarqueeApp {
 
     this.isDownloadingUpdate = true;
     const sendProgress = (payload) => {
+      this.updateProgress = payload;
       if (this.welcomeWindow && !this.welcomeWindow.isDestroyed()) {
         this.welcomeWindow.webContents.send('update:progress', payload);
       }
@@ -387,6 +401,7 @@ class LyricsMarqueeApp {
         );
         sendProgress({ state: 'installing', pct: 100, text: this._t('btnInstalling') });
         const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' });
+        await once(child, 'spawn'); // fails when a virus scanner has taken the file away: then this app must stay
         child.unref();
         setTimeout(() => app.quit(), 600);
         return { ok: true };
@@ -398,8 +413,10 @@ class LyricsMarqueeApp {
           }
         );
         sendProgress({ state: 'installing', pct: 100, text: this._t('btnInstalling') });
-        await shell.openPath(dmgPath);
+        const openError = await shell.openPath(dmgPath);
+        if (openError) throw new Error(openError);
         this.isDownloadingUpdate = false;
+        sendProgress(null);
         return { ok: true, openedDmg: true };
       }
     } catch (err) {
@@ -1865,6 +1882,7 @@ class LyricsMarqueeApp {
       autoLaunchEnabled: this._getAutoLaunchEnabled(),
       appVersion: app.getVersion(),
       updateInfo: this.updateInfo,
+      updateProgress: this.updateProgress,
       locale: this._lang(),
       i18n: getBundle(this._lang()),
       settings: this.settings,
