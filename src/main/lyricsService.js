@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { nameVariants, artistVariants, stripNoise, isCoverTitle, isLabelChannel } = require('./trackParser');
 const { PROVIDERS, fetchProviderJson, stripCreditLines } = require('./lyricsProviders');
+const { toTraditional, toTraditionalChars, toSimplified } = require('./chineseConversion');
 
 const LRCLIB_BASE = 'https://lrclib.net/api';
 const USER_AGENT = `LyricsMarquee/${require('../../package.json').version} (https://github.com/Peter11300/LyricsMarquee)`;
@@ -22,46 +23,6 @@ const FALLBACK_KEYWORDS = 5;
 const FALLBACK_MIN_LINES = 5;
 const FALLBACK_BUDGET_MS = 12000; // total time allowed for all fallback providers on one track
 const FALLBACK_MAX_OVERRUN_SEC = 15; // synced lyrics may not run this much past the end of the track
-
-let toTraditionalFn = (s) => s;
-let toTraditionalCharsFn = (s) => s;
-let toSimplifiedFn = (s) => s;
-
-try {
-  const OpenCC = require('opencc-js');
-  toTraditionalFn = OpenCC.Converter({ from: 'cn', to: 'twp' }); // Taiwan wording too: 信息 → 資訊, 视频 → 影片
-  toTraditionalCharsFn = OpenCC.Converter({ from: 'cn', to: 'tw' }); // characters only: how a title is written on LRCLIB
-  toSimplifiedFn = OpenCC.Converter({ from: 'tw', to: 'cn' });
-} catch (_) {
-  // opencc-js optional fallback
-}
-
-function toTraditional(text) {
-  if (!text) return text;
-  try {
-    return toTraditionalFn(text);
-  } catch (_) {
-    return text;
-  }
-}
-
-function toTraditionalChars(text) {
-  if (!text) return text;
-  try {
-    return toTraditionalCharsFn(text);
-  } catch (_) {
-    return text;
-  }
-}
-
-function toSimplified(text) {
-  if (!text) return text;
-  try {
-    return toSimplifiedFn(text);
-  } catch (_) {
-    return text;
-  }
-}
 
 /**
  * Parse LRC formatted synced lyrics into sorted [{ time, text }] entries.

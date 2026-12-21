@@ -2,6 +2,12 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [Unreleased]
+### Changed
+- **Uses about 80 MB less memory**: the Simplified / Traditional Chinese dictionary is kept once instead of four times, with the same results.
+- Takes about 40 MB less disk space: only the four interface languages are shipped with the browser engine.
+- Drawing the lyrics bar costs a little less CPU: a background blur that never had a visible effect is gone.
+
 ## [1.5.0] - 2026-12-21
 ### Added
 - **Words light up as they are sung**, like karaoke, in one line, several lines and full screen. Word timing comes from the AMLL TTML database, LRCLIB and Unison; songs without it keep showing whole lines. Can be switched off in the settings window.

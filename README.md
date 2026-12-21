@@ -82,7 +82,8 @@
 | `src/main/mediaMonitor.js` | 跨平台媒體監聽（Windows GSMTC / macOS `media-control` & AppleScript） |
 | `src/main/titleCleaner.js` | 清掉 YouTube 標題裡的雜訊、戲劇名與標籤 |
 | `src/main/trackParser.js` | 從標題列出可能的「歌手／歌名」組合、雙語拆解、非音樂影片過濾 |
-| `src/main/lyricsService.js` | LRCLIB 查詢、多候補評分、OpenCC 繁簡轉換、磁碟快取與 `429` 限流保護 |
+| `src/main/lyricsService.js` | LRCLIB 查詢、多候補評分、磁碟快取與 `429` 限流保護 |
+| `src/main/chineseConversion.js` | OpenCC 繁簡轉換，共用一份詞庫以節省記憶體 |
 | `src/main/wordLyrics.js` | 逐字歌詞：讀取 AMLL / LRCLIB / Unison，檢查是不是真的逐字，並對齊到正在播的版本 |
 | `src/shared/appearance.js` | 自訂外觀的配色、檢查與套用 |
 | `src/main/lyricsProviders.js` | 其他歌詞來源的接口（目前沒有使用任何來源） |
