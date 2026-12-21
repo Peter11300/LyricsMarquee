@@ -228,14 +228,29 @@ const shiftLines = (lines, sec) => (sec === 0 ? lines : lines.map((l) => ({
   ...l, time: l.time + sec, end: l.end + sec, words: l.words && l.words.map((w) => ({ ...w, time: w.time + sec, end: w.end + sec }))
 })));
 
+/** The words of `line` in its converted `text` of another length. Words that became one ("互联" + "网") stay together. */
+function cutLikeBefore(line, text, convert) {
+  const words = [];
+  let start = 0; // where the next word begins in the converted text
+  let from = 0; // the first word not in the result yet
+  let read = 0;
+  line.words.forEach((word, i) => {
+    read += word.text.length;
+    const before = convert(line.text.slice(0, read));
+    const isCut = before.length > start && before + convert(line.text.slice(read)) === text;
+    if (!isCut) return;
+    words.push({ ...line.words[from], end: word.end, text: text.slice(start, before.length) });
+    start = before.length;
+    from = i + 1;
+  });
+  return words;
+}
+
 /** Convert the script of a line as a whole (the right character depends on its neighbours) and cut it up again. */
 function convertLine(line, convert) {
   const text = convert(line.text);
   if (!line.words) return { ...line, text };
-  if (text.length !== line.text.length) {
-    const words = line.words.map((w) => ({ ...w, text: convert(w.text) }));
-    return { ...line, text: words.map((w) => w.text).join(''), words };
-  }
+  if (text.length !== line.text.length) return { ...line, text, words: cutLikeBefore(line, text, convert) };
   let at = 0;
   return { ...line, text, words: line.words.map((w) => ({ ...w, text: text.slice(at, (at += w.text.length)) })) };
 }
@@ -284,6 +299,8 @@ function readIndexRow(row) {
     return null; // one unreadable entry does not spoil the list
   }
 }
+
+const sha1 = (text) => crypto.createHash('sha1').update(text).digest('hex');
 
 function abortError() {
   return Object.assign(new Error('Aborted'), { name: 'AbortError' });
@@ -425,11 +442,13 @@ class WordLyricsService {
     };
 
     const id = `${query.artist}::${query.title}::${Math.round((query.duration || 0) / 10)}`.toLowerCase();
-    const cacheName = `words-v1-${crypto.createHash('sha1').update(id).digest('hex')}.json`;
+    const cacheName = `words-v1-${sha1(id)}.json`;
+    // "None" may only mean that nothing fits these line lyrics; with better ones it is worth asking again
+    const checkedWith = sha1(JSON.stringify((base && base.syncedLines) || []));
     const cached = bypassCache ? null : this._readJson(cacheName);
     if (cached && Date.now() - cached.savedAt < CACHE_MAX_AGE_MS) {
-      if (!cached.found) return null;
-      try {
+      if (!cached.found && cached.checkedWith === checkedWith) return null;
+      if (cached.found) try {
         const shown = present(cached.found);
         if (shown) return shown;
       } catch (_) {} // written by another version, or damaged: asked for again
@@ -454,7 +473,7 @@ class WordLyricsService {
       if (signal && signal.aborted) throw abortError();
     }
     if (!complete) throw new LyricsUnavailableError();
-    this._writeJson(cacheName, { savedAt: Date.now(), found: null });
+    this._writeJson(cacheName, { savedAt: Date.now(), found: null, checkedWith });
     return null;
   }
 }

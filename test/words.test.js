@@ -91,6 +91,27 @@ test('convertLine keeps words and text in step, also when the conversion changes
   assert.equal(longer.text, '后来里面邊');
 });
 
+test('property: words change nothing about how a line is written in Traditional Chinese', () => {
+  const { toTraditional } = require('../src/main/chineseConversion');
+  const PARTS = ['互联网', '理发', '头发', '干杯', 'U盘', '短信', '出租车', '里面', '后来', '挂断', '我', '的', '在', '上', ' love ', '，', '皇后', '发', '面'];
+  forAll((r) => {
+    const text = Array.from({ length: r.int(1, 7) }, () => r.pick(PARTS)).join('').trim();
+    if (!text) return;
+    const words = [];
+    for (let at = 0; at < text.length;) { // cut anywhere, also in the middle of a word
+      const end = Math.min(text.length, at + r.int(1, 3));
+      words.push({ time: words.length, end: words.length + 1, text: text.slice(at, end) });
+      at = end;
+    }
+    const line = convertLine({ time: 0, end: words.length, text, words }, toTraditional);
+    assert.equal(line.text, toTraditional(text), text);
+    assert.ok(joined([line]), `${text}: words and line differ`);
+    assert.ok(line.words.every((w) => w.text), 'every step colours something');
+    assert.deepEqual([line.words[0].time, line.words.at(-1).end], [0, words.length], 'the whole time is covered');
+    line.words.slice(1).forEach((w, i) => assert.equal(w.time, line.words[i].end));
+  }, 2000);
+});
+
 test('property: the colour never goes back and ends with the whole line', () => {
   forAll((r) => {
     let t = r.int(0, 50) / 10;
@@ -288,4 +309,18 @@ test('missing end times and scripts written without spaces', async () => {
   assert.ok(Number.isFinite(lines.at(-1).time) && lines.at(-1).time > lines.at(-2).time);
   const thai = SONG.map(([time]) => ({ time, end: time + 2, text: 'ทดสอบเพลงนี้', words: [{ time, end: time + 2, text: 'ทดสอบเพลงนี้' }] }));
   assert.equal(isWordLevel(thai), false);
+});
+
+test('"no words" is only remembered for the line lyrics it was found out with', async (t) => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-words-'));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+  // LRCLIB failed for a moment, so the lyrics of another arrangement were shown: the words did not fit those
+  const other = { ...BASE, syncedLines: SONG.map(([time], i) => ({ time, text: `現場版改編的詞${i}` })) };
+  const first = makeService({ unison: () => unisonOf() }, { cacheDir });
+  assert.equal(await first.svc.find(TRACK, other), null);
+  const again = makeService({ unison: () => unisonOf() }, { cacheDir });
+  assert.equal(await again.svc.find(TRACK, other), null);
+  assert.equal(again.calls.length, 0, 'still remembered for the same lyrics');
+  const later = makeService({ unison: () => unisonOf() }, { cacheDir });
+  assert.equal((await later.svc.find(TRACK, BASE))?.source, 'unison');
 });
