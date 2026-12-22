@@ -100,7 +100,11 @@ define_class!(
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
             let is_there = media::media_control().is_some();
-            with(move |p| p.app.media_control = Some(is_there));
+            let is_on = launches_at_login(); // also switched in the System Settings
+            with(move |p| {
+                p.app.media_control = Some(is_there);
+                p.app.auto_launch = is_on;
+            });
             if let Some(items) = read(|p| p.app.menu()) {
                 CHOICES.take();
                 menu.removeAllItems();

@@ -196,7 +196,7 @@ fn listen(state: &Shared, wake: &Sender<()>) {
             stop();
             let has_spoken = matches!(*locked(state), Heard::Track(Some(_)));
             tries.ended(has_spoken || start.elapsed() >= RAN_WELL);
-        } else if works.is_none() && !tries.has_worked {
+        } else if works.is_none() && (!tries.has_worked || tries.is_given_up()) {
             tries = Tries::new(); // whatever is installed later begins anew
             *locked(state) = Heard::Nothing;
             std::thread::sleep(RETRY);

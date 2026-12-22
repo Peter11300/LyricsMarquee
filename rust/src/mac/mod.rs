@@ -200,7 +200,7 @@ impl Program {
             Effect::SetAutoLaunch(on) => {
                 if let Err(err) = shell::launch_at_login(on) {
                     self.app.log("autoLaunch", &err);
-                    self.bar.notice(err); // in the language of the system
+                    shell::message(true, "LyricsMarquee", &err, "", &self.app.t("dlgBtnOk"), self.mtm); // in the language of the system
                 }
                 self.app.auto_launch = shell::launches_at_login();
             }
@@ -325,8 +325,9 @@ fn end_other_version(dir: &Path) {
         if others.iter().all(|app| app.isTerminated()) {
             return;
         }
-        // Only here macOS tells what has become of them
-        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.1));
+        // Only here macOS tells what has become of them. It returns at once when there is nothing to wait for
+        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.05));
+        std::thread::sleep(Duration::from_millis(50));
     }
     log_error(dir, "start", &"another version did not end");
 }
