@@ -2,7 +2,7 @@
 
 整個程式用 Rust 重寫：歌詞、設定、搜尋視窗都是原生繪製，沒有 HTML／JavaScript，也不帶瀏覽器引擎。
 設定檔、歌詞快取、逐首時間微調沿用 Electron 版的同一個資料夾與格式（`%APPDATA%\lyrics-marquee`），兩版可以互相切換（先結束其中一版再開另一版）。
-macOS 仍使用上一層的 Electron 版，版本號與這裡相同（推送 `v*` 標籤時由 `release.yml` 一起發佈，兩邊版本號不同會中止）。
+macOS 仍使用上一層的 Electron 版，版本號與這裡相同（推送 `v*` 標籤時由 `release.yml` 一起發佈，兩邊版本號不同會中止；發佈後會自動更新 `homebrew-tap` 的版本與校驗碼）。
 
 | 2026-12-22 在同一台電腦量測 | Rust 2.0.0 | Electron 1.5.1 |
 |---|---|---|

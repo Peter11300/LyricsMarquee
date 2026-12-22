@@ -77,3 +77,47 @@ jobs:
             release-artifacts/LyricsMarquee-Setup-*.exe
             release-artifacts/LyricsMarquee-*-win.zip
             release-artifacts/LyricsMarquee-*.dmg
+
+  # The token of this run cannot write to another repository, so this uses a deploy key of homebrew-tap.
+  # Without a tag it only tries the push, so a missing or refused key shows before a release.
+  homebrew:
+    needs: [build-macos, publish]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: The key for homebrew-tap is there
+        env:
+          KEY: ${{ secrets.HOMEBREW_TAP_KEY }}
+        run: '[ -n "$KEY" ] || { echo "::error::The secret HOMEBREW_TAP_KEY is missing"; exit 1; }'
+      - uses: actions/checkout@v7
+        with:
+          repository: Peter11300/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_KEY }}
+          path: tap
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos-dist
+          path: dmg
+      - name: Point the cask at this version
+        shell: bash
+        run: |
+          version=$(basename dmg/*-arm64.dmg -arm64.dmg)
+          version=${version#LyricsMarquee-}
+          arm=$(sha256sum < "dmg/LyricsMarquee-$version-arm64.dmg" | cut -d' ' -f1)
+          intel=$(sha256sum < "dmg/LyricsMarquee-$version-x64.dmg" | cut -d' ' -f1)
+          cd tap
+          cask=Casks/lyricsmarquee.rb
+          sed -i -E \
+            -e "s/^( *version )\"[^\"]*\"/\1\"$version\"/" \
+            -e "s/(arm: *)\"[0-9a-f]{64}\"/\1\"$arm\"/" \
+            -e "s/(intel: *)\"[0-9a-f]{64}\"/\1\"$intel\"/" "$cask"
+          for line in "version \"$version\"" "arm:   \"$arm\"" "intel: \"$intel\""; do
+            grep -qF "$line" "$cask" || { echo "::error::$cask did not take: $line"; exit 1; }
+          done
+          git diff
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git diff --quiet || git commit -qam "Update LyricsMarquee cask to v$version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then git push; else git push --dry-run; fi
