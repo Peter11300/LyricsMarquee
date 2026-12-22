@@ -27,6 +27,8 @@ pwsh installer/build.ps1 -Trial # 用別的名稱與資料夾的安裝檔，試�
 
 沒有真的在播歌時，可以用假播放器試：`cargo run --example fake_player -- 晴天 周杰倫 269 30 60`。
 
+推送到 `main`、`rust-rewrite` 或對 `main` 開 PR 時，GitHub Actions（`.github/workflows/rust.yml`）會跑全部測試並建出安裝檔與 ZIP，可從該次執行的 Artifacts 下載。
+
 ## 程式怎麼分工
 
 | 位置 | 內容 |
@@ -58,5 +60,5 @@ node tools/mv_fixtures.js
 
 - 用真的 1.5.1 升級到 2.0.0（只用模擬的舊版解除安裝程式與另外命名的試用安裝檔測過）
 - 多螢幕插拔、不同縮放比例之間移動、實際的螢幕報讀軟體
-- MSVC 工具鏈與 GitHub Actions 建置
+- MSVC 工具鏈
 - 發佈方式：GitHub Releases 的版本號兩個平台共用，直接發 2.0.0 會讓 macOS 版也提示有新版本

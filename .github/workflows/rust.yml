@@ -1,0 +1,84 @@
+name: CI (Rust, Windows)
+
+on:
+  push:
+    branches: [main, rust-rewrite]
+    paths:
+      - 'rust/**'
+      - 'assets/icon.ico'
+      - 'package-lock.json'
+      - '.github/workflows/rust.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - 'assets/icon.ico'
+      - 'package-lock.json'
+      - '.github/workflows/rust.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # The same tools as in rust/README.md. MSYS2 is on the image, without a compiler.
+      - name: Install MinGW and NSIS
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-nsis
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          'C:\msys64\ucrt64\bin' >> $env:GITHUB_PATH
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable-x86_64-pc-windows-gnu
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RUST_VERSION=$(rustc -V)" >> $env:GITHUB_ENV
+
+      - name: Keep downloaded and built packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Only for the licence of the OpenCC dictionaries; without the scripts Electron is not downloaded
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci --ignore-scripts
+
+      - name: Build the installer and the ZIP
+        run: ./installer/build.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-windows-dist
+          path: |
+            rust/target/dist/LyricsMarquee-*.exe
+            rust/target/dist/LyricsMarquee-*.zip
+            rust/target/dist/*.sha256
+          if-no-files-found: error
