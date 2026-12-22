@@ -2,7 +2,7 @@
 
 整個程式用 Rust 重寫：歌詞、設定、搜尋視窗都是原生繪製，沒有 HTML／JavaScript，也不帶瀏覽器引擎。
 設定檔、歌詞快取、逐首時間微調沿用 Electron 版的同一個資料夾與格式（`%APPDATA%\lyrics-marquee`），兩版可以互相切換（先結束其中一版再開另一版）。
-macOS 仍使用上一層的 Electron 版（1.x）。
+macOS 仍使用上一層的 Electron 版，版本號與這裡相同（推送 `v*` 標籤時由 `release.yml` 一起發佈，兩邊版本號不同會中止）。
 
 | 2026-12-22 在同一台電腦量測 | Rust 2.0.0 | Electron 1.5.1 |
 |---|---|---|
@@ -27,7 +27,7 @@ pwsh installer/build.ps1 -Trial # 用別的名稱與資料夾的安裝檔，試�
 
 沒有真的在播歌時，可以用假播放器試：`cargo run --example fake_player -- 晴天 周杰倫 269 30 60`。
 
-推送到 `main`、`rust-rewrite` 或對 `main` 開 PR 時，GitHub Actions（`.github/workflows/rust.yml`）會跑全部測試並建出安裝檔與 ZIP，可從該次執行的 Artifacts 下載。
+推送到 `main`、`rust-rewrite` 或對 `main` 開 PR 時，GitHub Actions（`.github/workflows/rust.yml`）會跑全部測試、建出安裝檔與 ZIP，再用已發佈的 1.5.1 實際升級一次（`installer/upgrade-test.ps1`，只在 CI 上跑），檔案可從該次執行的 Artifacts 下載。
 
 ## 程式怎麼分工
 
@@ -58,7 +58,5 @@ node tools/mv_fixtures.js
 
 ## 還沒驗證的部分
 
-- 用真的 1.5.1 升級到 2.0.0（只用模擬的舊版解除安裝程式與另外命名的試用安裝檔測過）
 - 多螢幕插拔、不同縮放比例之間移動、實際的螢幕報讀軟體
 - MSVC 工具鏈
-- 發佈方式：GitHub Releases 的版本號兩個平台共用，直接發 2.0.0 會讓 macOS 版也提示有新版本

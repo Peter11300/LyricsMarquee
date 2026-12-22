@@ -15,12 +15,13 @@ on:
       - 'assets/icon.ico'
       - 'package-lock.json'
       - '.github/workflows/rust.yml'
+  workflow_call: # release.yml: the Windows files of a release
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-${{ github.ref }}
+  group: rust-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -73,6 +74,9 @@ jobs:
 
       - name: Build the installer and the ZIP
         run: ./installer/build.ps1
+
+      - name: Update the released Electron version with it
+        run: ./installer/upgrade-test.ps1
 
       - uses: actions/upload-artifact@v7
         with:

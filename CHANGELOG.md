@@ -2,6 +2,15 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [2.0.0] - 2026-12-22
+### Changed
+- **The Windows version is rewritten in Rust** and no longer brings a browser engine along. It looks and works the same. Measured on one computer with five lines of word-by-word lyrics:
+  - Memory: 12 to 18 MB instead of 227 MB.
+  - CPU while playing: 3 to 4% of one core instead of 22%.
+  - Installed size: 4.5 MB instead of 252 MB; the installer is a 2 MB download instead of 86 MB.
+- Updating from 1.x on Windows keeps the settings, the timing of each song, the shortcuts and "start with Windows".
+- **macOS**: same app as 1.5.1, only the version number is new, so that both systems stay on the same one.
+
 ## [1.5.1] - 2026-12-21
 ### Changed
 - **Uses about 80 MB less memory**: the Simplified / Traditional Chinese dictionary is kept once instead of four times, with the same results.

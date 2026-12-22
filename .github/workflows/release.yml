@@ -20,25 +20,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Both versions are the one of the tag
+        run: |
+          app=$(node -p "require('./package.json').version")
+          rust=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+          echo "package.json $app, Cargo.toml $rust, $GITHUB_REF_NAME"
+          [ "$app" = "$rust" ]
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$app" ]
 
+  # Windows is the Rust version, macOS the Electron one; both carry the version of the tag
   build-windows:
     needs: test
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Build Windows Installer & Portable ZIP
-        run: npx electron-builder --win nsis zip --x64 --publish never
-      - uses: actions/upload-artifact@v7
-        with:
-          name: windows-dist
-          path: |
-            dist/LyricsMarquee-Setup-*.exe
-            dist/LyricsMarquee-*-win.zip
+    uses: ./.github/workflows/rust.yml
 
   build-macos:
     needs: test
