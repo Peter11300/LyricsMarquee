@@ -66,7 +66,8 @@ jobs:
   # Without a tag it only tries the push, so a missing or refused key shows before a release.
   homebrew:
     needs: [build-macos, publish]
-    if: ${{ !failure() && !cancelled() }}
+    # A job that found no computer is "cancelled", which is no failure: with a tag only what was published counts
+    if: ${{ !cancelled() && needs.build-macos.result == 'success' && (needs.publish.result == 'success' || github.ref_type != 'tag') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
