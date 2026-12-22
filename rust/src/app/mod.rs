@@ -1,6 +1,7 @@
 //! What the program does, without windows, threads or a clock: events come in, [`Effect`]s go out. The windows read
 //! the state they show from here.
 
+pub mod jobs;
 pub mod lookup;
 pub mod menu;
 mod updates;
@@ -31,8 +32,10 @@ const PAUSE_HIDE_MS: f64 = 1200.0; // avoids a flicker between two songs
 
 /// The name of every player that is not one of the well-known ones; also what the settings file calls them.
 pub const SYSTEM_SOURCE: &str = "系統播放";
-const SHORTCUT_LABEL: &str = "Ctrl+Shift+L";
-const PLAY_SHORTCUT_LABEL: &str = "Ctrl+Alt+P";
+const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘⇧L" } else { "Ctrl+Shift+L" };
+const PLAY_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘⌥P" } else { "Ctrl+Alt+P" };
+/// What brings the helper programs on macOS, where the user has to do it.
+pub const BREW_COMMAND: &str = "brew install yt-dlp ffmpeg media-control";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LyricsStatus {
@@ -104,6 +107,8 @@ pub enum Effect {
     OpenSearch,
     OpenUrl(String),
     SetAutoLaunch(bool),
+    /// Into the clipboard.
+    Copy(String),
     AskUpdate { id: u64, latest: String, can_install: bool },
     CloseUpdateQuestion,
     Message { is_warning: bool, title: String, message: String, detail: String },
@@ -128,6 +133,7 @@ pub enum Action {
     AutoLaunch(bool),
     ToggleSource(String),
     InstallEngine,
+    CopyBrewCommand,
     CheckUpdates(AskedBy),
     AskUpdate,
     InstallUpdate,
@@ -217,6 +223,8 @@ pub struct App {
     pub shortcut_ok: bool,
     pub play_shortcut_ok: bool,
     pub auto_launch: bool,
+    /// macOS: whether media-control was found. `None` where it is not needed.
+    pub media_control: Option<bool>,
 
     pub engine: Option<EngineStatus>,
     pub engine_step: Option<InstallStep>,
@@ -266,6 +274,7 @@ impl App {
             shortcut_ok: true,
             play_shortcut_ok: true,
             auto_launch: false,
+            media_control: None,
             engine: None,
             engine_step: None,
             engine_installing: false,
@@ -439,6 +448,10 @@ impl App {
                 self.judge_again();
             }
             Action::InstallEngine => self.install_engine(),
+            Action::CopyBrewCommand => {
+                let text = self.t("btnCopied");
+                self.effects.extend([Effect::Copy(BREW_COMMAND.into()), Effect::Notice(text)]);
+            }
             Action::CheckUpdates(by) => self.check_updates(by),
             Action::AskUpdate => self.ask_update(),
             Action::InstallUpdate => self.install_update(),
@@ -928,7 +941,7 @@ impl App {
 
     fn on_engine_status(&mut self, status: EngineStatus) {
         self.engine = Some(status);
-        if std::mem::replace(&mut self.engine_was_checked, true) || status.ready() {
+        if std::mem::replace(&mut self.engine_was_checked, true) || status.ready() || !crate::mv_sync::CAN_INSTALL_ENGINE {
             return;
         }
         // Not optional, so they are fetched without asking. A failed download (offline, blocked network) is repeated

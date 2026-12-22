@@ -304,6 +304,20 @@ impl Canvas<'_> {
         });
     }
 
+    /// Two eighth notes over the whole square canvas: the icon of the program.
+    pub fn note(&mut self, color: Paint) {
+        let stage = self.whole();
+        let k = self.width as f64 / 32.0;
+        let mut part = |x: f64, y: f64, width: f64, height: f64, radius: f64| self.round_rect(Rect { x: x * k, y: y * k, width: width * k, height: height * k }, radius * k, color, &stage);
+        part(5.5, 19.5, 8.5, 8.0, 4.0);
+        part(18.5, 17.0, 8.5, 8.0, 4.0);
+        part(11.0, 8.0, 3.0, 16.0, 0.0);
+        part(24.0, 5.0, 3.0, 16.0, 0.0);
+        for i in 0..16 {
+            part(11.0 + i as f64, 8.0 - i as f64 * 0.2, 1.0, 4.0, 0.0);
+        }
+    }
+
     /// The soft shadow of a box, only outside of it.
     pub fn box_shadow(&mut self, rect: Rect, radius: f64, blur: f64, dy: f64, fill: Paint, stage: &Stage) {
         let mut shape = Mask::new(rect.width.round() as usize, rect.height.round() as usize);

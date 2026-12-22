@@ -3,7 +3,7 @@
 use crate::http::{Http, Request, USER_AGENT};
 use crate::types::{Cancel, Error};
 use serde_json::Value;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 const LATEST_RELEASE_API: &str = "https://api.github.com/repos/Peter11300/LyricsMarquee/releases/latest";
@@ -43,13 +43,28 @@ fn is_from_github(url: &str) -> bool {
     url.starts_with("https://github.com/Peter11300/LyricsMarquee/")
 }
 
+const INSTALLER_ENDING: &str = if cfg!(target_os = "macos") { ".dmg" } else { ".exe" };
+
+/// For this kind of computer, else one that may do.
+fn choose(files: &[Installer]) -> Option<&Installer> {
+    let with = |parts: &[&str]| files.iter().find(|f| parts.iter().any(|p| f.name.to_lowercase().contains(p)));
+    let best = match (cfg!(target_os = "macos"), std::env::consts::ARCH) {
+        (true, "aarch64") => with(&["arm64"]).or_else(|| with(&["universal"])),
+        (true, _) => with(&["x64", "intel", "universal"]).or_else(|| files.iter().find(|f| !f.name.to_lowercase().contains("arm64"))),
+        _ => with(&["setup"]),
+    };
+    // A program for the new processors does not run on the old ones
+    let is_old_mac = cfg!(target_os = "macos") && std::env::consts::ARCH != "aarch64";
+    best.or(files.first().filter(|_| !is_old_mac))
+}
+
 fn pick_installer(assets: &Value) -> Option<Installer> {
-    let programs: Vec<Installer> = assets.as_array()?.iter().filter_map(|asset| {
-        let name = asset["name"].as_str().filter(|n| n.to_lowercase().ends_with(".exe"))?;
+    let files: Vec<Installer> = assets.as_array()?.iter().filter_map(|asset| {
+        let name = asset["name"].as_str().filter(|n| n.to_lowercase().ends_with(INSTALLER_ENDING))?;
         let url = asset["browser_download_url"].as_str().filter(|u| is_from_github(u))?;
         Some(Installer { name: name.into(), url: url.into(), size: asset["size"].as_u64().unwrap_or(0) })
     }).collect();
-    programs.iter().find(|p| p.name.to_lowercase().contains("setup")).or(programs.first()).cloned()
+    choose(&files).cloned()
 }
 
 pub fn check(http: &dyn Http, current: &str) -> Result<UpdateInfo, Error> {
@@ -72,9 +87,13 @@ fn verify(file: &Path) -> Result<(), Error> {
     if std::fs::metadata(file)?.len() < MIN_INSTALLER_BYTES {
         return Err(Error::Failed("下載檔案異常過小".into()));
     }
-    let mut magic = [0u8; 2];
-    std::fs::File::open(file)?.read_exact(&mut magic)?;
-    if &magic != b"MZ" {
+    let mut opened = std::fs::File::open(file)?;
+    // A program begins with "MZ"; the last 512 bytes of a disk image begin with "koly"
+    let (place, magic): (SeekFrom, &[u8]) = if cfg!(target_os = "macos") { (SeekFrom::End(-512), b"koly") } else { (SeekFrom::Start(0), b"MZ") };
+    let mut found = vec![0u8; magic.len()];
+    opened.seek(place)?;
+    opened.read_exact(&mut found)?;
+    if found != magic {
         return Err(Error::Failed("下載檔案格式驗證失敗".into()));
     }
     Ok(())
@@ -139,10 +158,24 @@ mod tests {
         let info = check(&Fake { body: release.to_string().into(), status: 200 }, "2.0.0").unwrap();
         assert!(info.has_update);
         assert_eq!((info.latest_version.as_str(), info.release_url.as_str()), ("9.0.0", RELEASES_PAGE));
-        assert_eq!(info.installer.unwrap().url, format!("{BASE}/s.exe"));
+        assert_eq!(info.installer.unwrap().url, format!("{BASE}/{}", if cfg!(target_os = "macos") { "a.dmg" } else { "s.exe" }));
         assert!(check(&Fake { body: vec![], status: 403 }, "2.0.0").is_err());
         assert!(check(&Fake { body: b"<html>".to_vec(), status: 200 }, "2.0.0").is_err());
         assert!(!check(&Fake { body: b"{}".to_vec(), status: 200 }, "2.0.0").unwrap().has_update);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_image_for_this_kind_of_mac_is_taken() {
+        let pick = |names: &[&str]| {
+            let assets: Vec<Value> = names.iter().map(|n| json!({ "name": n, "browser_download_url": format!("{BASE}/{n}") })).collect();
+            pick_installer(&json!(assets)).map(|i| i.name)
+        };
+        let own = if cfg!(target_arch = "aarch64") { "App-arm64.dmg" } else { "App-x64.dmg" };
+        assert_eq!(pick(&["App-x64.dmg", "Setup.exe", "App-arm64.dmg"]).as_deref(), Some(own));
+        assert_eq!(pick(&["App-universal.dmg", "App-win.zip"]).as_deref(), Some("App-universal.dmg"));
+        assert_eq!(pick(&["Setup.exe"]), None);
+        assert_eq!(pick(&["App-arm64.dmg"]).is_some(), cfg!(target_arch = "aarch64"));
     }
 
     #[test]
@@ -152,6 +185,8 @@ mod tests {
         let get = |body: Vec<u8>, seen: &mut Vec<u32>| download(&Fake { body, status: 200 }, &installer, &dir.0, &mut |pct| seen.push(pct));
         let mut good = vec![1u8; 2 * 1024 * 1024];
         good[..2].copy_from_slice(b"MZ");
+        let end = good.len() - 512;
+        good[end..end + 4].copy_from_slice(b"koly");
         let mut seen = vec![];
         assert_eq!(get(good, &mut seen).unwrap(), dir.0.join(".._My_Setup.exe"));
         assert_eq!(seen, [25, 50, 75, 99, 100]);

@@ -26,7 +26,7 @@ impl Storage {
     /// Keeps nothing.
     #[cfg(test)]
     pub fn nowhere() -> Self {
-        Self { dir: "nul/nowhere".into(), unsaved: BTreeMap::new(), unreadable: HashSet::from([SETTINGS, TRACK_OFFSETS]) }
+        Self { dir: if cfg!(windows) { "nul/nowhere" } else { "/dev/null/nowhere" }.into(), unsaved: BTreeMap::new(), unreadable: HashSet::from([SETTINGS, TRACK_OFFSETS]) }
     }
 
     pub fn dir(&self) -> &std::path::Path {
@@ -91,6 +91,7 @@ mod tests {
         json!({ "fontSize": n }).as_object().unwrap().clone()
     }
 
+    #[cfg(windows)] // only there a file can be locked for others
     #[test]
     fn a_file_that_cannot_be_read_is_not_replaced() {
         use std::os::windows::fs::OpenOptionsExt;

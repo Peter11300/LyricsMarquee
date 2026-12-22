@@ -1,5 +1,15 @@
 //! What several tests need.
 
+/// Letters as the system draws them.
+#[cfg(target_os = "macos")]
+pub fn letters(lang: &str) -> crate::mac::letters::Letters {
+    crate::mac::letters::Letters::new(lang)
+}
+#[cfg(windows)]
+pub fn letters(lang: &str) -> crate::win::letters::Letters {
+    crate::win::letters::Letters::new(lang).unwrap()
+}
+
 use crate::http::{Http, Progress, Request, Response};
 use crate::types::{Cancel, Error};
 use std::path::Path;

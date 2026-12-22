@@ -1,11 +1,11 @@
-// The licences of everything inside the program, as they ask for. `node installer/licenses.js <output file>`
+// The licences of everything inside the program, as they ask for. `node installer/licenses.js <output file> [target]`
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
-const target = 'x86_64-pc-windows-gnu';
+const target = process.argv[3] ?? 'x86_64-pc-windows-gnu';
 const tree = execFileSync('cargo', ['tree', '--edges', 'normal', '--target', target, '--prefix', 'none', '--format', '{p}'], { cwd: root, encoding: 'utf8' });
 const used = new Set(tree.split(/\r?\n/).map((l) => l.replace(/ \(.*$/, '').trim()).filter(Boolean));
 const { packages } = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--filter-platform', target], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 }));
@@ -29,5 +29,5 @@ for (const f of ['LICENSE', 'THIRD_PARTY_LICENSES.md', 'LICENSES/Apache-2.0.txt'
 const line = '='.repeat(100);
 const list = missing.length ? `Without a licence file of their own, under the licence they name:\n${missing.join('\n')}\n\n` : '';
 const out = [`LyricsMarquee contains the following software.\n\n${list}`, ...[...texts].map(([text, who]) => `${line}\n${[...new Set(who)].join('\n')}\n${line}\n\n${text}\n\n`)].join('');
-fs.writeFileSync(process.argv[2], out.replace(/\n/g, '\r\n'));
+fs.writeFileSync(process.argv[2], target.includes('windows') ? out.replace(/\n/g, '\r\n') : out);
 console.log(`${used.size - 1} packages, ${texts.size} different texts, without a file: ${missing.join(', ') || 'none'}`);

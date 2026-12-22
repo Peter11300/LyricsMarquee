@@ -18,9 +18,9 @@ const ISSUES: &str = "https://github.com/Peter11300/LyricsMarquee/issues/new/cho
 const FONT_SIZES: [f64; 5] = [17.0, 21.0, 26.0, 32.0, 40.0];
 const MARGIN: f64 = 20.0;
 
-const BACK: Rgb = Rgb(0x0f, 0x14, 0x1e);
+pub const BACK: Rgb = Rgb(0x0f, 0x14, 0x1e);
 const WHITE: Rgb = Rgb(255, 255, 255);
-const ACCENT: Rgb = Rgb(0x6e, 0xe7, 0xb7);
+pub const ACCENT: Rgb = Rgb(0x6e, 0xe7, 0xb7);
 const TEXT: Paint = paint(Rgb(0xf1, 0xf5, 0xf9), 1.0);
 const SOFT: Paint = paint(Rgb(0xcb, 0xd5, 0xe1), 1.0);
 const MUTED: Paint = paint(Rgb(0x94, 0xa3, 0xb8), 1.0);
@@ -338,7 +338,7 @@ impl Builder<'_> {
         let (px, py) = (self.k(14.0), self.k(10.0));
         let index = self.out.len();
         self.push(Rect::default(), Look::Box { fill: paint(Rgb(0x60, 0xdd, 0xce), 0.10), border: Some(paint(ACCENT, 0.22)), radius: 12.0 });
-        let (text, strong) = strong_parts(&self.t("guideWin"));
+        let (text, strong) = strong_parts(&self.t(if cfg!(target_os = "macos") { "guideMac" } else { "guideWin" }));
         let wide = Font { line_height: 1.55, ..font(12.0, 400) };
         let (_, h) = self.text(x + px, self.y + py, text, wide.clone(), Fit::Wrapped(width - 2.0 * px), paint(Rgb(0xdb, 0xea, 0xfe), 1.0));
         if let Look::Text { strong: s, .. } = &mut self.out.last_mut().expect("the text").look {
@@ -370,6 +370,8 @@ impl Builder<'_> {
             ("…".to_string(), String::new(), None, None)
         } else if is_ready {
             (app.t("engineReadyTitle"), app.t("engineReadyDesc"), None, Some(app.t("engineReadyBadge")))
+        } else if !crate::mv_sync::CAN_INSTALL_ENGINE {
+            (app.t("engineMissingTitle"), app.t("engineMissingDescMac"), Some((app.t("btnCopyBrew"), true, Msg::Act(Action::CopyBrewCommand))), None)
         } else {
             let has_failed = !app.engine_error.is_empty();
             let sub = if has_failed { app.engine_error.clone() } else { app.t("engineMissingDescWin") };
