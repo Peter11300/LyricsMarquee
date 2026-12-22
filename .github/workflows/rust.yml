@@ -32,7 +32,7 @@ jobs:
         working-directory: rust
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The same tools as in rust/README.md. MSYS2 is on the image, without a compiler.
       - name: Install MinGW and NSIS
@@ -50,7 +50,7 @@ jobs:
           "RUST_VERSION=$(rustc -V)" >> $env:GITHUB_ENV
 
       - name: Keep downloaded and built packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -61,7 +61,7 @@ jobs:
         run: cargo test --locked
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -74,7 +74,7 @@ jobs:
       - name: Build the installer and the ZIP
         run: ./installer/build.ps1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rust-windows-dist
           path: |
