@@ -14,8 +14,14 @@ const READ_TRIES: u32 = 10;
 const REPLACE_TRIES: u32 = 3;
 
 /// Held by a virus scanner or a backup program (access denied, sharing violation, lock violation).
+#[cfg(windows)]
 fn is_locked(err: &io::Error) -> bool {
     matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+/// It is there, but not for us.
+#[cfg(not(windows))]
+fn is_locked(err: &io::Error) -> bool {
+    matches!(err.kind(), io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy)
 }
 
 fn while_locked<T>(tries: u32, action: impl Fn() -> io::Result<T>) -> io::Result<T> {
@@ -117,6 +123,7 @@ pub mod tests {
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
+        #[cfg(windows)]
         fn names(&self) -> Vec<String> {
             let mut names: Vec<_> = fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
             names.sort();
@@ -143,6 +150,7 @@ pub mod tests {
     fn read(file: &Path) -> Option<Object> {
         read_user_file(file, |_| {}).unwrap()
     }
+    #[cfg(windows)]
     /// Holds the file open; `share` is what others may still do (1 read, 2 write, 4 delete or rename).
     fn hold(file: &Path, share: u32) -> fs::File {
         use std::os::windows::fs::OpenOptionsExt;
@@ -191,6 +199,17 @@ pub mod tests {
         assert_eq!(parse_file(&file).unwrap().0, size(32));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_may_not_be_read_is_an_error_not_nothing_saved() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, file) = setup();
+        fs::write(&file, r#"{"fontSize":32}"#).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(read_user_file(&file, |_| {}).is_err());
+    }
+
+    #[cfg(windows)] // only there a file can be locked for others
     #[test]
     fn a_locked_file_is_waited_for_then_read_from_the_backup() {
         let (_dir, file) = setup();
@@ -210,6 +229,7 @@ pub mod tests {
         assert_eq!(errors, 1);
     }
 
+    #[cfg(windows)] // only there a file can be locked for others
     #[test]
     fn locked_without_a_backup_is_an_error_not_nothing_saved() {
         let (_dir, file) = setup();
@@ -218,6 +238,7 @@ pub mod tests {
         assert!(read_user_file(&file, |_| {}).is_err());
     }
 
+    #[cfg(windows)] // only there a file can be locked for others
     #[test]
     fn a_file_that_cannot_be_replaced_is_written_in_place() {
         let (dir, file) = setup();
@@ -229,6 +250,7 @@ pub mod tests {
         assert_eq!(dir.names(), ["settings.json", "settings.json.bak"]);
     }
 
+    #[cfg(windows)] // only there a file can be locked for others
     #[test]
     fn a_locked_backup_does_not_stop_saving() {
         let (_dir, file) = setup();

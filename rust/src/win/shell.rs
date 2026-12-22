@@ -99,17 +99,7 @@ fn note_icon(size: usize) -> Result<HICON> {
     };
     let color = paint(if known == ERROR_SUCCESS && is_light == 1 { Rgb(30, 30, 30) } else { Rgb(255, 255, 255) }, 1.0);
     let mut pixels = vec![0u32; size * size];
-    let mut canvas = Canvas { width: size, height: size, pixels: &mut pixels };
-    let stage = canvas.whole();
-    let k = size as f64 / 32.0;
-    let mut part = |x: f64, y: f64, width: f64, height: f64, radius: f64| canvas.round_rect(Rect { x: x * k, y: y * k, width: width * k, height: height * k }, radius * k, color, &stage);
-    part(5.5, 19.5, 8.5, 8.0, 4.0);
-    part(18.5, 17.0, 8.5, 8.0, 4.0);
-    part(11.0, 8.0, 3.0, 16.0, 0.0);
-    part(24.0, 5.0, 3.0, 16.0, 0.0);
-    for i in 0..16 {
-        part(11.0 + i as f64, 8.0 - i as f64 * 0.2, 1.0, 4.0, 0.0);
-    }
+    Canvas { width: size, height: size, pixels: &mut pixels }.note(color);
     let png = crate::paint::png(size, size, &pixels);
     // SAFETY: the bytes are only read during the call
     unsafe { CreateIconFromResourceEx(&png, true, 0x00030000, size as i32, size as i32, LR_DEFAULTCOLOR) }

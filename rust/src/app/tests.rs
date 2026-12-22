@@ -410,6 +410,7 @@ fn mv_sync_can_be_switched_off_and_is_repeated_when_its_programs_arrive() {
     assert_eq!(b.app.sync_status(), SyncStatus::Analyzing, "an old answer");
 }
 
+#[cfg(windows)]
 #[test]
 fn missing_programs_are_installed_by_themselves_three_times_at_most() {
     let dir = crate::user_file::tests::TempDir::new();
@@ -424,6 +425,17 @@ fn missing_programs_are_installed_by_themselves_three_times_at_most() {
         assert!(!b.app.engine_installing);
     }
     assert_eq!(installs, 3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_programs_are_left_to_the_user_who_gets_the_command() {
+    let mut b = Bench::new();
+    b.app.start();
+    b.handle(Event::EngineStatus(EngineStatus::default()));
+    assert!(!b.app.engine_installing && !b.seen.iter().any(|e| matches!(e, Effect::Start(Job::EngineInstall))));
+    b.act(Action::CopyBrewCommand);
+    assert!(b.seen.iter().any(|e| matches!(e, Effect::Copy(text) if text.starts_with("brew install"))));
 }
 
 #[test]
@@ -462,8 +474,8 @@ fn find(app: &App, wanted: impl Fn(&Action) -> bool) -> (String, Mark, bool, Act
 fn the_menu_shows_shortcuts_only_when_they_work() {
     let mut b = Bench::new();
     b.app.shortcut_ok = false;
-    assert!(find(&b.app, |a| *a == Action::PlayPause).0.ends_with("(Ctrl+Alt+P)"));
-    assert!(!find(&b.app, |a| *a == Action::ToggleVisible).0.contains("Ctrl"));
+    assert!(find(&b.app, |a| *a == Action::PlayPause).0.ends_with(&format!("({PLAY_SHORTCUT_LABEL})")));
+    assert!(!find(&b.app, |a| *a == Action::ToggleVisible).0.contains(SHORTCUT_LABEL));
 }
 
 #[test]

@@ -8,7 +8,7 @@ mod text;
 mod youtube;
 
 pub use audio::{align_chunk, build_regions_from_chunks, extract_spectral_flux, Chunk, Features, SAMPLE_RATE};
-pub use engine::{EngineStatus, InstallStep};
+pub use engine::{CAN_INSTALL_ENGINE, EngineStatus, InstallStep};
 pub use programs::{Programs, Run, RunError, SystemPrograms};
 pub use text::compute_title_overlap;
 
@@ -36,6 +36,8 @@ pub struct MvSync {
     programs: Arc<dyn Programs>,
     cache_dir: Option<PathBuf>,
     bin_dir: Option<PathBuf>,
+    /// Where else the helper programs may be.
+    more_dirs: Vec<PathBuf>,
     memory_cache: Mutex<HashMap<String, Option<SyncMap>>>,
 }
 
@@ -132,7 +134,7 @@ impl Steps<'_> {
 
 impl MvSync {
     pub fn new(http: Arc<dyn Http>, cache_dir: Option<PathBuf>, bin_dir: Option<PathBuf>) -> Self {
-        Self::with_programs(http, cache_dir, bin_dir, Arc::new(SystemPrograms))
+        Self { more_dirs: engine::homebrew_dirs(), ..Self::with_programs(http, cache_dir, bin_dir, Arc::new(SystemPrograms)) }
     }
 
     /// Like `new`, with something else running the helper programs.
@@ -141,7 +143,7 @@ impl MvSync {
             // Without the folder nothing is kept, which shows where it matters
             let _ = std::fs::create_dir_all(dir);
         }
-        Self { http, programs, cache_dir, bin_dir, memory_cache: Mutex::default() }
+        Self { http, programs, cache_dir, bin_dir, more_dirs: vec![], memory_cache: Mutex::default() }
     }
 
     pub fn should_analyze(track: &Track, lyrics: &Lyrics) -> bool {

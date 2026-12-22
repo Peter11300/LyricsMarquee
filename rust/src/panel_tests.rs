@@ -39,7 +39,6 @@ fn check_layout(panel: &Panel, what: &str) {
     }
 }
 
-#[cfg(windows)] // needs the real width of letters
 #[test]
 fn nothing_overlaps_or_sticks_out_in_any_language() {
     for (lang, _) in LANGUAGES {
@@ -52,7 +51,7 @@ fn nothing_overlaps_or_sticks_out_in_any_language() {
             app.engine_error = "HTTP 503 ".repeat(8);
             app.handle(Event::Track(Some(Track { title: "很長的歌名".repeat(20), artist: "Somebody".into(), is_playing: true, ..Track::default() })), 0.0);
             let mut panel = Panel { scale, ..everything_open() };
-            panel.update(&app, &mut crate::win::letters::Letters::new(lang).unwrap());
+            panel.update(&app, &mut crate::testing::letters(lang));
             check_layout(&panel, lang);
         }
     }
@@ -165,13 +164,12 @@ fn strong_words_are_found() {
 }
 
 /// Not a check: pictures to look at. `SHOTS=folder cargo test --lib panel::tests::shots -- --ignored`
-#[cfg(windows)]
 #[test]
 #[ignore]
 fn shots() {
     let dir = std::env::var("SHOTS").expect("SHOTS is a folder");
     for (name, lang, scale, is_first) in [("panel-first", "zh-TW", 1.25, true), ("panel-all", "zh-TW", 1.25, false), ("panel-en", "en", 1.0, false)] {
-        let mut letters = crate::win::letters::Letters::new(lang).unwrap();
+        let mut letters = crate::testing::letters(lang);
         let mut app = app(lang);
         let mut panel = if is_first { Panel::new(true, scale) } else { Panel { scale, ..everything_open() } };
         if !is_first {

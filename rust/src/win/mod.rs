@@ -10,10 +10,9 @@ mod settings_window;
 mod shell;
 
 use crate::app::lookup::Sources;
-use crate::app::{Action, App, Effect, Event, Job};
+use crate::app::{jobs, Action, App, Effect, Event, Job};
 use crate::http::Internet;
 use crate::storage::{log_error, Storage};
-use crate::types::Error;
 use crate::update;
 use crate::util::now_ms;
 use bar::Bar;
@@ -215,6 +214,7 @@ impl Program {
                     Err(err) => self.app.log("searchWindow", &err),
                 },
             },
+            Effect::Copy(_) => {} // the command for Homebrew: only on macOS
             Effect::OpenUrl(url) => {
                 if let Err(err) = shell::open_url(&url) {
                     self.app.log("openUrl", &err);
@@ -255,28 +255,8 @@ impl Program {
             let _ = self.play_pause.send(());
             return;
         }
-        let sources = self.sources.clone();
-        std::thread::spawn(move || {
-            send(match job {
-                Job::Lyrics { id, cancel, track, convert, bypass_cache, captions } => Event::Lyrics { id, result: guarded(|| sources.find_lyrics(&track, convert, bypass_cache, captions, &cancel)) },
-                Job::Words { id, cancel, track, base, convert, bypass_cache } => Event::Words { id, result: guarded(|| sources.find_words(&track, base.as_ref(), convert, bypass_cache, &cancel)) },
-                Job::Sync { id, cancel, track, lyrics, bypass_cache } => Event::Sync { id, result: guarded(|| sources.mv.resolve(&track, &lyrics, &cancel, bypass_cache)) },
-                Job::UpdateCheck { by } => Event::UpdateCheck { by, result: guarded(|| update::check(&Internet::default(), update::CURRENT_VERSION)) },
-                Job::Download(installer) => {
-                    let folder = std::env::temp_dir();
-                    Event::Downloaded(guarded(|| update::download(&Internet::default(), &installer, &folder, &mut |percent| send(Event::Downloading(percent)))))
-                }
-                Job::EngineStatus => Event::EngineStatus(sources.mv.engine_status()),
-                Job::EngineInstall => Event::EngineInstalled(guarded(|| sources.mv.install_engine(&mut |step| send(Event::EngineStep(step))).map_err(Error::Failed)).map_err(|err| err.to_string())),
-                Job::PlayPause => return,
-            });
-        });
+        jobs::start(job, self.sources.clone(), send);
     }
-}
-
-/// Lyrics come from strangers: when one of them brings a lookup down, the program must hear of an end all the same.
-fn guarded<T>(work: impl FnOnce() -> std::result::Result<T, Error>) -> std::result::Result<T, Error> {
-    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(Error::Failed("It broke down, see app-error.log".into())))
 }
 
 unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -425,11 +405,5 @@ mod tests {
         PROGRAM.with_borrow_mut(|p| *p = Some(program));
         test();
         PROGRAM.with_borrow_mut(Option::take);
-    }
-
-    #[test]
-    fn a_lookup_that_breaks_down_ends_as_a_failure() {
-        assert!(matches!(guarded(|| -> std::result::Result<(), Error> { panic!("on purpose") }), Err(Error::Failed(_))));
-        assert_eq!(guarded(|| Ok(1)), Ok(1));
     }
 }

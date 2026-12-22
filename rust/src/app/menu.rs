@@ -5,7 +5,11 @@ use crate::i18n::LANGUAGES;
 use crate::settings::{DisplayMode, Lines, Position, Speed, VisualStyle};
 use crate::update::CURRENT_VERSION;
 
-const SOURCES: [&str; 7] = ["Spotify", "Edge", "Chrome", "Firefox", "VLC", "Apple Music", SYSTEM_SOURCE];
+#[cfg(not(target_os = "macos"))]
+const SOURCES: &[&str] = &["Spotify", "Edge", "Chrome", "Firefox", "VLC", "Apple Music", SYSTEM_SOURCE];
+#[cfg(target_os = "macos")]
+const SOURCES: &[&str] = &["Spotify", "Apple Music", "Safari", "Chrome", "Edge", "Arc", "Brave", "Firefox", "VLC", SYSTEM_SOURCE];
+const MEDIA_CONTROL_PAGE: &str = "https://github.com/ungive/media-control";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mark {
@@ -143,6 +147,12 @@ impl App {
             },
             Item::Separator,
             Item::Submenu { text: self.t("trayMore"), items: self.more_menu() },
+        ]);
+        if let Some(is_there) = self.media_control {
+            let text = self.t(if is_there { "macMediaControlOk" } else { "macMediaControlHint" });
+            menu.extend([Item::Separator, entry_if(!is_there, text, Action::OpenUrl(MEDIA_CONTROL_PAGE.into()))]);
+        }
+        menu.extend([
             Item::Separator,
             entry(self.tr("trayCheckUpdate", &[("version", CURRENT_VERSION)]), Action::CheckUpdates(AskedBy::Menu)),
             entry(self.t("trayQuit"), Action::Quit),
@@ -205,6 +215,6 @@ impl App {
 
     fn sources(&self) -> Vec<Item> {
         let playing = self.current.as_ref().map(|t| source_name(&t.source)).filter(|name| !name.is_empty() && !SOURCES.contains(name));
-        SOURCES.into_iter().chain(playing).map(|source| check(self.source_label(source), !self.is_source_ignored(source), Action::ToggleSource(source.into()))).collect()
+        SOURCES.iter().copied().chain(playing).map(|source| check(self.source_label(source), !self.is_source_ignored(source), Action::ToggleSource(source.into()))).collect()
     }
 }

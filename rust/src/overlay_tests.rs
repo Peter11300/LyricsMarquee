@@ -247,16 +247,14 @@ fn a_line_that_fits_does_not_move_and_less_motion_means_no_gliding() {
 }
 
 /// Not a check: pictures to look at. `SHOTS=folder cargo test --lib shots -- --ignored`
-#[cfg(windows)]
 #[test]
 #[ignore]
 fn shots() {
-    use crate::win::letters::Letters;
     let dir = std::env::var("SHOTS").expect("SHOTS is a folder");
-    let mut letters = Letters::new("zh-TW").unwrap();
+    let mut letters = crate::testing::letters("zh-TW");
     let texts = ["故事的小黃花 從出生那年就飄著", "童年的盪鞦韆 隨記憶一直晃到現在", "Re So So Si Do Si La", "吹著前奏望著天空 我想起花瓣試著掉落", "為你翹課的那一天 花落的那一天", "教室的那一間 我怎麼看不見", "消失的下雨天 我好想再淋一遍"];
     let lines: Vec<Line> = texts.iter().enumerate().map(|(i, t)| sung(2.0 + i as f64 * 4.0, 5.5 + i as f64 * 4.0, t)).collect();
-    let scene = |name: &str, height: usize, seconds: f64, lyrics: Lyrics, unlocked: bool, settings: &dyn Fn(&mut Settings), letters: &mut Letters| {
+    let scene = |name: &str, height: usize, seconds: f64, lyrics: Lyrics, unlocked: bool, settings: &dyn Fn(&mut Settings), letters: &mut dyn crate::text::Shaper| {
         let scale = 1.25;
         let (w, h) = ((980.0 * scale) as usize, (height as f64 * scale) as usize);
         let mut b = Bench::with(lyrics, true, settings);

@@ -10,6 +10,14 @@ use std::time::Duration;
 const YT_DLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
 const FFMPEG_URL: &str = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
 
+/// Elsewhere the user has to install the programs.
+pub const CAN_INSTALL_ENGINE: bool = cfg!(windows);
+
+/// Where Homebrew puts programs. A program started from the Finder does not have these folders on its PATH.
+pub(super) fn homebrew_dirs() -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") { ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from).into() } else { vec![] }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EngineStatus {
     pub has_ffmpeg: bool,
@@ -44,8 +52,8 @@ fn system_tar() -> PathBuf {
 
 impl MvSync {
     fn local_program(&self, name: &str) -> Option<PathBuf> {
-        let file = self.bin_dir.as_ref()?.join(format!("{name}.exe"));
-        file.exists().then_some(file)
+        let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        self.bin_dir.iter().chain(&self.more_dirs).map(|dir| dir.join(&name)).find(|file| file.exists())
     }
 
     pub(super) fn ffmpeg_program(&self) -> PathBuf {
@@ -57,7 +65,9 @@ impl MvSync {
         let own = args.iter().map(|a| a.to_string());
         let mut list: Vec<Run> = self.local_program("yt-dlp").into_iter().map(|p| Run::new(p, own.clone(), timeout)).collect();
         list.push(Run::new("yt-dlp", own.clone(), timeout));
-        list.push(Run::new("python", ["-m".to_string(), "yt_dlp".to_string()].into_iter().chain(own), timeout));
+        // The one macOS brings only asks the user to install tools for developers
+        let python = if cfg!(target_os = "macos") { self.local_program("python3") } else { Some("python".into()) };
+        list.extend(python.map(|python| Run::new(python, ["-m".to_string(), "yt_dlp".to_string()].into_iter().chain(own), timeout)));
         list
     }
 
@@ -134,7 +144,7 @@ impl MvSync {
     /// Downloads what is missing. The error is a message for the user.
     pub fn install_engine(&self, progress: &mut dyn FnMut(InstallStep)) -> Result<(), String> {
         let bin_dir = match &self.bin_dir {
-            Some(dir) if cfg!(windows) => dir,
+            Some(dir) if CAN_INSTALL_ENGINE => dir,
             _ => return Err("目前僅支援 Windows 自動安裝".into()),
         };
         self.install_missing(bin_dir, progress).map_err(|err| match err.to_string() {

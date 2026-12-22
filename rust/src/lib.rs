@@ -11,6 +11,7 @@ pub mod offsets;
 pub mod overlay;
 pub mod paint;
 pub mod panel;
+pub mod reader;
 pub mod settings;
 pub mod storage;
 #[cfg(test)]
@@ -26,3 +27,5 @@ pub mod util;
 pub mod word_lyrics;
 #[cfg(windows)]
 pub mod win;
+#[cfg(target_os = "macos")]
+pub mod mac;

@@ -105,7 +105,7 @@ npm run build:mac   # 打包 macOS Apple Silicon + Intel (.dmg)
 python scripts/make-demo.py   # 介面改版後，重錄示範影片／GIF／教學圖
 ```
 
-Windows 的 Rust 改寫版（2.x，不帶瀏覽器引擎）在 [`rust/`](rust/README.md)，尚未發佈。
+Windows 與 macOS 的 Rust 改寫版（2.x，不帶瀏覽器引擎）在 [`rust/`](rust/README.md)，尚未發佈。
 
 ### 致謝
 - [LRCLIB](https://lrclib.net/) · [SponsorBlock](https://sponsor.ajay.app/) · [opencc-js](https://github.com/nk2028/opencc-js)
