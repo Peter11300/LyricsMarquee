@@ -26,15 +26,17 @@
 前往 **[下载页面（Releases）](https://github.com/Peter11300/LyricsMarquee/releases/latest)** 选择你的系统：
 
 ### 🪟 Windows 10 / 11
-1. 下载 **`LyricsMarquee-Setup-2.0.0.exe`**（推荐一键安装；绿色免安装版可下载 `LyricsMarquee-2.0.0-win.zip`）。
+1. 下载 **`LyricsMarquee-Setup-2.1.0.exe`**（推荐一键安装；绿色免安装版可下载 `LyricsMarquee-2.1.0-win.zip`）。
 2. 双击自动安装（无需管理员权限），自动创建桌面图标并打开 **「快速设置中心」**。
 3. **如 Windows 弹出蓝色保护提示**「Windows 已保护你的电脑」：这是个人免费开源软件未购买商业证书的正常提示，点击 **「更多信息」→「仍要运行」** 即可。
 4. 打开 Spotify、Chrome / Edge（YouTube / YouTube Music）或 Apple Music 放歌即可自动显示歌词！
 
-### 🍎 macOS（Apple Silicon M1–M4 / Intel）
+### 🍎 macOS 13 及以上（Apple Silicon M1–M4 / Intel）
+> macOS 11、12 请下载 [2.0.0](https://github.com/Peter11300/LyricsMarquee/releases/tag/v2.0.0)。
+
 1. 根据芯片下载对应安装包：
-   - **M1 / M2 / M3 / M4 芯片**：**`LyricsMarquee-2.0.0-arm64.dmg`**
-   - **Intel 芯片 Mac**：**`LyricsMarquee-2.0.0-x64.dmg`**
+   - **M1 / M2 / M3 / M4 芯片**：**`LyricsMarquee-2.1.0-arm64.dmg`**
+   - **Intel 芯片 Mac**：**`LyricsMarquee-2.1.0-x64.dmg`**
 2. 双击 `.dmg`，将 **LyricsMarquee** 拖入 **Applications（应用程序）** 文件夹。
 3. **首次打开若提示无法验证开发者**：打开「系统设置 → 隐私与安全性」滑到底部点击 **「仍要打开」**（或右键点击 App → 打开）。
 4. 首次检测 Spotify / Apple Music 时请允许自动化权限。*(可选：安装 `brew install media-control` 可启用浏览器精准时间轴同步。)*
