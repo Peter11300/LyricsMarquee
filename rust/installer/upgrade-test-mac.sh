@@ -17,7 +17,7 @@ work=$(cd "$(mktemp -d)" && pwd -P) # as pgrep shows it
 check() { # what, command...
   local what=$1; shift
   "$@" || { echo "FAILED: $what"; ls -la "$data" || true; cat "$data/app-error.log" 2>/dev/null || true; exit 1; }
-  echo "ok - $what"
+  echo "ok - $what (at $SECONDS s)"
 }
 wait_until() { # what, seconds, command...
   local what=$1 end=$((SECONDS + $2)); shift 2
@@ -25,7 +25,7 @@ wait_until() { # what, seconds, command...
     [ $SECONDS -lt $end ] || check "$what" false
     sleep 0.5
   done
-  echo "ok - $what"
+  echo "ok - $what (at $SECONDS s)"
 }
 # The program itself, without the helpers of Electron
 count() { pgrep -f "^$1/Contents/MacOS/LyricsMarquee" | wc -l | tr -d ' '; }
@@ -68,7 +68,7 @@ echo '{"fontSize":32,"language":"en"}' > "$data/settings.json"
 echo '{"some song":1.5}' > "$data/track-offsets.json"
 open "$app"
 wait_until 'the Electron version is running' 60 runs "$app" 1
-sleep 5
+sleep 20 # it is through with its start, as it is for a user
 
 echo '--- the new version, opened from another folder while the old one is still open'
 open "$work/arm64/LyricsMarquee.app"
@@ -77,7 +77,7 @@ wait_until 'the Electron version has ended for it' 20 runs "$app" 0
 sleep 5
 check 'the new version keeps running' runs "$work/arm64/LyricsMarquee.app" 1
 check 'the settings and the timing of songs are kept' has_kept_settings
-check 'it was not waited for in vain' bash -c '! grep -q "did not end\|panic" "$1" 2>/dev/null' _ "$data/app-error.log"
+check 'it ended when it was asked to' bash -c '! grep -q "another version\|panic" "$1" 2>/dev/null' _ "$data/app-error.log"
 pkill -f "^$work/arm64/LyricsMarquee.app/Contents/MacOS/LyricsMarquee"
 wait_until 'it has ended' 10 runs "$work/arm64/LyricsMarquee.app" 0
 

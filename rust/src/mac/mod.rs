@@ -36,7 +36,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use timer::{later, Timer};
 
 const SHORTCUT_VISIBLE: u32 = 1;
@@ -321,15 +321,26 @@ fn end_other_version(dir: &Path) {
     others.iter().for_each(|app| {
         app.terminate();
     });
-    for _ in 0..50 {
-        if others.iter().all(|app| app.isTerminated()) {
-            return;
+    let have_ended = |within: Duration| {
+        let start = Instant::now();
+        while !others.iter().all(|app| app.isTerminated()) {
+            if start.elapsed() > within {
+                return false;
+            }
+            // Only here macOS tells what has become of them. It returns at once when there is nothing to wait for
+            NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.05));
+            std::thread::sleep(Duration::from_millis(50));
         }
-        // Only here macOS tells what has become of them. It returns at once when there is nothing to wait for
-        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.05));
-        std::thread::sleep(Duration::from_millis(50));
+        true
+    };
+    if !have_ended(Duration::from_secs(10)) {
+        // It hangs or is very busy. Its settings are safe: it swaps whole files in
+        others.iter().filter(|app| !app.isTerminated()).for_each(|app| {
+            app.forceTerminate();
+        });
+        let what = if have_ended(Duration::from_secs(5)) { "had to be stopped" } else { "did not end" };
+        log_error(dir, "start", &format!("another version {what}"));
     }
-    log_error(dir, "start", &"another version did not end");
 }
 
 pub fn run() {
