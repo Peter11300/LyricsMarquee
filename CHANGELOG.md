@@ -2,6 +2,17 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [2.1.0] - 2026-12-22
+### Changed
+- **The macOS version is rewritten in Rust** as well, and no longer brings a browser engine along. Measured on one Apple Silicon Mac with two lines of lyrics, against 1.5.1:
+  - Memory while playing: 37 MB instead of 308 MB, 21 MB instead of 193 MB when nothing plays.
+  - CPU while playing: 3% of one core instead of 15%. The computer was busy meanwhile, so take it as a comparison only.
+  - Installed size: 4.4 MB instead of 223 MB.
+- **It needs macOS 13 or later.** On macOS 11 and 12 please stay with [2.0.0](https://github.com/Peter11300/LyricsMarquee/releases/tag/v2.0.0) and choose "Remind Me Later" when it offers this version.
+- macOS: "Hide in fullscreen" now does what it says. If the lyrics should stay while you work in a fullscreen window, switch it off in the settings.
+- macOS: settings and the timing of each song are kept. If the old version is still open, the new one ends it. macOS may ask once more whether LyricsMarquee may control Spotify, Music or the browser.
+- A downloaded update must have the size and checksum that GitHub tells for it, on both systems.
+
 ## [2.0.0] - 2026-12-22
 ### Changed
 - **The Windows version is rewritten in Rust** and no longer brings a browser engine along. It looks and works the same. Measured on one computer with five lines of word-by-word lyrics:

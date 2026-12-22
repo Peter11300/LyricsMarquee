@@ -104,7 +104,7 @@ npm run build:mac   # 打包 macOS Apple Silicon + Intel (.dmg)
 python scripts/make-demo.py   # 介面改版後，重錄示範影片／GIF／教學圖
 ```
 
-從 2.0 起，Windows 版改用 Rust 寫成（不帶瀏覽器引擎），程式與打包方式在 [`rust/`](rust/README.md)；上表與上面的指令是 macOS 使用的 Electron 版。macOS 的 Rust 版也在 `rust/`，尚未發佈。
+從 2.1 起，Windows 與 macOS 版都用 Rust 寫成（不帶瀏覽器引擎），程式與打包方式在 [`rust/`](rust/README.md)；上表與上面的指令是之前的 Electron 版，已不再發佈，留著產生 Rust 版的對照測試。
 
 ### 致謝
 - [LRCLIB](https://lrclib.net/) · [SponsorBlock](https://sponsor.ajay.app/) · [opencc-js](https://github.com/nk2028/opencc-js)

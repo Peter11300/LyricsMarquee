@@ -1,9 +1,8 @@
 name: CI (Rust, macOS)
 
-# Apart from rust.yml: release.yml takes the files of that one, and the released macOS version is still the Electron one.
 on:
   push:
-    branches: [main, rust-mac]
+    branches: [main]
     paths:
       - 'rust/**'
       - 'assets/icon.png'
@@ -16,12 +15,13 @@ on:
       - 'assets/icon.png'
       - 'package-lock.json'
       - '.github/workflows/rust-mac.yml'
+  workflow_call: # release.yml: the macOS files of a release
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-mac-${{ github.ref }}
+  group: rust-mac-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -65,6 +65,9 @@ jobs:
         run: |
           installer/build-mac.sh aarch64
           installer/build-mac.sh x86_64
+
+      - name: Update the released Electron version with it
+        run: installer/upgrade-test-mac.sh
 
       - uses: actions/upload-artifact@v7
         with:

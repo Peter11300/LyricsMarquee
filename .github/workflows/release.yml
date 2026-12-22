@@ -28,29 +28,13 @@ jobs:
           [ "$app" = "$rust" ]
           [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$app" ]
 
-  # Windows is the Rust version, macOS the Electron one; both carry the version of the tag
   build-windows:
     needs: test
     uses: ./.github/workflows/rust.yml
 
   build-macos:
     needs: test
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Build macOS Apple Silicon (arm64) & Intel (x64) DMG
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npx electron-builder --mac dmg --arm64 --x64 --publish never
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-dist
-          path: dist/LyricsMarquee-*.dmg
+    uses: ./.github/workflows/rust-mac.yml
 
   publish:
     needs: [build-windows, build-macos]
@@ -98,7 +82,7 @@ jobs:
           path: tap
       - uses: actions/download-artifact@v8
         with:
-          name: macos-dist
+          name: rust-macos-dist
           path: dmg
       - name: Point the cask at this version
         shell: bash
@@ -113,6 +97,8 @@ jobs:
             -e "s/^( *version )\"[^\"]*\"/\1\"$version\"/" \
             -e "s/(arm: *)\"[0-9a-f]{64}\"/\1\"$arm\"/" \
             -e "s/(intel: *)\"[0-9a-f]{64}\"/\1\"$intel\"/" "$cask"
+          # SMAppService, which launches it at login, came with macOS 13
+          grep -q 'depends_on macos' "$cask" || sed -i 's/^  app "/  depends_on macos: :ventura\n\n&/' "$cask"
           for line in "version \"$version\"" "arm:   \"$arm\"" "intel: \"$intel\""; do
             grep -qF "$line" "$cask" || { echo "::error::$cask did not take: $line"; exit 1; }
           done

@@ -1,6 +1,6 @@
 {
   "name": "lyrics-marquee",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "author": "Peter11300",
   "description": "Cross-platform (macOS & Windows) transparent floating / multi-line / full-screen lyrics overlay with automatic YouTube MV sync.",
   "main": "src/main/index.js",
