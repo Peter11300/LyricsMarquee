@@ -48,6 +48,7 @@ Assert-That 'the Electron version is installed' (Test-Path "$folder\resources\ap
 New-Item -ItemType Directory -Force $data | Out-Null
 Set-Content "$data\settings.json" '{"fontSize":32,"language":"en"}'
 Set-Content "$data\track-offsets.json" '{"some song":1.5}'
+if (-not (Test-Path $runKey)) { New-Item $runKey | Out-Null } # not there yet for a user nothing starts for
 Set-ItemProperty $runKey $runName "`"$exe`""
 Start-Process $exe
 Wait-Until 'the Electron version is running' 60 { (Get-App).Count -ge 2 }
