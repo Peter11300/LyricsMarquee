@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [2.1.0] - 2026-12-22
+## [2.1.0] - 2026-12-23
 ### Changed
 - **The macOS version is rewritten in Rust** as well, and no longer brings a browser engine along. Measured on one Apple Silicon Mac with two lines of lyrics, against 1.5.1:
   - Memory while playing: 37 MB instead of 308 MB, 21 MB instead of 193 MB when nothing plays.
