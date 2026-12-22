@@ -1,0 +1,164 @@
+//! Looks for a newer release on GitHub and downloads its installer.
+
+use crate::http::{Http, Request, USER_AGENT};
+use crate::types::{Cancel, Error};
+use serde_json::Value;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const LATEST_RELEASE_API: &str = "https://api.github.com/repos/Peter11300/LyricsMarquee/releases/latest";
+const RELEASES_PAGE: &str = "https://github.com/Peter11300/LyricsMarquee/releases/latest";
+const MIN_INSTALLER_BYTES: u64 = 1024 * 1024;
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Installer {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdateInfo {
+    pub has_update: bool,
+    pub latest_version: String,
+    pub release_url: String,
+    /// `None`: there is nothing this program could install by itself.
+    pub installer: Option<Installer>,
+}
+
+/// "v1.2.3-beta.1" -> [1, 2, 3]
+fn parse_version(text: &str) -> [u64; 3] {
+    let numbers = text.trim().trim_start_matches(['v', 'V']).split('-').next().unwrap_or("").split('.').map(|n| n.parse().ok()).collect::<Option<Vec<u64>>>();
+    let n = numbers.unwrap_or_default();
+    [0, 1, 2].map(|i| n.get(i).copied().unwrap_or(0))
+}
+
+pub fn is_newer(candidate: &str, current: &str) -> bool {
+    parse_version(candidate) > parse_version(current)
+}
+
+/// Only addresses of GitHub itself: the file is run on this computer.
+fn is_from_github(url: &str) -> bool {
+    url.starts_with("https://github.com/Peter11300/LyricsMarquee/")
+}
+
+fn pick_installer(assets: &Value) -> Option<Installer> {
+    let programs: Vec<Installer> = assets.as_array()?.iter().filter_map(|asset| {
+        let name = asset["name"].as_str().filter(|n| n.to_lowercase().ends_with(".exe"))?;
+        let url = asset["browser_download_url"].as_str().filter(|u| is_from_github(u))?;
+        Some(Installer { name: name.into(), url: url.into(), size: asset["size"].as_u64().unwrap_or(0) })
+    }).collect();
+    programs.iter().find(|p| p.name.to_lowercase().contains("setup")).or(programs.first()).cloned()
+}
+
+pub fn check(http: &dyn Http, current: &str) -> Result<UpdateInfo, Error> {
+    let request = Request::get(LATEST_RELEASE_API).header("Accept", "application/vnd.github+json");
+    let answer = http.send(&request, &Cancel::new())?;
+    if !answer.ok() {
+        return Err(Error::Failed(format!("HTTP {}", answer.status)));
+    }
+    let data = answer.json()?;
+    let latest = data["tag_name"].as_str().unwrap_or("").trim().trim_start_matches(['v', 'V']);
+    Ok(UpdateInfo {
+        has_update: is_newer(latest, current),
+        latest_version: if latest.is_empty() { current } else { latest }.into(),
+        release_url: data["html_url"].as_str().filter(|u| is_from_github(u)).unwrap_or(RELEASES_PAGE).into(),
+        installer: pick_installer(&data["assets"]),
+    })
+}
+
+fn verify(file: &Path) -> Result<(), Error> {
+    if std::fs::metadata(file)?.len() < MIN_INSTALLER_BYTES {
+        return Err(Error::Failed("下載檔案異常過小".into()));
+    }
+    let mut magic = [0u8; 2];
+    std::fs::File::open(file)?.read_exact(&mut magic)?;
+    if &magic != b"MZ" {
+        return Err(Error::Failed("下載檔案格式驗證失敗".into()));
+    }
+    Ok(())
+}
+
+/// Downloads into `dir` and returns the file. `progress` gets percent, 100 only when the file is whole and checked.
+pub fn download(http: &dyn Http, installer: &Installer, dir: &Path, progress: &mut dyn FnMut(u32)) -> Result<PathBuf, Error> {
+    let name: String = installer.name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let file = dir.join(name);
+    http.download(&installer.url, USER_AGENT, &file, &mut |received, total| {
+        let total = if total > 0 { total } else { installer.size };
+        if total > 0 {
+            progress(((received * 100 / total) as u32).min(99));
+        }
+    })?;
+    if let Err(err) = verify(&file) {
+        let _ = std::fs::remove_file(&file);
+        return Err(err);
+    }
+    progress(100);
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{Progress, Response};
+    use crate::user_file::tests::TempDir;
+    use serde_json::json;
+
+    struct Fake {
+        body: Vec<u8>,
+        status: u16,
+    }
+    impl Http for Fake {
+        fn send(&self, _: &Request, _: &Cancel) -> Result<Response, Error> {
+            Ok(Response { status: self.status, headers: vec![], body: self.body.clone() })
+        }
+        fn download(&self, _: &str, _: &str, file: &Path, progress: Progress) -> Result<(), Error> {
+            std::fs::write(file, &self.body)?;
+            (1..=4).for_each(|i| progress(self.body.len() as u64 * i / 4, self.body.len() as u64));
+            Ok(())
+        }
+    }
+
+    const BASE: &str = "https://github.com/Peter11300/LyricsMarquee/releases/download/v9.0.0";
+
+    #[test]
+    fn compares_versions_as_numbers() {
+        for (a, b, newer) in [("1.10.0", "1.9.9", true), ("v2.0.0", "2.0.0", false), ("2.0", "1.9.9", true), ("2.0.1-beta.1", "2.0.0", true), ("abc", "0.0.1", false), ("", "1.0.0", false), ("1.5.1", "2.0.0", false)] {
+            assert_eq!(is_newer(a, b), newer, "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn finds_the_installer_and_ignores_files_from_elsewhere() {
+        let asset = |name: &str, url: String| json!({ "name": name, "browser_download_url": url, "size": 5 });
+        let release = json!({ "tag_name": "v9.0.0", "html_url": "https://evil.example/", "assets": [
+            asset("a.dmg", format!("{BASE}/a.dmg")), asset("Evil-Setup.exe", "https://evil.example/Setup.exe".into()),
+            asset("LyricsMarquee.exe", format!("{BASE}/x.exe")), asset("LyricsMarquee-Setup-9.0.0.exe", format!("{BASE}/s.exe")), json!(null)
+        ] });
+        let info = check(&Fake { body: release.to_string().into(), status: 200 }, "2.0.0").unwrap();
+        assert!(info.has_update);
+        assert_eq!((info.latest_version.as_str(), info.release_url.as_str()), ("9.0.0", RELEASES_PAGE));
+        assert_eq!(info.installer.unwrap().url, format!("{BASE}/s.exe"));
+        assert!(check(&Fake { body: vec![], status: 403 }, "2.0.0").is_err());
+        assert!(check(&Fake { body: b"<html>".to_vec(), status: 200 }, "2.0.0").is_err());
+        assert!(!check(&Fake { body: b"{}".to_vec(), status: 200 }, "2.0.0").unwrap().has_update);
+    }
+
+    #[test]
+    fn a_download_is_whole_and_checked_or_not_there() {
+        let dir = TempDir::new();
+        let installer = Installer { name: "../My Setup.exe".into(), url: format!("{BASE}/s.exe"), size: 0 };
+        let get = |body: Vec<u8>, seen: &mut Vec<u32>| download(&Fake { body, status: 200 }, &installer, &dir.0, &mut |pct| seen.push(pct));
+        let mut good = vec![1u8; 2 * 1024 * 1024];
+        good[..2].copy_from_slice(b"MZ");
+        let mut seen = vec![];
+        assert_eq!(get(good, &mut seen).unwrap(), dir.0.join(".._My_Setup.exe"));
+        assert_eq!(seen, [25, 50, 75, 99, 100]);
+        std::fs::remove_file(dir.0.join(".._My_Setup.exe")).unwrap();
+        for wrong in [vec![], b"MZ too small".to_vec(), vec![b'<'; 2 * 1024 * 1024]] {
+            assert!(get(wrong, &mut vec![]).is_err());
+            assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+        }
+    }
+}

@@ -1,0 +1,85 @@
+//! Texts in four languages, from assets/messages.json.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+pub const LANGUAGES: [(&str, &str); 4] = [("zh-TW", "繁體中文"), ("zh-CN", "简体中文"), ("en", "English"), ("ja", "日本語")];
+
+type Texts = HashMap<String, String>;
+
+static MESSAGES: LazyLock<HashMap<String, Texts>> = LazyLock::new(|| serde_json::from_str(include_str!("../assets/messages.json")).expect("messages.json is checked by the tests"));
+
+pub fn detect_language(locale: &str) -> &'static str {
+    let loc = locale.to_lowercase().replace('_', "-");
+    if ["zh-tw", "zh-hk", "zh-mo"].iter().any(|p| loc.starts_with(p)) || loc.contains("hant") {
+        "zh-TW"
+    } else if loc.starts_with("zh") {
+        "zh-CN"
+    } else if loc.starts_with("ja") {
+        "ja"
+    } else {
+        "en"
+    }
+}
+
+pub fn resolve_language(setting: &str, system_locale: &str) -> &'static str {
+    LANGUAGES.iter().find(|(code, _)| *code == setting).map_or_else(|| detect_language(system_locale), |(code, _)| code)
+}
+
+/// The text for `key`, with `{name}` replaced by the given values.
+pub fn text(lang: &str, key: &str, vars: &[(&str, &str)]) -> String {
+    let found = [lang, "en"].iter().find_map(|l| MESSAGES.get(*l)?.get(key));
+    // In one pass: a song called "{artist}" must not be filled in again
+    let mut rest = found.map_or(key, String::as_str);
+    let mut out = String::new();
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        match vars.iter().find(|(name, _)| rest[1..].strip_prefix(name).is_some_and(|r| r.starts_with('}'))) {
+            Some((name, value)) => {
+                out.push_str(value);
+                rest = &rest[name.len() + 2..];
+            }
+            None => {
+                out.push('{');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out + rest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn every_language_has_every_text_with_the_same_placeholders() {
+        let holes = |s: &str| s.split('{').skip(1).filter_map(|p| p.split_once('}')).map(|(name, _)| name.to_string()).collect::<BTreeSet<_>>();
+        let english = &MESSAGES["en"];
+        for (code, _) in LANGUAGES {
+            let texts = &MESSAGES[code];
+            assert_eq!(texts.keys().collect::<BTreeSet<_>>(), english.keys().collect::<BTreeSet<_>>(), "{code}");
+            for (key, value) in texts {
+                assert_eq!(holes(value), holes(&english[key]), "{code} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn picks_the_language_of_the_system() {
+        for (locale, lang) in [("zh-TW", "zh-TW"), ("zh_HK", "zh-TW"), ("zh-Hant-SG", "zh-TW"), ("zh-CN", "zh-CN"), ("ja-JP", "ja"), ("de-DE", "en"), ("", "en")] {
+            assert_eq!(resolve_language("auto", locale), lang, "{locale}");
+        }
+        assert_eq!(resolve_language("ja", "zh-TW"), "ja");
+        assert_eq!(resolve_language("xx", "zh-TW"), "zh-TW");
+    }
+
+    #[test]
+    fn fills_in_values_once() {
+        assert_eq!(text("en", "no such key {a} {b}", &[("a", "{b}"), ("b", "2")]), "no such key {b} 2");
+        assert!(text("zh-TW", "searchingLyricsFor", &[("title", "晴天")]).contains("晴天"));
+        assert_eq!(text("xx", "searchClose", &[]), text("en", "searchClose", &[]));
+    }
+}

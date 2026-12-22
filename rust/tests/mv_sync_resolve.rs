@@ -1,0 +1,452 @@
+//! What test/core.test.js, test/invariants.test.js and test/titles.test.js say about the MV sync.
+
+mod mv_sync_support;
+
+use lyrics_marquee::mv_sync::*;
+use lyrics_marquee::timeline::map_mv_to_song;
+use lyrics_marquee::types::{Cancel, Error, Line, Lyrics, Region, SyncMap, Track};
+use mv_sync_support::{pcm, song, FakeHttp, FakePrograms, Rng, TempDir};
+use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// What the internet and the helper programs answer. The default: everything answers, nothing matches.
+#[derive(Clone, Default)]
+struct World {
+    youtube_down: bool,
+    sponsorblock_down: bool,
+    yt_dlp_down: bool,
+    ytm_down: bool,
+    ffmpeg_down: bool,
+    audio_matches: bool,
+    segments: Vec<[f64; 2]>,
+    captions: Vec<(u64, &'static str)>,
+    video_id: Option<&'static str>,
+}
+
+fn youtube_page(id: &str) -> Vec<u8> {
+    let video = |id: &str, title: &str, length: &str| {
+        json!({ "videoRenderer": { "videoId": id, "title": { "runs": [{ "text": title }] }, "lengthText": { "simpleText": length } } })
+    };
+    let data = json!({ "contents": { "twoColumnSearchResultsRenderer": { "primaryContents": { "sectionListRenderer": { "contents": [
+        { "itemSectionRenderer": { "contents": [video("other", "Something else", "4:20"), video(id, "A - T (Official Music Video)", "4:21")] } }
+    ] } } } } });
+    format!("<script>var ytInitialData = {data};</script>").into_bytes()
+}
+
+fn music_answer() -> Vec<u8> {
+    let column = |text: &str| json!({ "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": text }] } } });
+    json!({ "contents": [{ "musicResponsiveListItemRenderer": {
+        "playlistItemData": { "videoId": "studio" },
+        "flexColumns": [column("T"), column("A • 4:00")]
+    } }] })
+    .to_string()
+    .into_bytes()
+}
+
+impl World {
+    fn http(&self) -> FakeHttp {
+        let world = self.clone();
+        FakeHttp::new(move |request| {
+            let url = request.url.as_str();
+            let answer = |down: bool, body: Vec<u8>| Ok(if down { (429, Vec::new()) } else { (200, body) });
+            if url.contains("youtube.com/results") {
+                answer(world.youtube_down, youtube_page(world.video_id.unwrap_or("mv")))
+            } else if url.contains("sponsor.ajay.app") {
+                if world.segments.is_empty() && !world.sponsorblock_down {
+                    return Ok((404, Vec::new()));
+                }
+                let found: Vec<_> = world.segments.iter().map(|s| json!({ "segment": s })).collect();
+                answer(world.sponsorblock_down, json!(found).to_string().into_bytes())
+            } else if url.contains("music.youtube.com") {
+                answer(world.ytm_down, music_answer())
+            } else {
+                let events: Vec<_> = world.captions.iter().map(|(ms, text)| json!({ "tStartMs": ms, "segs": [{ "utf8": text }] })).collect();
+                answer(false, json!({ "events": events }).to_string().into_bytes())
+            }
+        })
+    }
+
+    fn programs(&self) -> FakePrograms {
+        let world = self.clone();
+        FakePrograms::new(move |run, _| {
+            let has = |arg: &str| run.args.iter().any(|a| a == arg);
+            let failed = Err(RunError::Failed("broken".into()));
+            if has("--dump-single-json") {
+                let subtitles = if world.captions.is_empty() {
+                    json!({})
+                } else {
+                    json!({ "live_chat": [], "ja": [], "zh-TW": [{ "ext": "vtt", "url": "https://captions.test/vtt" }, { "ext": "json3", "url": "https://captions.test/json3" }] })
+                };
+                if world.yt_dlp_down { failed } else { Ok(json!({ "subtitles": subtitles }).to_string().into_bytes()) }
+            } else if has("-g") {
+                if world.yt_dlp_down { failed } else { Ok(b"https://audio.test/video\r\nhttps://audio.test/studio\r\n".to_vec()) }
+            } else if world.ffmpeg_down {
+                failed
+            } else if !world.audio_matches {
+                Ok(Vec::new())
+            } else {
+                let studio = song(7, 4000 * 100);
+                if has("https://audio.test/studio") {
+                    return Ok(pcm(&studio));
+                }
+                // 20 seconds of something else before the song starts
+                let mut video = song(8, 4000 * 20);
+                video.extend(studio);
+                Ok(pcm(&video))
+            }
+        })
+    }
+
+    fn service(&self, cache: &TempDir) -> MvSync {
+        MvSync::with_programs(Arc::new(self.http()), Some(cache.0.clone()), None, Arc::new(self.programs()))
+    }
+
+    fn resolve(&self, cache: &TempDir) -> Option<SyncMap> {
+        self.service(cache).resolve(&track(), &lyrics(), &Cancel::new(), false).unwrap()
+    }
+}
+
+fn track() -> Track {
+    Track {
+        title: "T".into(),
+        artist: "A".into(),
+        raw_title: "A - T (Official Music Video)".into(),
+        duration: Some(260.0),
+        source: "Chrome".into(),
+        has_accurate_timestamp: true,
+        ..Track::default()
+    }
+}
+
+const LINES: [&str; 4] = ["first line of the song", "second line of the song", "third line of the song", "fourth line of the song"];
+
+fn lyrics() -> Lyrics {
+    let line = |(i, text): (usize, &&str)| Line { time: 1.0 + i as f64 * 5.0, text: text.to_string(), ..Line::default() };
+    Lyrics {
+        track_name: "T".into(),
+        artist_name: "A".into(),
+        duration: Some(240.0),
+        synced_lines: LINES.iter().enumerate().map(line).collect(),
+        ..Lyrics::default()
+    }
+}
+
+fn working() -> World {
+    World { audio_matches: true, ..World::default() }
+}
+
+fn assert_found_by_sound(map: Option<SyncMap>) {
+    let map = map.expect("the sound should match");
+    assert_eq!((map.kind.as_str(), map.method.as_str(), map.video_id.as_str()), ("regions", "audio-spectral", "mv"));
+    assert_eq!(map.studio_video_id.as_deref(), Some("studio"));
+    assert_eq!(map.regions, [Region { from_mv_sec: 0.0, offset_sec: 20.0 }]);
+    assert_eq!((map.summary_offset_sec, map.has_mid_cut), (20.0, false));
+}
+
+// --- should_analyze and titles ---
+
+#[test]
+fn skips_dedicated_audio_players_and_analyses_music_videos() {
+    let synced = |duration: f64| Lyrics { duration: Some(duration), synced_lines: vec![Line::default()], ..Lyrics::default() };
+    let of = |source: &str, duration: f64, title: &str| Track {
+        source: source.into(),
+        duration: Some(duration),
+        raw_title: title.into(),
+        has_accurate_timestamp: true,
+        ..Track::default()
+    };
+    assert!(!MvSync::should_analyze(&of("Spotify", 200.0, "Song"), &synced(200.0)));
+    assert!(!MvSync::should_analyze(&of("Chrome (YT Music)", 270.0, "Song MV"), &synced(200.0)));
+    assert!(MvSync::should_analyze(&of("Edge", 270.0, "Song Official Music Video"), &synced(254.0)));
+    assert!(MvSync::should_analyze(&of("Edge", 254.0, "晴天MV"), &synced(254.0)), "a CJK letter is a word boundary, as in JavaScript");
+    assert!(!MvSync::should_analyze(&of("Edge", 254.0, "MVP"), &synced(254.0)));
+    assert!(MvSync::should_analyze(&of("Edge", 257.0, "Song"), &synced(254.0)));
+    assert!(!MvSync::should_analyze(&of("Edge", 256.9, "Song"), &synced(254.0)));
+    assert!(!MvSync::should_analyze(&of("Edge", 0.0, "Song MV"), &synced(254.0)));
+    assert!(!MvSync::should_analyze(&of("Edge", 270.0, "Song MV"), &Lyrics::default()));
+    assert!(!MvSync::should_analyze(&Track { has_accurate_timestamp: false, ..of("Edge", 270.0, "Song MV") }, &synced(254.0)));
+}
+
+#[test]
+fn same_artist_different_songs_with_equal_length_are_told_apart() {
+    let query = "陳綺貞 Cheer Chen【小步舞曲 A little step】電影「藍色大門」主題曲 Official Music Video";
+    let right = compute_title_overlap("陳綺貞 Cheer Chen【小步舞曲 A little step】Official Music Video", query);
+    let wrong = compute_title_overlap("陳綺貞 Cheer Chen【太聰明 Too smart】Official Music Video", query);
+    assert!(right > wrong && right >= 0.5, "{right} / {wrong}");
+}
+
+#[test]
+fn among_videos_of_one_singer_the_right_title_always_wins() {
+    let singers = ["陳粒", "老王樂隊", "周杰倫", "拍謝少年", "米津玄師", "Hello Nico", "deca joins", "YOASOBI", "IU", "Taylor Swift", "9m88"];
+    let songs = ["Just Dance", "Lost in Translation", "The Last Performance", "I Knew I Loved You", "Live Forever", "Video Games", "Piano Man",
+        "Break My Cover", "Stay With Me", "果實", "花", "安九", "群青", "那些失眠的夜", "望時間會留", "Shape of You", "Love Story", "above the time", "FOCUS"];
+    for seed in 1..=400 {
+        let mut r = Rng::new(seed);
+        let singer = singers[r.int(0, singers.len() as i64 - 1) as usize];
+        let right = r.int(0, songs.len() as i64 - 1) as usize;
+        let wrong = (right + r.int(1, songs.len() as i64 - 1) as usize) % songs.len();
+        let query = format!("{singer} - {} Official Music Video", songs[right]);
+        let score = |song: &str| compute_title_overlap(&format!("{singer}《{song}》Official MV"), &query);
+        assert!(score(songs[right]) > score(songs[wrong]), "seed {seed}: {} / {}", songs[right], songs[wrong]);
+    }
+}
+
+#[test]
+fn only_sources_whose_terms_allow_it_are_asked() {
+    let code = [include_str!("../src/mv_sync/youtube.rs"), include_str!("../src/mv_sync/engine.rs"), include_str!("../src/mv_sync/mod.rs")].concat();
+    for banned in ["163.com", "qq.com", "kugou", "kuwo"] {
+        assert!(!code.contains(banned), "{banned}");
+    }
+}
+
+// --- regions ---
+
+fn chunk(st_start_sec: f64, offset_sec: f64, correlation: f64, z_score: f64) -> Chunk {
+    Chunk { st_start_sec, offset_sec, mv_start_sec: st_start_sec + offset_sec, correlation, z_score }
+}
+
+#[test]
+fn chunks_are_clustered_a_cut_in_the_middle_is_found_and_outliers_are_dropped() {
+    let regions = build_regions_from_chunks(&[
+        chunk(0.0, 38.96, 0.23, 4.9), // weak outlier
+        chunk(25.0, 10.88, 0.58, 4.5),
+        chunk(50.0, 10.88, 0.49, 4.8),
+        chunk(75.0, 10.88, 0.43, 5.8),
+        chunk(100.0, 22.08, 0.67, 8.5),
+    ])
+    .unwrap();
+    assert_eq!(regions, [Region { from_mv_sec: 0.0, offset_sec: 10.88 }, Region { from_mv_sec: 122.08, offset_sec: 22.08 }]);
+    let map = SyncMap { kind: "regions".into(), regions, ..SyncMap::default() };
+    let at = |t| map_mv_to_song(t, Some(&map));
+    assert!(at(5.0).in_offtopic);
+    assert!((at(40.0).song_sec - 29.12).abs() < 0.01);
+    assert!((at(130.0).song_sec - 107.92).abs() < 0.01);
+}
+
+#[test]
+fn audio_alignment_never_makes_the_lyrics_go_back_or_skip() {
+    let mut cuts = 0;
+    for seed in 1..=400 {
+        let mut r = Rng::new(seed);
+        let offsets = [r.int(-10, 60), r.int(-10, 90), r.int(-10, 110)];
+        let chunks: Vec<Chunk> = (0..6)
+            .map(|i| {
+                let offset = offsets[r.int(0, 2) as usize] as f64 + r.int(-3, 3) as f64 / 10.0;
+                chunk(i as f64 * 25.0, offset, 0.3 + r.next() * 0.5, 3.5 + r.next() * 5.0)
+            })
+            .collect();
+        let Some(regions) = build_regions_from_chunks(&chunks) else { continue };
+        cuts += usize::from(regions.len() > 1);
+        let map = SyncMap { kind: "regions".into(), regions, ..SyncMap::default() };
+        let mut before = map_mv_to_song(0.0, Some(&map)).song_sec;
+        for step in 1..=640 {
+            let now = map_mv_to_song(step as f64 * 0.5, Some(&map)).song_sec;
+            assert!(now >= before - 0.001, "seed {seed}: back from {before} to {now} {map:?}");
+            assert!(now - before <= 0.501 || before == 0.0, "seed {seed}: jumped from {before} to {now} {map:?}");
+            before = now;
+        }
+    }
+    assert!(cuts >= 20, "only {cuts} videos with a cut in the middle");
+}
+
+#[test]
+fn one_wrong_chunk_does_not_move_the_lyrics_of_the_whole_video() {
+    let chunks: Vec<Chunk> = [(0.0, 60.0), (25.0, 5.0), (50.0, 5.0), (75.0, 5.0), (100.0, 5.0)]
+        .map(|(start, offset)| chunk(start, offset, 0.6, 7.0))
+        .to_vec();
+    let offsets: Vec<f64> = build_regions_from_chunks(&chunks).unwrap().iter().map(|r| r.offset_sec).collect();
+    assert_eq!(offsets, [5.0]);
+}
+
+// --- resolve ---
+
+#[test]
+fn the_sound_is_matched_when_nothing_easier_answers_and_the_result_is_remembered() {
+    let cache = TempDir::new();
+    assert_found_by_sound(working().resolve(&cache));
+    assert_eq!(cache.files().len(), 1);
+    // A new service reads the file; nothing is asked any more
+    let silent = MvSync::with_programs(Arc::new(FakeHttp::new(|_| panic!("asked again"))), Some(cache.0.clone()), None, Arc::new(FakePrograms::none()));
+    assert_found_by_sound(silent.resolve(&track(), &lyrics(), &Cancel::new(), false).unwrap());
+}
+
+#[test]
+fn a_temporary_failure_of_any_step_does_not_switch_off_sync_for_good() {
+    let broken = [
+        World { youtube_down: true, ..World::default() },
+        World { sponsorblock_down: true, ..World::default() },
+        World { yt_dlp_down: true, ..World::default() },
+        World { ytm_down: true, ..World::default() },
+        World { ffmpeg_down: true, ..World::default() },
+    ];
+    for (i, world) in broken.iter().enumerate() {
+        let cache = TempDir::new();
+        assert_eq!(world.resolve(&cache), None, "step {i}");
+        assert_eq!(cache.files(), Vec::<String>::new(), "step {i} was remembered");
+        assert_found_by_sound(working().resolve(&cache));
+    }
+}
+
+#[test]
+fn no_sync_needed_is_remembered_and_null_left_by_1_3_0_is_checked_again() {
+    let cache = TempDir::new();
+    assert_eq!(World::default().resolve(&cache), None);
+    let [file] = &cache.files()[..] else { panic!("the answer should be on disk: {:?}", cache.files()) };
+    let file = cache.0.join(file);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"none":true}"#);
+    assert_eq!(working().resolve(&cache), None, "remembered");
+    for useless in ["null", "{broken", "[]", "7", ""] {
+        std::fs::write(&file, useless).unwrap();
+        assert_found_by_sound(working().resolve(&cache));
+    }
+}
+
+#[test]
+fn the_cache_can_be_bypassed() {
+    let cache = TempDir::new();
+    assert_eq!(World::default().resolve(&cache), None);
+    let found = working().service(&cache).resolve(&track(), &lyrics(), &Cancel::new(), true).unwrap();
+    assert_found_by_sound(found);
+}
+
+#[test]
+fn sponsorblock_is_trusted_when_it_explains_the_difference() {
+    let cache = TempDir::new();
+    let world = World { segments: vec![[200.0, 210.0], [0.0, 12.5]], yt_dlp_down: true, ..World::default() };
+    let map = world.resolve(&cache).unwrap();
+    assert_eq!((map.kind.as_str(), map.method.as_str()), ("sponsorblock", "sponsorblock"));
+    assert_eq!(map.segments, [[0.0, 12.5], [200.0, 210.0]]);
+    assert_eq!(map.summary_offset_sec, 12.5);
+    let text = std::fs::read_to_string(cache.0.join(&cache.files()[0])).unwrap();
+    assert!(text.contains(r#""videoId":"mv""#) && text.contains(r#""summaryOffsetSec":12.5"#) && !text.contains("regions"), "{text}");
+}
+
+#[test]
+fn sponsorblock_that_explains_too_little_is_only_the_last_resort_and_not_kept_after_a_failure() {
+    let segments = vec![[0.0, 2.0]];
+    let cache = TempDir::new();
+    let unsure = World { segments: segments.clone(), ..World::default() };
+    assert_eq!(unsure.resolve(&cache).unwrap().method, "sponsorblock");
+    assert_eq!(cache.files().len(), 1, "every step answered");
+
+    let cache = TempDir::new();
+    let failing = World { segments: segments.clone(), ytm_down: true, ..World::default() };
+    assert_eq!(failing.resolve(&cache).unwrap().method, "sponsorblock");
+    assert_eq!(cache.files(), Vec::<String>::new());
+
+    let better = World { segments, ..working() };
+    assert_found_by_sound(better.resolve(&TempDir::new()));
+}
+
+#[test]
+fn the_subtitles_of_the_video_give_the_offset() {
+    let captions = vec![(16_000, "First line of the song!"), (21_100, "second line, of the song"), (25_900, "♪ third line of the song ♪"), (90_000, "?")];
+    let map = World { captions, ..World::default() }.resolve(&TempDir::new()).unwrap();
+    assert_eq!((map.method.as_str(), map.summary_offset_sec), ("youtube-cc", 15.0));
+    assert_eq!(map.regions, [Region { from_mv_sec: 0.0, offset_sec: 15.0 }]);
+}
+
+#[test]
+fn subtitles_used_as_lyrics_are_converted_like_any_other_lyrics() {
+    let captions = vec![(0, "后来"), (5_000, " 我们\n\u{3000} 回忆 "), (10_000, ""), (10_000, "回忆"), (15_000, "头发"), (20_005, "软件")];
+    let world = World { captions, ..World::default() };
+    let service = world.service(&TempDir::new());
+    let convert = |text: &str| text.replace('后', "後").replace('来', "來");
+    let found = service.captions_fallback(&track(), &Cancel::new(), &convert).unwrap().unwrap();
+    let texts: Vec<&str> = found.synced_lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, ["後來", "我们 回忆", "回忆", "头发", "软件"]);
+    assert_eq!(found.plain_lines, texts);
+    assert_eq!(found.synced_lines[4].time, 20.01);
+    assert!(found.from_youtube_cc);
+    assert_eq!((found.track_name.as_str(), found.artist_name.as_str(), found.duration), ("T", "A", Some(261.0)));
+
+    let dedicated = Track { source: "Spotify".into(), ..track() };
+    assert_eq!(service.captions_fallback(&dedicated, &Cancel::new(), &convert).unwrap(), None);
+    let down = World { youtube_down: true, ..world }.service(&TempDir::new());
+    assert_eq!(down.captions_fallback(&track(), &Cancel::new(), &convert).unwrap(), None);
+}
+
+#[test]
+fn a_page_without_any_video_is_a_failure_not_a_video_without_need_for_sync() {
+    let cache = TempDir::new();
+    let page = br#"<script>var ytInitialData = {"contents":{"somethingNew":[]}};</script>"#;
+    let http = FakeHttp::new(move |_| Ok((200, page.to_vec())));
+    let service = MvSync::with_programs(Arc::new(http), Some(cache.0.clone()), None, Arc::new(FakePrograms::none()));
+    assert_eq!(service.resolve(&track(), &lyrics(), &Cancel::new(), false).unwrap(), None);
+    assert_eq!(cache.files(), Vec::<String>::new());
+}
+
+#[test]
+fn an_id_that_is_not_an_id_never_reaches_a_program() {
+    let cache = TempDir::new();
+    let world = World { video_id: Some("x&y --exec calc"), ..working() };
+    let programs = Arc::new(world.programs());
+    let http = Arc::new(world.http());
+    let service = MvSync::with_programs(http.clone(), Some(cache.0.clone()), None, programs.clone());
+    assert_eq!(service.resolve(&track(), &lyrics(), &Cancel::new(), false).unwrap(), None);
+    assert!(programs.runs.lock().unwrap().iter().all(|run| run.args.iter().all(|a| !a.contains("calc"))));
+    assert!(http.asked().iter().all(|url| !url.contains("calc")));
+}
+
+#[test]
+fn changing_the_song_while_a_helper_program_runs_is_reported_as_cancelled() {
+    let cache = TempDir::new();
+    let cancel = Cancel::new();
+    let world = working();
+    // ffmpeg "runs" until it is told to stop
+    let inner = world.programs();
+    let other = cancel.clone();
+    let programs = FakePrograms::new(move |run, stop| {
+        if !run.args.iter().any(|a| a == "-i") {
+            return inner.run(run, stop);
+        }
+        other.cancel();
+        assert!(stop());
+        Err(RunError::Cancelled)
+    });
+    let service = MvSync::with_programs(Arc::new(world.http()), Some(cache.0.clone()), None, Arc::new(programs));
+    assert_eq!(service.resolve(&track(), &lyrics(), &cancel, false), Err(Error::Cancelled));
+    assert_eq!(cache.files(), Vec::<String>::new());
+}
+
+#[test]
+fn a_request_cut_off_by_a_change_of_song_is_cancelled_not_failed() {
+    let cancel = Cancel::new();
+    let other = cancel.clone();
+    let http = FakeHttp::new(move |_| {
+        other.cancel();
+        Err(Error::Failed("connection dropped".into()))
+    });
+    let service = MvSync::with_programs(Arc::new(http), None, None, Arc::new(FakePrograms::none()));
+    assert_eq!(service.resolve(&track(), &lyrics(), &cancel, false), Err(Error::Cancelled));
+    assert_eq!(service.captions_fallback(&track(), &cancel, &|t| t.into()), Err(Error::Cancelled));
+}
+
+#[test]
+fn both_sounds_are_decoded_at_once_and_one_failing_stops_the_other() {
+    let cancel = Cancel::new();
+    let world = working();
+    let inner = world.programs();
+    let studio_stopped = Arc::new(AtomicBool::new(false));
+    let seen = studio_stopped.clone();
+    let programs = FakePrograms::new(move |run, stop| {
+        if !run.args.iter().any(|a| a == "-i") {
+            return inner.run(run, stop);
+        }
+        if run.args.iter().any(|a| a == "https://audio.test/video") {
+            return Err(RunError::Failed("refused".into()));
+        }
+        // Only returns early when the failure of the other one reaches it while both are running
+        let started = Instant::now();
+        while !stop() && started.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        seen.store(stop(), Ordering::SeqCst);
+        Err(RunError::Cancelled)
+    });
+    let service = MvSync::with_programs(Arc::new(world.http()), None, None, Arc::new(programs));
+    assert_eq!(service.resolve(&track(), &lyrics(), &cancel, false), Ok(None));
+    assert!(studio_stopped.load(Ordering::SeqCst));
+}

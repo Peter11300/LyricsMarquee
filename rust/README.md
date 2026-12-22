@@ -1,0 +1,62 @@
+# LyricsMarquee 2（Rust 版，Windows）
+
+整個程式用 Rust 重寫：歌詞、設定、搜尋視窗都是原生繪製，沒有 HTML／JavaScript，也不帶瀏覽器引擎。
+設定檔、歌詞快取、逐首時間微調沿用 Electron 版的同一個資料夾與格式（`%APPDATA%\lyrics-marquee`），兩版可以互相切換（先結束其中一版再開另一版）。
+macOS 仍使用上一層的 Electron 版（1.x）。
+
+| 2026-12-22 在同一台電腦量測 | Rust 2.0.0 | Electron 1.5.1 |
+|---|---|---|
+| 安裝後大小 | 4.5 MB | 252 MB |
+| 記憶體（5 行歌詞、逐字上色） | 12～18 MB | 227 MB |
+| 播放中 CPU（單核心），5 行 | 3～4% | 22% |
+| 播放中 CPU（單核心），全螢幕歌詞 | 18% | 28% |
+
+記憶體是所有處理程序的私有工作集；CPU 是啟動 15 秒後、播放同一首歌 18 秒的平均，不含顯示卡。
+
+## 開發
+
+需要 Rust（`x86_64-pc-windows-gnu`）與 MinGW-w64（`gcc`、`windres`）。
+
+```bash
+cargo test                      # 全部測試
+cargo run                       # 開發版
+bash -c 'LYRICSMARQUEE_DATA_DIR=/c/temp/lm cargo run'   # 用另外的設定資料夾，不動到平常用的設定
+pwsh installer/build.ps1        # 安裝檔與免安裝 ZIP，放在 target/dist（另需 Node.js 與 NSIS 3）
+pwsh installer/build.ps1 -Trial # 用別的名稱與資料夾的安裝檔，試裝時不影響已安裝的版本
+```
+
+沒有真的在播歌時，可以用假播放器試：`cargo run --example fake_player -- 晴天 周杰倫 269 30 60`。
+
+## 程式怎麼分工
+
+| 位置 | 內容 |
+|---|---|
+| `src/app/` | 狀態機：收到事件（換歌、查到歌詞、按下選單）後決定要做什麼；不碰視窗也不碰網路 |
+| `src/win/` | 視窗、系統匣、媒體偵測、螢幕報讀；只有這裡呼叫 Windows |
+| `src/overlay.rs`、`src/panel.rs` | 歌詞列與設定畫面的內容 |
+| `src/paint.rs`、`src/text.rs` | 畫圖形與文字 |
+| `src/track_parser.rs`、`src/title_cleaner.rs` | 從影片標題認出歌名與歌手 |
+| `src/lyrics_service.rs`、`src/word_lyrics/` | 找歌詞、找逐字時間 |
+| `src/mv_sync/` | MV 對時 |
+
+## 與 JavaScript 版的對照測試
+
+標題解析、繁簡轉換、歌詞評分與解析、MV 對時的答案，都用 `tools/` 裡的產生器從 JavaScript 版取得，存在 `tests/fixtures/`，
+`cargo test` 會逐筆比對。JavaScript 版的規則有改時，重新產生：
+
+```bash
+node tools/gen_title_fixtures.js
+node tools/gen_chinese_fixtures.js
+node tools/gen_lyrics_fixtures.js
+node tools/mv_fixtures.js
+```
+
+標題與歌詞的產生器後面加上數字（例如 `node tools/gen_lyrics_fixtures.js 20000`）會另外產生大量題目：
+標題的在 `cargo test` 時一起比對，歌詞的要用 `cargo test --test lyrics_diff -- --ignored`。
+
+## 還沒驗證的部分
+
+- 用真的 1.5.1 升級到 2.0.0（只用模擬的舊版解除安裝程式與另外命名的試用安裝檔測過）
+- 多螢幕插拔、不同縮放比例之間移動、實際的螢幕報讀軟體
+- MSVC 工具鏈與 GitHub Actions 建置
+- 發佈方式：GitHub Releases 的版本號兩個平台共用，直接發 2.0.0 會讓 macOS 版也提示有新版本

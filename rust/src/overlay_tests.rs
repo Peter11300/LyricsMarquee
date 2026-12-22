@@ -1,0 +1,331 @@
+use super::*;
+use crate::app::{Action, Change, Event, Job};
+use crate::app::Effect;
+use crate::storage::Storage;
+use crate::text::tests::Squares;
+use crate::types::Word;
+
+const WIDTH: usize = 800;
+
+fn line(time: f64, text: &str) -> Line {
+    Line { time, text: text.into(), ..Line::default() }
+}
+
+/// A line with every letter sung for as long as the others.
+fn sung(time: f64, end: f64, text: &str) -> Line {
+    let letters: Vec<char> = text.chars().collect();
+    let step = (end - time) / letters.len() as f64;
+    let words = letters.iter().enumerate().map(|(i, c)| Word { time: time + step * i as f64, end: time + step * (i + 1) as f64, text: c.to_string() }).collect();
+    Line { end: Some(end), words: Some(words), ..line(time, text) }
+}
+
+struct Bench {
+    app: App,
+    bar: Overlay,
+    pixels: Vec<u32>,
+    now: f64,
+}
+
+impl Bench {
+    /// A song of 100 seconds that is at its start.
+    fn new(lines: Vec<Line>, settings: impl FnOnce(&mut Settings)) -> Self {
+        Self::with(Lyrics { synced_lines: lines, ..Lyrics::default() }, true, settings)
+    }
+    fn with(lyrics: Lyrics, has_time: bool, settings: impl FnOnce(&mut Settings)) -> Self {
+        let mut app = App::new(Storage::nowhere(), "zh-TW", 0.0);
+        app.settings.visible_lines = Lines::Count(1);
+        app.settings.auto_mv_sync = false;
+        settings(&mut app.settings);
+        let track = Track {
+            title: "晴天".into(), artist: "周杰倫".into(), raw_title: "晴天".into(), raw_artist: "周杰倫".into(), source: "Spotify".into(), is_playing: true, playback_rate: 1.0,
+            duration: Some(100.0), elapsed_time: Some(0.0), has_accurate_timestamp: has_time, ..Track::default()
+        };
+        let mut b = Self { app, bar: Overlay::default(), pixels: vec![], now: 0.0 };
+        b.bar.resize(WIDTH, 200, 1.0);
+        b.app.handle(Event::Track(Some(track)), 0.0);
+        let id = b.app.take_effects().into_iter().find_map(|e| if let Effect::Start(Job::Lyrics { id, .. }) = e { Some(id) } else { None }).expect("a lookup");
+        b.app.handle(Event::Lyrics { id, result: Ok(Some(lyrics)) }, 0.0);
+        b.bar.update(&b.app);
+        b
+    }
+    fn act(&mut self, action: Action) {
+        self.app.act(action, self.now);
+        self.bar.update(&self.app);
+    }
+    fn frame_with(&mut self, shaper: &mut dyn Shaper) -> bool {
+        self.pixels.resize(self.bar.width * self.bar.height, 0);
+        self.bar.frame(&mut self.pixels, self.now, shaper)
+    }
+    fn at(&mut self, seconds: f64) -> bool {
+        self.now = seconds * 1000.0;
+        self.frame_with(&mut Squares)
+    }
+    /// Like the window does it, until `seconds`; returns how often it looked and how often it drew.
+    fn run(&mut self, seconds: f64) -> (usize, usize) {
+        let (mut looked, mut drawn) = (0, 0);
+        while self.now < seconds * 1000.0 {
+            drawn += self.frame_with(&mut Squares) as usize;
+            looked += 1;
+            self.now += match self.bar.next() {
+                Next::Frame => 1000.0 / 60.0,
+                Next::After(ms) => ms,
+            };
+        }
+        (looked, drawn)
+    }
+}
+
+#[test]
+fn a_still_line_costs_nothing() {
+    let mut b = Bench::new(vec![line(1.0, "一二三"), line(50.0, "四")], |s| s.show_track_badge = false);
+    b.run(3.0);
+    let (looked, drawn) = b.run(13.0);
+    assert!((150..=220).contains(&looked) && drawn == 0, "looked {looked} times, drew {drawn}");
+    // The three moving bars are drawn eight times a second
+    b.act(Action::Set(Change::TrackBadge(true)));
+    b.run(14.0);
+    let (_, drawn) = b.run(24.0);
+    assert!((60..=81).contains(&drawn), "{drawn}");
+    b.bar.is_calm = true;
+    b.run(24.5);
+    assert_eq!(b.run(33.0).1, 0);
+}
+
+#[test]
+fn word_by_word_draws_only_while_a_word_is_sung() {
+    let mut b = Bench::new(vec![sung(1.0, 5.0, "一二三四"), line(50.0, "五")], |s| { s.show_track_badge = false; s.word_by_word = true; });
+    b.run(1.5);
+    let (_, drawn) = b.run(4.5);
+    assert!((60..=100).contains(&drawn), "{drawn}");
+    b.run(6.0);
+    assert_eq!(b.run(10.0).1, 0);
+}
+
+#[test]
+fn a_long_line_waits_then_moves_and_stops_at_its_end() {
+    let mut b = Bench::new(vec![line(0.0, &"字".repeat(60)), line(90.0, "x")], |s| s.word_by_word = false);
+    b.run(0.5);
+    assert_eq!(b.bar.compact.scroll, 0.0);
+    b.run(3.0);
+    let on_the_way = b.bar.compact.scroll;
+    assert!(on_the_way > 50.0 && on_the_way < b.bar.compact.overflow, "{on_the_way}");
+    b.run(60.0);
+    assert_eq!(b.bar.compact.scroll, b.bar.compact.overflow);
+    assert_eq!(b.bar.next(), Next::After(CHECK_MS));
+
+    // Word by word the singer stays on the bar
+    let mut b = Bench::new(vec![sung(0.0, 20.0, &"字".repeat(60)), line(90.0, "x")], |s| s.word_by_word = true);
+    for t in [0.5, 5.0, 10.0, 15.0, 20.0] {
+        b.at(t);
+        let c = &b.bar.compact;
+        let singer = c.line.as_ref().unwrap().text.width * t / 20.0 - c.scroll;
+        assert!(singer >= 0.0 && singer <= b.bar.clip_width(), "{t}: {singer}");
+    }
+}
+
+#[test]
+fn the_list_keeps_the_current_line_in_the_middle_and_moves_smoothly() {
+    let lines = (0..20).map(|i| line(2.0 + i as f64 * 3.0, &"字".repeat(1 + i * 7 % 50))).collect();
+    let mut b = Bench::new(lines, |s| s.visible_lines = Lines::Count(5));
+    b.at(1.0);
+    let mut last = b.bar.list_y(b.now);
+    while b.now < 70_000.0 {
+        b.now += 1000.0 / 60.0;
+        b.frame_with(&mut Squares);
+        let y = b.bar.list_y(b.now);
+        // 420 ms for one line with a fast start; a jump would be much more
+        assert!((y - last).abs() <= 40.0, "{} -> {y} at {}", last, b.now);
+        last = y;
+    }
+    for i in [0usize, 7, 19] {
+        b.at(2.0 + i as f64 * 3.0 + 2.0);
+        b.at(2.0 + i as f64 * 3.0 + 2.5);
+        let item = &b.bar.list.items[i];
+        let middle = b.bar.list_y(b.now) + item.top + item.height / 2.0;
+        assert!((middle - b.bar.stage.height / 2.0).abs() <= 1.0, "{i}: {middle}");
+        assert_eq!(item.to.scale, 1.09);
+    }
+}
+
+#[test]
+fn every_way_to_show_lyrics_is_chosen_as_before() {
+    let lines = || vec![line(1.0, "a"), line(2.0, "b")];
+    let synced = || Lyrics { synced_lines: lines(), ..Lyrics::default() };
+    let plain = || Lyrics { plain_lines: vec!["a".into()], ..Lyrics::default() };
+    let mode = |lyrics: Lyrics, has_time: bool, count: Lines, ticker: bool| {
+        let b = Bench::with(lyrics, has_time, |s| {
+            s.visible_lines = count;
+            s.display_mode = if ticker { DisplayMode::Ticker } else { DisplayMode::Synced };
+        });
+        b.bar.view.mode()
+    };
+    let (one, five) = (Lines::Count(1), Lines::Count(5));
+    assert_eq!(mode(synced(), true, one, false), Mode::Compact);
+    assert_eq!(mode(synced(), true, Lines::Count(2), false), Mode::Compact);
+    assert_eq!(mode(synced(), false, one, false), Mode::Ticker, "one line cannot follow a song without a position");
+    assert_eq!(mode(synced(), true, five, false), Mode::List);
+    assert_eq!(mode(synced(), false, five, false), Mode::PlainList);
+    assert_eq!(mode(synced(), true, five, true), Mode::Ticker);
+    assert_eq!(mode(plain(), true, one, false), Mode::Ticker);
+    assert_eq!(mode(plain(), true, Lines::Fullscreen, false), Mode::PlainList);
+    assert_eq!(mode(Lyrics { instrumental: true, ..Lyrics::default() }, true, five, false), Mode::Status);
+    assert_eq!(mode(Lyrics { instrumental: true, ..Lyrics::default() }, true, one, true), Mode::Compact);
+}
+
+#[test]
+fn the_mouse_finds_the_lock_and_the_handles_only_while_unlocked() {
+    let mut b = Bench::new(vec![line(1.0, "a")], |_| {});
+    b.at(1.5);
+    assert_eq!(b.bar.zone(5.0, 100.0), Zone::Bar);
+    b.act(Action::ToggleDrag);
+    b.at(1.6);
+    assert_eq!((b.bar.zone(5.0, 100.0), b.bar.zone(795.0, 100.0), b.bar.zone(400.0, 100.0)), (Zone::Left, Zone::Right, Zone::Bar));
+    assert_eq!((b.bar.zone(17.0, 100.0), b.bar.zone(19.0, 100.0), b.bar.zone(781.0, 100.0)), (Zone::Left, Zone::Bar, Zone::Bar));
+    let lock = b.bar.lock_button;
+    assert_eq!(b.bar.zone(lock.x + lock.width / 2.0, lock.y + lock.height / 2.0), Zone::Lock);
+    assert!(b.pixels.iter().all(|p| p >> 24 > 0), "a pixel without anything lets the mouse through");
+    b.act(Action::ToggleDrag);
+    b.at(1.7);
+    assert_eq!(b.bar.zone(lock.x + lock.width / 2.0, lock.y + lock.height / 2.0), Zone::Bar);
+}
+
+#[test]
+fn a_notice_goes_away_by_itself() {
+    let mut b = Bench::new(vec![line(1.0, "a")], |s| s.show_track_badge = false);
+    b.run(2.0);
+    let before = b.pixels.clone();
+    b.bar.notice("字幕提前".into(), b.now);
+    b.run(3.0);
+    assert_ne!(b.pixels, before);
+    b.run(4.5);
+    assert!(b.pixels == before && b.bar.notice.is_none());
+}
+
+#[test]
+fn odd_input_does_not_bring_it_down() {
+    let odd = vec![line(0.0, ""), line(0.0, ""), line(1.0, &"很長".repeat(4000)), line(1.0, "\n\t"), sung(2.0, 2.0, "同時"), line(1e9, "x")];
+    for count in [Lines::Count(1), Lines::Count(2), Lines::Count(5), Lines::Fullscreen] {
+        for ticker in [false, true] {
+            let mut b = Bench::new(odd.clone(), |s| {
+                s.visible_lines = count;
+                s.display_mode = if ticker { DisplayMode::Ticker } else { DisplayMode::Synced };
+            });
+            for (w, h) in [(800, 200), (1, 1), (30, 5), (360, 62)] {
+                b.bar.resize(w, h, 1.0);
+                for t in [0.0, 1.5, 2.5, 99.0, 0.5] {
+                    b.at(t);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_position_goes_on_between_reports_but_not_while_paused_or_past_the_end() {
+    let track = |is_playing| Track { is_playing, playback_rate: 2.0, elapsed_time: Some(10.0), captured_at: 1000.0, duration: Some(30.0), ..Track::default() };
+    assert_eq!(player_position(&track(true), 4000.0), Some(16.0));
+    assert_eq!(player_position(&track(false), 4000.0), Some(10.0));
+    assert_eq!(player_position(&track(true), 60_000.0), Some(30.0));
+    assert_eq!(player_position(&track(true), 0.0), Some(10.0), "the clock was set back");
+}
+
+#[test]
+fn a_line_that_fits_does_not_move_and_less_motion_means_no_gliding() {
+    let mut b = Bench::new(vec![line(0.0, "短"), line(90.0, "x")], |_| {});
+    b.run(20.0);
+    assert_eq!((b.bar.compact.overflow, b.bar.compact.scroll), (0.0, 0.0));
+
+    let lines = (0..20).map(|i| line(2.0 + i as f64 * 3.0, "一行")).collect();
+    let mut b = Bench::new(lines, |s| s.visible_lines = Lines::Count(5));
+    b.bar.is_calm = true;
+    b.at(4.9);
+    b.at(5.0);
+    let there = b.bar.list_y(b.now);
+    assert_eq!(b.bar.next(), Next::After(CHECK_MS), "nothing to draw sixty times a second");
+    b.at(7.0);
+    assert_eq!(b.bar.list_y(b.now), there);
+}
+
+/// Not a check: pictures to look at. `SHOTS=folder cargo test --lib shots -- --ignored`
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn shots() {
+    use crate::win::letters::Letters;
+    let dir = std::env::var("SHOTS").expect("SHOTS is a folder");
+    let mut letters = Letters::new("zh-TW").unwrap();
+    let texts = ["故事的小黃花 從出生那年就飄著", "童年的盪鞦韆 隨記憶一直晃到現在", "Re So So Si Do Si La", "吹著前奏望著天空 我想起花瓣試著掉落", "為你翹課的那一天 花落的那一天", "教室的那一間 我怎麼看不見", "消失的下雨天 我好想再淋一遍"];
+    let lines: Vec<Line> = texts.iter().enumerate().map(|(i, t)| sung(2.0 + i as f64 * 4.0, 5.5 + i as f64 * 4.0, t)).collect();
+    let scene = |name: &str, height: usize, seconds: f64, lyrics: Lyrics, unlocked: bool, settings: &dyn Fn(&mut Settings), letters: &mut Letters| {
+        let scale = 1.25;
+        let (w, h) = ((980.0 * scale) as usize, (height as f64 * scale) as usize);
+        let mut b = Bench::with(lyrics, true, settings);
+        b.bar.resize(w, h, scale);
+        if unlocked {
+            b.act(Action::ToggleDrag);
+        }
+        for t in [seconds - 0.5, seconds] {
+            b.now = t * 1000.0;
+            b.frame_with(letters);
+        }
+        // On something like a video
+        let back: Vec<u32> = (0..w * h).map(|i| {
+            let (x, y) = (i % w, i / w);
+            let v = ((x as f64 / 90.0).sin() * 60.0 + (y as f64 / 40.0).cos() * 40.0 + 130.0) as u32;
+            let bar = b.pixels[i];
+            let keep = 255 - (bar >> 24);
+            let part = |s: u32, v: u32| ((bar >> s & 255) + v * keep / 255).min(255) << s;
+            0xff000000 | part(16, v) | part(8, (v * 9 / 10).min(255)) | part(0, 255 - v / 2)
+        }).collect();
+        std::fs::write(format!("{dir}/{name}.png"), crate::paint::png(w, h, &back)).unwrap();
+    };
+    let synced = || Lyrics { synced_lines: lines.clone(), ..Lyrics::default() };
+    scene("1-one", 62, 4.0, synced(), false, &|_| {}, &mut letters);
+    scene("2-two", 82, 4.0, synced(), false, &|s| { s.visible_lines = Lines::Count(2); s.visual_style = VisualStyle::TransparentText; }, &mut letters);
+    scene("3-five", 254, 16.0, synced(), false, &|s| s.visible_lines = Lines::Count(5), &mut letters);
+    scene("4-bare", 254, 16.0, synced(), true, &|s| { s.visible_lines = Lines::Count(5); s.visual_style = VisualStyle::TransparentText; }, &mut letters);
+    scene("5-ticker", 62, 4.0, synced(), false, &|s| { s.display_mode = DisplayMode::Ticker; s.visual_style = VisualStyle::FullWidthBar; }, &mut letters);
+    scene("6-instrumental", 254, 4.0, Lyrics { instrumental: true, ..Lyrics::default() }, false, &|s| s.visible_lines = Lines::Count(5), &mut letters);
+}
+
+/// The player pauses or goes on, at the position it has now.
+fn set_playing(b: &mut Bench, is_playing: bool) {
+    let track = b.app.shown_track().unwrap();
+    let elapsed_time = player_position(&track, b.now);
+    b.app.handle(Event::Track(Some(Track { is_playing, playback_rate: if is_playing { 1.0 } else { 0.0 }, elapsed_time, captured_at: b.now, ..track })), b.now);
+    b.bar.update(&b.app);
+}
+
+#[test]
+fn a_pause_leaves_everything_where_it_is() {
+    // Lyrics without times, with and without a position of the player
+    for has_time in [true, false] {
+        let plain = Lyrics { plain_lines: (0..60).map(|i| format!("{i}")).collect(), ..Lyrics::default() };
+        let mut b = Bench::with(plain, has_time, |s| s.visible_lines = Lines::Count(5));
+        b.run(50.0);
+        let y = b.bar.list_y(b.now);
+        assert!(y < -100.0, "{y}");
+        set_playing(&mut b, false);
+        b.run(55.0);
+        assert!((b.bar.list_y(b.now) - y).abs() < 3.0, "{has_time}: {y} -> {}", b.bar.list_y(b.now));
+        b.act(Action::Set(Change::FontSize(26.0)));
+        b.run(56.0);
+        assert!(b.bar.list_y(b.now) < -100.0, "{has_time}: back at the first line with another size");
+        set_playing(&mut b, true);
+        b.run(56.1);
+        assert!(b.bar.list_y(b.now) < -100.0, "{has_time}");
+    }
+
+    // One long line on its way
+    let mut b = Bench::new(vec![line(0.0, &"字".repeat(60)), line(90.0, "x")], |s| s.word_by_word = false);
+    b.run(3.0);
+    let scroll = b.bar.compact.scroll;
+    assert!(scroll > 50.0);
+    set_playing(&mut b, false);
+    b.run(5.0);
+    assert!((b.bar.compact.scroll - scroll).abs() < 5.0 && b.bar.compact.since < 1000.0, "{scroll} -> {}", b.bar.compact.scroll);
+    // Something is set that makes the line anew
+    b.act(Action::Set(Change::TrackBadge(false)));
+    b.run(5.5);
+    assert!((b.bar.compact.scroll - scroll).abs() < 5.0 && b.bar.compact.since < 1000.0, "it popped up again");
+}
