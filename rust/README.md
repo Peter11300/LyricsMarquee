@@ -42,6 +42,7 @@ installer/build-mac.sh          # macOS 的 .app 與 .dmg，放在 target/dist�
 沒有真的在播歌時，Windows 可以用假播放器試：`cargo run --example fake_player -- 晴天 周杰倫 269 30 60`。
 
 推送到 `main`、`rust-rewrite` 或對 `main` 開 PR 時，GitHub Actions（`.github/workflows/rust.yml`）會跑全部測試、建出安裝檔與 ZIP，再用已發佈的 1.5.1 實際升級一次（`installer/upgrade-test.ps1`，只在 CI 上跑），檔案可從該次執行的 Artifacts 下載。
+macOS 的測試與兩種處理器的 `.dmg` 在 `.github/workflows/rust-mac.yml`，只供試用，發佈流程不會用到。
 
 ## 程式怎麼分工
 
@@ -75,5 +76,12 @@ node tools/mv_fixtures.js
 
 - 多螢幕插拔、不同縮放比例之間移動、實際的螢幕報讀軟體
 - MSVC 工具鏈
-- macOS：用滑鼠拖曳歌詞列、實際按下全域快捷鍵、多螢幕、Intel 版、從 1.5.1 就地升級、登入時啟動
+- macOS：真的 Spotify／Apple Music／瀏覽器、用滑鼠拖曳歌詞列、實際按下全域快捷鍵、多螢幕、Intel 版、從 1.5.1 就地升級、登入時啟動
 - macOS：沒有開發者憑證，下載後第一次開啟要到「系統設定 → 隱私權與安全性」按「仍要打開」
+
+## 用 Rust 版取代已發佈的 macOS 版之前
+
+- 版本號要比 2.0.0 高，不然現有使用者收不到更新
+- arm64 與 x64 的 `.dmg` 都要發佈：只放 arm64 時，舊版的更新功能會讓 Intel 使用者下載到不能執行的檔案
+- 新版需要 macOS 13，Electron 版支援到 macOS 11，而舊版的更新功能不檢查系統版本；`homebrew-tap` 的 cask 要加上 `depends_on macos: ">= :ventura"`
+- 「全螢幕時自動隱藏」預設開啟，在 Electron 的 macOS 版沒有作用：換到這版後，在全螢幕視窗工作時歌詞會收起來

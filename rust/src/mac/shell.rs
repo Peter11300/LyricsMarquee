@@ -273,6 +273,10 @@ pub fn launch_at_login(on: bool) -> Result<(), String> {
     unsafe {
         let service = SMAppService::mainAppService();
         let result = if on { service.registerAndReturnError() } else { service.unregisterAndReturnError() };
+        if on && service.status() == SMAppServiceStatus::RequiresApproval {
+            SMAppService::openSystemSettingsLoginItems(); // the user has switched it off there, and only there it goes on
+            return Ok(());
+        }
         result.map_err(|err| err.localizedDescription().to_string())
     }
 }
@@ -357,9 +361,9 @@ fn answer(button: &NSButton) {
     }
 }
 
-pub fn message(is_warning: bool, title: &str, message: &str, detail: &str, mtm: MainThreadMarker) {
-    // macOS names the button by itself, in the language of the user
-    open_dialog(alert(is_warning, message, detail, &[], mtm), title, None);
+pub fn message(is_warning: bool, title: &str, message: &str, detail: &str, ok: &str, mtm: MainThreadMarker) {
+    // The button macOS adds by itself is not among `buttons`, so nothing would hear it
+    open_dialog(alert(is_warning, message, detail, &[ok.into()], mtm), title, None);
 }
 
 pub fn ask(id: u64, title: &str, message: &str, detail: &str, buttons: &[String; 3], mtm: MainThreadMarker) {

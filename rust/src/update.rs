@@ -3,6 +3,7 @@
 use crate::http::{Http, Request, USER_AGENT};
 use crate::types::{Cancel, Error};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -15,7 +16,10 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Installer {
     pub name: String,
     pub url: String,
+    /// 0: not known.
     pub size: u64,
+    /// SHA-256 as GitHub tells it, "" when it does not.
+    pub hash: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +66,8 @@ fn pick_installer(assets: &Value) -> Option<Installer> {
     let files: Vec<Installer> = assets.as_array()?.iter().filter_map(|asset| {
         let name = asset["name"].as_str().filter(|n| n.to_lowercase().ends_with(INSTALLER_ENDING))?;
         let url = asset["browser_download_url"].as_str().filter(|u| is_from_github(u))?;
-        Some(Installer { name: name.into(), url: url.into(), size: asset["size"].as_u64().unwrap_or(0) })
+        let hash = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).unwrap_or("").to_lowercase();
+        Some(Installer { name: name.into(), url: url.into(), size: asset["size"].as_u64().unwrap_or(0), hash })
     }).collect();
     choose(&files).cloned()
 }
@@ -83,9 +88,14 @@ pub fn check(http: &dyn Http, current: &str) -> Result<UpdateInfo, Error> {
     })
 }
 
-fn verify(file: &Path) -> Result<(), Error> {
-    if std::fs::metadata(file)?.len() < MIN_INSTALLER_BYTES {
+fn verify(file: &Path, installer: &Installer) -> Result<(), Error> {
+    let size = std::fs::metadata(file)?.len();
+    if size < MIN_INSTALLER_BYTES {
         return Err(Error::Failed("下載檔案異常過小".into()));
+    }
+    let hash: String = Sha256::digest(std::fs::read(file)?).iter().map(|byte| format!("{byte:02x}")).collect();
+    if installer.size > 0 && installer.size != size || !installer.hash.is_empty() && installer.hash != hash {
+        return Err(Error::Failed("下載檔案與發佈的檔案不同".into()));
     }
     let mut opened = std::fs::File::open(file)?;
     // A program begins with "MZ"; the last 512 bytes of a disk image begin with "koly"
@@ -109,7 +119,7 @@ pub fn download(http: &dyn Http, installer: &Installer, dir: &Path, progress: &m
             progress(((received * 100 / total) as u32).min(99));
         }
     })?;
-    if let Err(err) = verify(&file) {
+    if let Err(err) = verify(&file, installer) {
         let _ = std::fs::remove_file(&file);
         return Err(err);
     }
@@ -150,7 +160,7 @@ mod tests {
 
     #[test]
     fn finds_the_installer_and_ignores_files_from_elsewhere() {
-        let asset = |name: &str, url: String| json!({ "name": name, "browser_download_url": url, "size": 5 });
+        let asset = |name: &str, url: String| json!({ "name": name, "browser_download_url": url, "size": 5, "digest": "sha256:AB12" });
         let release = json!({ "tag_name": "v9.0.0", "html_url": "https://evil.example/", "assets": [
             asset("a.dmg", format!("{BASE}/a.dmg")), asset("Evil-Setup.exe", "https://evil.example/Setup.exe".into()),
             asset("LyricsMarquee.exe", format!("{BASE}/x.exe")), asset("LyricsMarquee-Setup-9.0.0.exe", format!("{BASE}/s.exe")), json!(null)
@@ -158,7 +168,9 @@ mod tests {
         let info = check(&Fake { body: release.to_string().into(), status: 200 }, "2.0.0").unwrap();
         assert!(info.has_update);
         assert_eq!((info.latest_version.as_str(), info.release_url.as_str()), ("9.0.0", RELEASES_PAGE));
-        assert_eq!(info.installer.unwrap().url, format!("{BASE}/{}", if cfg!(target_os = "macos") { "a.dmg" } else { "s.exe" }));
+        let installer = info.installer.unwrap();
+        assert_eq!(installer.url, format!("{BASE}/{}", if cfg!(target_os = "macos") { "a.dmg" } else { "s.exe" }));
+        assert_eq!((installer.size, installer.hash.as_str()), (5, "ab12"));
         assert!(check(&Fake { body: vec![], status: 403 }, "2.0.0").is_err());
         assert!(check(&Fake { body: b"<html>".to_vec(), status: 200 }, "2.0.0").is_err());
         assert!(!check(&Fake { body: b"{}".to_vec(), status: 200 }, "2.0.0").unwrap().has_update);
@@ -181,16 +193,25 @@ mod tests {
     #[test]
     fn a_download_is_whole_and_checked_or_not_there() {
         let dir = TempDir::new();
-        let installer = Installer { name: "../My Setup.exe".into(), url: format!("{BASE}/s.exe"), size: 0 };
+        let installer = Installer { name: "../My Setup.exe".into(), url: format!("{BASE}/s.exe"), size: 0, hash: String::new() };
         let get = |body: Vec<u8>, seen: &mut Vec<u32>| download(&Fake { body, status: 200 }, &installer, &dir.0, &mut |pct| seen.push(pct));
         let mut good = vec![1u8; 2 * 1024 * 1024];
         good[..2].copy_from_slice(b"MZ");
         let end = good.len() - 512;
         good[end..end + 4].copy_from_slice(b"koly");
         let mut seen = vec![];
-        assert_eq!(get(good, &mut seen).unwrap(), dir.0.join(".._My_Setup.exe"));
+        assert_eq!(get(good.clone(), &mut seen).unwrap(), dir.0.join(".._My_Setup.exe"));
         assert_eq!(seen, [25, 50, 75, 99, 100]);
         std::fs::remove_file(dir.0.join(".._My_Setup.exe")).unwrap();
+        // As GitHub tells it, or not at all
+        let hash: String = Sha256::digest(&good).iter().map(|byte| format!("{byte:02x}")).collect();
+        let size = good.len() as u64;
+        for (size, hash, is_good) in [(size, hash.clone(), true), (size + 1, hash, false), (size, "0".repeat(64), false)] {
+            let installer = Installer { size, hash, ..installer.clone() };
+            let result = download(&Fake { body: good.clone(), status: 200 }, &installer, &dir.0, &mut |_| {});
+            assert_eq!(result.is_ok(), is_good, "{installer:?}");
+            assert_eq!(result.is_ok_and(|file| std::fs::remove_file(file).is_ok()), is_good);
+        }
         for wrong in [vec![], b"MZ too small".to_vec(), vec![b'<'; 2 * 1024 * 1024]] {
             assert!(get(wrong, &mut vec![]).is_err());
             assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);

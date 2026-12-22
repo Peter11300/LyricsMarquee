@@ -59,6 +59,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint -s "$app/Contents/Info.plist"
+# Why macOS asks for permission, in the language of the user
+reason() {
+  mkdir "$app/Contents/Resources/$1.lproj"
+  printf 'NSAppleEventsUsageDescription = "%s";\n' "$2" > "$app/Contents/Resources/$1.lproj/InfoPlist.strings"
+  plutil -lint -s "$app/Contents/Resources/$1.lproj/InfoPlist.strings"
+}
+reason zh-Hant 'LyricsMarquee 需要知道 Spotify、Apple Music 或瀏覽器正在播放哪首歌，才能顯示同步歌詞。'
+reason zh-Hans 'LyricsMarquee 需要知道 Spotify、Apple Music 或浏览器正在播放哪首歌，才能显示同步歌词。'
+reason en 'LyricsMarquee needs to know what Spotify, Apple Music or your browser is playing to show its lyrics.'
+reason ja 'LyricsMarquee が歌詞を表示するには、Spotify、Apple Music、またはブラウザで再生中の曲を知る必要があります。'
 codesign --force --sign - --identifier com.lyricsmarquee.app "$app"
 codesign --verify --strict "$app"
 

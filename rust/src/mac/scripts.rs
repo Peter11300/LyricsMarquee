@@ -10,7 +10,8 @@ use serde_json::Value;
 use std::time::Duration;
 
 const ANSWER_WITHIN: Duration = Duration::from_millis(1800);
-const BETWEEN: &str = "|||";
+/// Between the parts of an answer: a character no title contains. The scripts call it `sep`.
+const BETWEEN: char = '\u{1f}';
 const MUSIC_PAGES: [&str; 7] = ["music.youtube.com", "youtube.com/watch", "open.spotify.com", "soundcloud.com", "play.kkbox.com", "music.apple.com", "bilibili.com/video"];
 /// Titles of pages where no song was chosen yet.
 const NO_SONG: [&str; 6] = ["youtube", "youtube music", "spotify", "soundcloud", "kkbox", "apple music"];
@@ -41,20 +42,25 @@ fn ask(script: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&out).trim().to_string()).filter(|text| !text.is_empty())
 }
 
+/// Telling a closed program anything would start it, and it may have been closed since [`is_running`].
+fn only_if_running(app: &str, script: &str) -> String {
+    format!("set sep to character id {}\nif application \"{app}\" is running then\n{script}\nend if", BETWEEN as u32)
+}
+
 /// "playing", "paused" or "stopped". `None` when it does not run.
 pub fn state_of(app: &str) -> Option<String> {
     ask(&format!("if application \"{app}\" is running then tell application \"{app}\" to return (player state as string)"))
 }
 
 fn player_script(app: &str) -> String {
-    format!(
+    only_if_running(app, &format!(
         r#"tell application "{app}"
 set s to (player state as string)
 if s is "stopped" then return ""
 set t to current track
-return s & "{BETWEEN}" & (name of t) & "{BETWEEN}" & (artist of t) & "{BETWEEN}" & (album of t) & "{BETWEEN}" & ((duration of t) as string) & "{BETWEEN}" & (player position as string)
+return s & sep & (name of t) & sep & (artist of t) & sep & (album of t) & sep & ((duration of t) as string) & sep & (player position as string)
 end tell"#
-    )
+    ))
 }
 
 /// The visible tab of each window first, then all others. A tab that plays for sure ends the search.
@@ -71,16 +77,16 @@ set r to ""
 try
 set r to {ask_tab}
 end try
-set answer to (({title} of t) & "{BETWEEN}" & u & "{BETWEEN}" & r)
+set answer to (({title} of t) & sep & u & sep & r)
 if r contains "\"paused\":false" then return answer
 if found is "" then set found to answer
 end if
 end try"#
     );
-    format!(
+    only_if_running(browser.app, &format!(
         "tell application \"{}\"\nset found to \"\"\nrepeat with w in windows\ntry\nset t to {visible} of w\n{look}\nend try\nend repeat\nrepeat with w in windows\nrepeat with t in tabs of w\n{look}\nend repeat\nend repeat\nreturn found\nend tell",
         browser.app
-    )
+    ))
 }
 
 /// Some languages write numbers with a comma.
@@ -170,27 +176,40 @@ pub fn look(trust_title: bool) -> Option<Track> {
 mod tests {
     use super::*;
 
+    fn player_track(source: &str, answer: &str) -> Option<Track> {
+        super::player_track(source, &answer.replace('^', "\u{1f}"))
+    }
+    fn browser_track(source: &str, answer: &str, trust_title: bool) -> Option<Track> {
+        super::browser_track(source, &answer.replace('^', "\u{1f}"), trust_title)
+    }
+
+    #[test]
+    fn bars_in_a_title_are_part_of_it() {
+        assert_eq!(player_track("Spotify", "playing^A ||| B^C^D^200^1").unwrap().raw_title, "A ||| B");
+        assert_eq!(browser_track("Chrome", "A ||| B^https://music.youtube.com/watch?v=1^", true).unwrap().raw_title, "A ||| B");
+    }
+
     #[test]
     fn answers_of_players_become_tracks() {
-        let track = player_track("Spotify", "playing|||晴天|||周杰倫|||葉惠美|||269000|||12,5").unwrap();
+        let track = player_track("Spotify", "playing^晴天^周杰倫^葉惠美^269000^12,5").unwrap();
         assert_eq!((track.title.as_str(), track.duration, track.elapsed_time, track.is_playing), ("晴天", Some(269.0), Some(12.5), true));
-        let track = player_track("Apple Music", "paused|||A long mix|||B|||C|||3600.5|||0").unwrap();
+        let track = player_track("Apple Music", "paused^A long mix^B^C^3600.5^0").unwrap();
         assert_eq!((track.duration, track.is_playing, track.playback_rate), (Some(3600.5), false, 0.0));
-        assert!(player_track("Spotify", "playing||||||a|||b|||1|||2").is_none());
+        assert!(player_track("Spotify", "playing^^a^b^1^2").is_none());
         assert!(player_track("Spotify", "something else").is_none());
     }
 
     #[test]
     fn answers_of_browsers_become_tracks() {
         let page = r#"{"hasMedia":true,"paused":false,"time":3.5,"dur":200,"rate":1.25,"title":"Song","artist":"Singer"}"#;
-        let track = browser_track("Chrome", &format!("Song - YouTube|||https://www.youtube.com/watch?v=1|||{page}"), false).unwrap();
+        let track = browser_track("Chrome", &format!("Song - YouTube^https://www.youtube.com/watch?v=1^{page}"), false).unwrap();
         assert_eq!((track.title.as_str(), track.artist.as_str(), track.source.as_str()), ("Song", "Singer", "Chrome (YouTube)"));
         assert_eq!((track.elapsed_time, track.duration, track.playback_rate, track.is_playing), (Some(3.5), Some(200.0), 1.25, true));
-        let silent = |trust| browser_track("Safari", "Singer - Song|||https://music.youtube.com/watch?v=1|||", trust).unwrap();
+        let silent = |trust| browser_track("Safari", "Singer - Song^https://music.youtube.com/watch?v=1^", trust).unwrap();
         assert_eq!((silent(true).is_playing, silent(false).is_playing), (true, false));
         assert_eq!((silent(true).source.as_str(), silent(true).has_accurate_timestamp), ("Safari (YT Music)", false));
-        assert!(browser_track("Chrome", "YouTube Music|||https://music.youtube.com/|||", true).is_none(), "no song was chosen");
-        assert!(browser_track("Chrome", "News|||https://example.com|||", true).is_none());
+        assert!(browser_track("Chrome", "YouTube Music^https://music.youtube.com/^", true).is_none(), "no song was chosen");
+        assert!(browser_track("Chrome", "News^https://example.com^", true).is_none());
         assert!(browser_track("Chrome", "", true).is_none());
     }
 

@@ -1,0 +1,75 @@
+name: CI (Rust, macOS)
+
+# Apart from rust.yml: release.yml takes the files of that one, and the released macOS version is still the Electron one.
+on:
+  push:
+    branches: [main, rust-mac]
+    paths:
+      - 'rust/**'
+      - 'assets/icon.png'
+      - 'package-lock.json'
+      - '.github/workflows/rust-mac.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'rust/**'
+      - 'assets/icon.png'
+      - 'package-lock.json'
+      - '.github/workflows/rust-mac.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target x86_64-apple-darwin,aarch64-apple-darwin
+          rustup default stable
+          echo "RUST_VERSION=$(rustc -V)" >> "$GITHUB_ENV"
+
+      - name: Keep downloaded and built packages
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            rust/target
+          key: rust-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # Only for the licence of the OpenCC dictionaries; without the scripts Electron is not downloaded
+      - name: Install dependencies
+        working-directory: .
+        run: npm ci --ignore-scripts
+
+      - name: Build the app and the disk image for both processors
+        run: |
+          installer/build-mac.sh aarch64
+          installer/build-mac.sh x86_64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-macos-dist
+          path: |
+            rust/target/dist/LyricsMarquee-*.dmg
+            rust/target/dist/*.sha256
+          if-no-files-found: error

@@ -20,6 +20,7 @@ flate2 = "1"
 ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
 percent-encoding = "2"
 accesskit = "0.25"
+sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 windows-numerics = "0.101"

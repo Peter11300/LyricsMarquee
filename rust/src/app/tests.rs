@@ -526,7 +526,7 @@ fn the_labels_say_what_is_going_on() {
 }
 
 fn new_version() -> UpdateInfo {
-    let installer = Installer { name: "Setup.exe".into(), url: "https://github.com/x".into(), size: 1 };
+    let installer = Installer { name: "Setup.exe".into(), url: "https://github.com/x".into(), size: 1, hash: String::new() };
     UpdateInfo { has_update: true, latest_version: "9.0.0".into(), release_url: "https://github.com/".into(), installer: Some(installer) }
 }
 

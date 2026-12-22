@@ -13,7 +13,7 @@ fn app(lang: &'static str) -> App {
 }
 
 fn with_update(app: &mut App) {
-    let installer = Installer { name: "LyricsMarquee-Setup-9.0.0.exe".into(), url: String::new(), size: 1 };
+    let installer = Installer { name: "LyricsMarquee-Setup-9.0.0.exe".into(), url: String::new(), size: 1, hash: String::new() };
     let info = UpdateInfo { has_update: true, latest_version: "9.0.0".into(), installer: Some(installer), release_url: String::new() };
     app.handle(Event::UpdateCheck { by: AskedBy::SettingsWindow, result: Ok(info) }, 0.0);
 }

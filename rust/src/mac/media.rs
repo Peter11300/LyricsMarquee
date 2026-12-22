@@ -15,6 +15,7 @@ use objc2_core_foundation::{CFArray, CFDictionary, CFRetained, CFString, CGRect}
 use objc2_core_graphics::*;
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -26,18 +27,16 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// still running and has taken its place on the lyrics bar.
 const UNDO_PAUSE: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(3);
+/// media-control that ran this long did not stumble over how it was called.
+const RAN_WELL: Duration = Duration::from_secs(10);
+/// How long the last song stays while media-control starts again.
+const KEEP_SONG: Duration = Duration::from_secs(20);
 /// Takes a moment only, but not while the computer is very busy.
 const TOGGLE_WITHIN: Duration = Duration::from_secs(8);
 const TEST_WITHIN: Duration = Duration::from_secs(20);
 /// Fullscreen windows may begin below the notch.
 const HIGHEST_NOTCH: f64 = 40.0;
 const MENU_BAR_LAYER: f64 = 24.0;
-
-/// Why [`watch`] looks before its time.
-pub enum Wake {
-    PlayPause,
-    Look,
-}
 
 pub fn source_name(app_id: &str) -> &'static str {
     let id = app_id.to_lowercase();
@@ -97,6 +96,8 @@ pub enum Heard {
     NotYet,
     /// It works. It is silent as long as nothing plays.
     Track(Option<Track>),
+    /// It has ended and is started again. This is what it said last, and since when.
+    Before(Option<Track>, Instant),
     /// Not installed, or it does not work with this macOS.
     Nothing,
 }
@@ -125,40 +126,97 @@ fn kept(program: &Path, args: &[&str]) -> std::io::Result<Child> {
     Command::new("/bin/sh").args(["-c", KEEPER]).arg(program).args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
 }
 
-fn listen_once(program: &Path, state: &Shared, wake: &Sender<Wake>) -> std::io::Result<()> {
-    let mut child = kept(program, &["stream", "--no-diff", "--micros", "--no-artwork", "--debounce=50"])?;
+fn listen_once(program: &Path, knows_no_artwork: bool, state: &Shared, wake: &Sender<()>) -> std::io::Result<()> {
+    let args = ["stream", "--no-diff", "--micros", "--debounce=50", "--no-artwork"];
+    let mut child = kept(program, &args[..if knows_no_artwork { 5 } else { 4 }])?;
     let output = child.stdout.take();
     *locked(&LISTENER) = Some(child);
     for line in output.into_iter().flat_map(|o| BufReader::new(o).lines()) {
-        if let Some(track) = heard(&line?) {
+        let line = line?;
+        // Titles come from strangers: one that breaks this must not end the listening
+        if let Some(track) = catch_unwind(AssertUnwindSafe(|| heard(&line))).ok().flatten() {
             *locked(state) = Heard::Track(track);
-            let _ = wake.send(Wake::Look);
+            let _ = wake.send(());
         }
     }
     Ok(())
 }
 
+/// How media-control did so far.
+struct Tries {
+    has_worked: bool,
+    /// One after the other.
+    failures: u32,
+    /// Versions before 0.7.3 end at once when they are called with `--no-artwork`.
+    knows_no_artwork: bool,
+}
+
+impl Tries {
+    fn new() -> Self {
+        Self { has_worked: false, failures: 0, knows_no_artwork: true }
+    }
+
+    fn ended(&mut self, ran_well: bool) {
+        if ran_well {
+            self.has_worked = true;
+            self.failures = 1;
+        } else {
+            self.failures += 1;
+            self.knows_no_artwork = !self.knows_no_artwork;
+        }
+    }
+
+    /// Whether the players are asked instead. That makes macOS ask the user for permission, so not for a short break,
+    /// as when Homebrew brings a newer version.
+    fn is_given_up(&self) -> bool {
+        self.failures >= if self.has_worked { 3 } else { 2 }
+    }
+
+    fn pause(&self) -> Duration {
+        RETRY * 2u32.pow(self.failures.saturating_sub(1).min(4))
+    }
+}
+
 /// Runs for ever: it may be installed later, and it may break down.
-fn listen(state: &Shared, wake: &Sender<Wake>) {
+fn listen(state: &Shared, wake: &Sender<()>) {
+    let mut tries = Tries::new();
     loop {
         let works = media_control().map(|program| {
             let test = SystemPrograms.run(&Run::new(&program, ["test"], TEST_WITHIN), &|| false);
             (program, test)
         });
+        // Too slow for the test only means that the computer is busy
         if let Some((program, Ok(_) | Err(RunError::TimedOut))) = &works {
-            // Too slow for the test only means that the computer is busy
-            *locked(state) = Heard::Track(None);
+            if tries.failures == 0 {
+                *locked(state) = Heard::Track(None);
+            }
+            let start = Instant::now();
             // An error ends it like any other end
-            let _ = listen_once(program, state, wake);
+            let _ = listen_once(program, tries.knows_no_artwork, state, wake);
             stop();
+            let has_spoken = matches!(*locked(state), Heard::Track(Some(_)));
+            tries.ended(has_spoken || start.elapsed() >= RAN_WELL);
+        } else if works.is_none() && !tries.has_worked {
+            tries = Tries::new(); // whatever is installed later begins anew
+            *locked(state) = Heard::Nothing;
+            std::thread::sleep(RETRY);
+            continue;
+        } else {
+            tries.failures += 1;
         }
-        *locked(state) = Heard::Nothing;
-        std::thread::sleep(RETRY);
+        let mut now = locked(state);
+        *now = match std::mem::take(&mut *now) {
+            _ if tries.is_given_up() => Heard::Nothing,
+            Heard::Track(track) => Heard::Before(track, Instant::now()),
+            other => other,
+        };
+        drop(now);
+        std::thread::sleep(tries.pause());
     }
 }
 
 /// Once for the whole program: there is only one place for the running media-control.
-pub fn listen_always(wake: Sender<Wake>) -> Shared {
+pub fn listen_always(wake: Sender<()>) -> Shared {
     let heard = Shared::default();
     let shared = heard.clone();
     std::thread::spawn(move || listen(&shared, &wake));
@@ -260,6 +318,7 @@ fn track_now(heard: &Shared) -> Option<Track> {
     match heard {
         Heard::NotYet => None,
         Heard::Track(track) => track,
+        Heard::Before(track, since) => track.filter(|_| since.elapsed() < KEEP_SONG),
         Heard::Nothing => scripts::look(media_control().is_none()),
     }
 }
@@ -277,9 +336,22 @@ fn play_or_pause(track: Option<&Track>, paused_by_us: &mut PausedByUs) -> bool {
     worked
 }
 
-/// Runs until all senders of `wakes` are gone.
-pub fn watch(wakes: &Receiver<Wake>, heard: &Shared, send: impl Fn(Event)) {
+/// What was playing when [`watch`] looked last.
+pub type Last = Arc<Mutex<Option<Track>>>;
+
+/// Runs until all senders of `presses` are gone. Not part of [`watch`]: a browser that does not answer holds that up for
+/// seconds.
+pub fn play_and_pause(presses: &Receiver<()>, last: &Last, wake: &Sender<()>, send: impl Fn(Event)) {
     let mut paused_by_us = None;
+    while presses.recv().is_ok() {
+        let track = locked(last).clone();
+        send(Event::PlayPause(autoreleasepool(|_| play_or_pause(track.as_ref(), &mut paused_by_us))));
+        let _ = wake.send(());
+    }
+}
+
+/// Runs until all senders of `wakes` are gone.
+pub fn watch(wakes: &Receiver<()>, heard: &Shared, last: &Last, send: impl Fn(Event)) {
     let mut was_fullscreen = false;
     loop {
         // This thread never ends, so what macOS lends it has to be given back each time
@@ -288,12 +360,10 @@ pub fn watch(wakes: &Receiver<Wake>, heard: &Shared, send: impl Fn(Event)) {
             was_fullscreen = is_fullscreen;
             send(Event::Fullscreen(is_fullscreen));
         }
-        send(Event::Track(track.clone()));
-
-        match wakes.recv_timeout(LOOK_EVERY) {
-            Ok(Wake::Look) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
-            Ok(Wake::PlayPause) => send(Event::PlayPause(autoreleasepool(|_| play_or_pause(track.as_ref(), &mut paused_by_us)))),
+        locked(last).clone_from(&track);
+        send(Event::Track(track));
+        if wakes.recv_timeout(LOOK_EVERY) == Err(RecvTimeoutError::Disconnected) {
+            return;
         }
     }
 }
@@ -323,6 +393,47 @@ mod tests {
         assert!(heard("not json").is_none() && heard("{}").is_none());
         let helper = heard(r#"{"payload":{"title":"A","bundleIdentifier":"com.apple.WebKit.GPU","parentApplicationBundleIdentifier":"com.apple.Safari"}}"#).unwrap().unwrap();
         assert_eq!((helper.source.as_str(), helper.is_playing, helper.has_accurate_timestamp), ("Safari", false, false));
+    }
+
+    #[test]
+    fn an_old_media_control_is_called_without_the_new_option() {
+        let mut tries = Tries::new();
+        tries.ended(false);
+        assert!(!tries.knows_no_artwork && !tries.is_given_up(), "the browsers are not asked before the second try");
+        tries.ended(true);
+        assert!(!tries.knows_no_artwork, "what worked stays");
+        assert!(!tries.is_given_up(), "a short break");
+        tries.ended(false);
+        tries.ended(false);
+        assert!(tries.is_given_up());
+        (0..99).for_each(|_| tries.ended(false));
+        assert_eq!(tries.pause(), RETRY * 16);
+    }
+
+    #[test]
+    fn the_last_song_stays_while_media_control_starts_again() {
+        let song = Track { title: "晴天".into(), ..Track::default() };
+        let now = |since| track_now(&Arc::new(Mutex::new(Heard::Before(Some(song.clone()), since))));
+        assert_eq!(now(Instant::now()).unwrap().title, "晴天");
+        assert!(Instant::now().checked_sub(KEEP_SONG).is_none_or(|long_ago| now(long_ago).is_none()));
+    }
+
+    /// Stands in for media-control 0.7.2.
+    #[test]
+    fn a_program_that_refuses_the_option_is_heard_all_the_same() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::user_file::tests::TempDir::new();
+        let program = dir.0.join("media-control");
+        std::fs::write(&program, "#!/bin/sh\ncase \"$*\" in *--no-artwork*) exit 1;; esac\necho '{\"payload\":{\"title\":\"A\",\"artist\":\"B\"}}'\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (wake, _wakes) = std::sync::mpsc::channel();
+        let state = Shared::default();
+        listen_once(&program, true, &state, &wake).unwrap();
+        stop();
+        assert!(matches!(*locked(&state), Heard::NotYet));
+        listen_once(&program, false, &state, &wake).unwrap();
+        stop();
+        assert!(matches!(&*locked(&state), Heard::Track(Some(track)) if track.title == "A"));
     }
 
     #[test]

@@ -22,7 +22,6 @@ use crate::util::{now_ms, sha1_hex};
 use bar::Bar;
 use dispatch2::DispatchQueue;
 use letters::Letters;
-use media::Wake;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
@@ -55,7 +54,7 @@ pub struct Program {
     settings: Option<SettingsWindow>,
     search: Option<SearchWindow>,
     sources: Arc<Sources>,
-    media: Sender<Wake>,
+    play_pause: Sender<()>,
     /// With the time it is for.
     deadline: Option<(f64, Timer)>,
 }
@@ -132,7 +131,7 @@ fn draw_bar() {
 }
 
 impl Program {
-    fn new(app: App, media: Sender<Wake>, dir: &Path, mtm: MainThreadMarker) -> Self {
+    fn new(app: App, play_pause: Sender<()>, dir: &Path, mtm: MainThreadMarker) -> Self {
         Self {
             letters: Letters::new(app.lang()),
             letters_for: app.lang(),
@@ -142,7 +141,7 @@ impl Program {
             settings: None,
             search: None,
             sources: Arc::new(Sources::new(Arc::new(Internet::default()), dir)),
-            media,
+            play_pause,
             deadline: None,
         }
     }
@@ -182,7 +181,7 @@ impl Program {
     fn run(&mut self, effect: Effect) {
         match effect {
             Effect::Start(Job::PlayPause) => {
-                let _ = self.media.send(Wake::PlayPause); // that thread lives as long as the program
+                let _ = self.play_pause.send(()); // that thread lives as long as the program
             }
             Effect::Start(job) => jobs::start(job, self.sources.clone(), send),
             Effect::Layout => {} // `settle` looks at the place every time
@@ -199,7 +198,10 @@ impl Program {
             Effect::OpenUrl(url) => self.note("openUrl", shell::open_url(&url)),
             Effect::Copy(text) => shell::copy(&text),
             Effect::SetAutoLaunch(on) => {
-                self.note("autoLaunch", shell::launch_at_login(on));
+                if let Err(err) = shell::launch_at_login(on) {
+                    self.app.log("autoLaunch", &err);
+                    self.bar.notice(err); // in the language of the system
+                }
                 self.app.auto_launch = shell::launches_at_login();
             }
             Effect::AskUpdate { id, latest, can_install } => {
@@ -210,7 +212,7 @@ impl Program {
                 shell::ask(id, &self.app.t("dlgNewVerTitle"), &message, &detail, &buttons, self.mtm);
             }
             Effect::CloseUpdateQuestion => shell::close_question(),
-            Effect::Message { is_warning, title, message, detail } => shell::message(is_warning, &title, &message, &detail, self.mtm),
+            Effect::Message { is_warning, title, message, detail } => shell::message(is_warning, &title, &message, &detail, &self.app.t("dlgBtnOk"), self.mtm),
             // Opens the disk image; the program ends soon after, or the Finder could not replace it
             Effect::RunInstaller(file) => send(Event::InstallerStarted(shell::open_file(&file))),
             // Not from here: at its end the program needs itself once more
@@ -303,8 +305,30 @@ fn only_one(dir: &Path) -> std::io::Result<Option<File>> {
             unsafe { NSDistributedNotificationCenter::defaultCenter().postNotificationName_object_userInfo_deliverImmediately(&NSString::from_str(SHOW), Some(&folder_id(dir)), None, true) };
             Ok(None)
         }
-        Err(std::fs::TryLockError::Error(err)) => Err(err),
+        // Some network folders cannot lock anything. Better two programs than none
+        Err(std::fs::TryLockError::Error(err)) => {
+            log_error(dir, "lock", &err);
+            Ok(Some(file))
+        }
     }
+}
+
+/// The Electron version knows nothing of our lock: there would be two bars, and both would write the settings. It gets
+/// a moment to save them and end.
+fn end_other_version(dir: &Path) {
+    let myself = NSRunningApplication::currentApplication();
+    let others: Vec<_> = NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!("com.lyricsmarquee.app")).iter().filter(|app| *app != myself).collect();
+    others.iter().for_each(|app| {
+        app.terminate();
+    });
+    for _ in 0..50 {
+        if others.iter().all(|app| app.isTerminated()) {
+            return;
+        }
+        // Only here macOS tells what has become of them
+        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.1));
+    }
+    log_error(dir, "start", &"another version did not end");
 }
 
 pub fn run() {
@@ -313,7 +337,13 @@ pub fn run() {
     std::panic::set_hook(Box::new(move |info| log_error(&log_dir, "panic", &format!("{info}\n{}", std::backtrace::Backtrace::force_capture()))));
     let mtm = MainThreadMarker::new().expect("called by main");
     match only_one(&dir) {
-        Ok(Some(_lock)) => run_with(&dir, mtm),
+        Ok(Some(_lock)) => {
+            // Something tried out in a folder of its own leaves the installed one alone
+            if std::env::var_os("LYRICSMARQUEE_DATA_DIR").is_none() {
+                end_other_version(&dir);
+            }
+            run_with(&dir, mtm);
+        }
         Ok(None) => {}
         Err(err) => {
             log_error(&dir, "start", &err);
@@ -322,15 +352,24 @@ pub fn run() {
     }
 }
 
-fn watch_players() -> Sender<Wake> {
-    let (wake, wakes) = channel();
-    let heard = media::listen_always(wake.clone());
+/// Again and again, as long as it breaks down. That is in the log, and the next time may go well.
+fn on_its_own(work: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
-        while catch_unwind(AssertUnwindSafe(|| media::watch(&wakes, &heard, send))).is_err() {
-            std::thread::sleep(Duration::from_secs(3)); // it is in the log; the next look may go well
+        while catch_unwind(AssertUnwindSafe(&work)).is_err() {
+            std::thread::sleep(Duration::from_secs(3));
         }
     });
-    wake
+}
+
+/// Returns what presses play / pause.
+fn watch_players() -> Sender<()> {
+    let ((wake, wakes), (press, presses)) = (channel(), channel());
+    let heard = media::listen_always(wake.clone());
+    let last = media::Last::default();
+    let seen = last.clone();
+    on_its_own(move || media::watch(&wakes, &heard, &seen, send));
+    on_its_own(move || media::play_and_pause(&presses, &last, &wake, send));
+    press
 }
 
 fn run_with(dir: &Path, mtm: MainThreadMarker) {
