@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [Unreleased]
+## [2.1.1] - 2026-12-23
 ### Changed
 - **Far less CPU while a line is sung**: only that line is drawn again, not the whole picture. Measured on one Windows computer: 2% of one core instead of 13% with whole-screen lyrics (2560 x 1440), 0.8% instead of 3.3% with five lines.
 - Windows: a new song is noticed after about 0.2 seconds instead of 0.5.
