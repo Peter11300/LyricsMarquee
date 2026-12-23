@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [Unreleased]
+## [2.3.0] - 2026-12-23
 ### Added
 - **Lyrics from the description of the video**: when LRCLIB has nothing for a music video and it has no subtitles in Chinese, the lyrics that the label or the singer wrote below it are shown. They have no times, and the bar says where they are from. Nothing more is downloaded for it. Works together with "Auto-sync YouTube MVs".
 
