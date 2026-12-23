@@ -24,6 +24,10 @@ fn without_length(track: Track) -> Track {
 fn lyrics_for(track: &Track) -> Lyrics {
     Lyrics { track_name: track.title.clone(), duration: Some(200.0), synced_lines: vec![Line { time: 1.0, text: track.title.clone(), ..Line::default() }], ..Lyrics::default() }
 }
+/// The subtitles of this very video.
+fn captions_for(track: &Track) -> Lyrics {
+    Lyrics { from_youtube_cc: true, artist_name: track.raw_title.clone(), ..lyrics_for(track) }
+}
 fn plain_for(track: &Track) -> Lyrics {
     Lyrics { synced_lines: vec![], plain_lines: vec!["x".into()], ..lyrics_for(track) }
 }
@@ -42,18 +46,23 @@ struct Bench {
     words: Work,
     syncs: Work,
     notices: usize,
+    /// The script the last lookup was asked for.
+    is_traditional: bool,
 }
 
 impl Bench {
     fn new() -> Self {
         let mut app = App::new(Storage::nowhere(), "zh-TW", 1000.0);
         app.settings.auto_check_updates = false;
-        Self { app, now: 1000.0, playing: None, poll_every: 900.0, lookups: vec![], words: vec![], syncs: vec![], notices: 0 }
+        Self { app, now: 1000.0, playing: None, poll_every: 900.0, lookups: vec![], words: vec![], syncs: vec![], notices: 0, is_traditional: true }
     }
     fn collect(&mut self) {
         for effect in self.app.take_effects() {
             match effect {
-                Effect::Start(Job::Lyrics { id, cancel, track, .. }) => self.lookups.push((id, cancel, track)),
+                Effect::Start(Job::Lyrics { id, cancel, track, convert, .. }) => {
+                    self.is_traditional = convert;
+                    self.lookups.push((id, cancel, track));
+                }
                 Effect::Start(Job::Words { id, cancel, track, .. }) => self.words.push((id, cancel, track)),
                 Effect::Start(Job::Sync { id, cancel, track, .. }) => self.syncs.push((id, cancel, track)),
                 Effect::Notice(_) => self.notices += 1,
@@ -128,7 +137,7 @@ fn turn(b: &mut Bench, change: impl FnOnce(&Settings) -> Change) {
     b.act(Action::Set(change));
 }
 
-const EVENTS: [(&str, fn(&mut Bench)); 26] = [
+const EVENTS: [(&str, fn(&mut Bench)); 27] = [
     ("the player is looked at again", |b| b.poll()),
     ("A", |b| b.play(Some(mv()))),
     ("A without length", |b| b.play(Some(without_length(mv())))),
@@ -147,6 +156,7 @@ const EVENTS: [(&str, fn(&mut Bench)); 26] = [
     ("words on / off", |b| turn(b, |s| Change::WordByWord(!s.word_by_word))),
     ("lyrics found", |b| b.found()),
     ("plain lyrics found", |b| b.answer(|track| Ok(Some(plain_for(track))))),
+    ("captions found", |b| b.answer(|track| Ok(Some(captions_for(track))))),
     ("no source answers", |b| b.answer(|_| Err(Error::Unavailable))),
     ("words found", |b| b.answer_words()),
     ("video analysed", |b| b.answer_sync()),
@@ -182,6 +192,9 @@ fn check_always(b: &Bench) -> Result<(), String> {
     let raw_title = app.current.as_ref().map(|t| t.raw_title.as_str());
     ensure(b.synced_to().is_none_or(|video| Some(video) == raw_title), "synced to another video")?;
     ensure(syncs.iter().all(|t| Some(t.raw_title.as_str()) == raw_title), "analysing another video")?;
+    let captions = app.lyrics.as_ref().filter(|l| l.from_youtube_cc && app.manual.is_none());
+    ensure(captions.is_none_or(|l| Some(l.artist_name.as_str()) == raw_title), "captions of another video")?;
+    ensure(app.lyrics.is_none() || b.is_traditional == app.settings.convert_traditional || !lookups.is_empty(), "lyrics in the other script")?;
     ensure(app.settings.is_visible || !app.shown, "bar shown although hidden by the user")?;
     ensure(app.retry_at.is_none() || app.status == LyricsStatus::NotFound, "asks again without a reason")?;
     let is_skipped = app.manual.is_none() && matches!(app.skipped, Some(Skipped::IgnoredSource | Skipped::NonMusic));
@@ -218,7 +231,7 @@ fn check_end(b: &mut Bench) -> Result<(), String> {
     if app.shown != is_wanted {
         return Err(format!("in the end shown: {}", app.shown));
     }
-    if !is_manual && track.duration.is_some() {
+    if !is_manual && track.duration.is_some() && !app.lyrics.as_ref().is_some_and(|l| l.from_youtube_cc) {
         if s.auto_mv_sync && app.sync_status != SyncStatus::Active {
             return Err("in the end not matched to the video".into());
         }
@@ -296,6 +309,18 @@ fn the_same_song_in_another_video_is_matched_to_that_video() {
     assert_eq!(b.syncs.len(), 1);
 }
 
+/// They are timed by that video alone.
+#[test]
+fn captions_are_not_kept_for_the_next_video_of_the_song() {
+    for next in [live(), without_length(live())] {
+        let mut b = Bench::new();
+        b.play(Some(mv()));
+        b.answer(|track| Ok(Some(captions_for(track))));
+        b.play(Some(next));
+        assert_eq!((b.lookups.len(), b.app.lyrics()), (1, None));
+    }
+}
+
 #[test]
 fn versions_of_one_song_in_a_row_all_get_the_lyrics_of_their_length() {
     let mut b = Bench::new();
@@ -329,6 +354,16 @@ fn another_script_does_not_look_up_what_was_skipped() {
     b.act(Action::Set(Change::Traditional(false)));
     b.wait(2000.0);
     assert_eq!((b.app.skipped, b.lookups.len(), b.app.shown), (Some(Skipped::NonMusic), 0, false));
+
+    // What was searched for by hand meanwhile is made again
+    assert!(b.app.search_by_hand("M", "歌手", b.now));
+    b.collect();
+    b.found();
+    b.act(Action::Set(Change::Traditional(true)));
+    assert_eq!(b.lookups.len(), 1);
+    b.found();
+    b.act(Action::Set(Change::Traditional(false)));
+    b.found();
 
     // Lyrics on the screen are made again
     b.play(Some(mv()));
@@ -426,6 +461,29 @@ fn a_player_that_cannot_be_controlled_is_told_about_even_when_the_bar_is_out_of_
     press(&mut b);
     b.wait(3000.0);
     assert!(b.app.shown, "it was there before");
+    // Just before the bar goes away by itself
+    b.play(Some(video("歌手 - C", "C", Some(200.0))));
+    b.answer(|_| Ok(None));
+    b.wait(3800.0);
+    press(&mut b);
+    b.wait(1700.0);
+    assert!(b.app.shown, "long enough to read it");
+    b.wait(1500.0);
+    assert!(!b.app.shown);
+    b.play(Some(video("歌手 - B", "B", Some(200.0))));
+    b.found();
+    b.act(Action::Set(Change::HidePaused(true)));
+    b.play(b.playing.clone().map(|t| Track { is_playing: false, ..t }));
+    b.wait(1000.0);
+    press(&mut b);
+    press(&mut b);
+    b.wait(1700.0);
+    assert!(b.app.shown);
+    b.wait(1500.0);
+    assert!(!b.app.shown);
+    b.act(Action::Set(Change::HidePaused(false)));
+    b.play(b.playing.clone().map(|t| Track { is_playing: true, ..t }));
+    assert!(b.app.shown);
     // Never where the user does not want it
     b.handle(Event::Fullscreen(true));
     press(&mut b);

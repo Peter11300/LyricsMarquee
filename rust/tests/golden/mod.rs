@@ -1,8 +1,9 @@
 //! Answers that were right when they were written down, first by the JavaScript version (up to 2.0.0), for thousands of
 //! made-up and real inputs. They notice every change of a rule, also the ones nobody meant.
 //!
-//! After a rule was changed on purpose: `BLESS=1 cargo test`, read in the output what is different now, and commit the
-//! file together with the rule.
+//! After a rule was changed on purpose, run the tests once with the environment variable BLESS set to 1. They fail and
+//! tell every answer that is different now, and the file is written anew. Read them, take the variable away, run the tests
+//! again, and commit the file together with the rule.
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde_json::Value;
@@ -57,11 +58,12 @@ pub fn settle(name: &str, cases: &Value, differences: &[String]) {
     if differences.is_empty() {
         return;
     }
-    if std::env::var_os("BLESS").is_some() {
-        println!("{name}: {} answers are written anew\n{}", differences.len(), differences.join("\n"));
+    if std::env::var("BLESS").is_ok_and(|v| v == "1") {
         let mut packed = GzEncoder::new(Vec::new(), Compression::best());
         packed.write_all(cases.to_string().as_bytes()).unwrap();
         std::fs::write(path(name), packed.finish().unwrap()).unwrap();
+        // Not a success: cargo shows nothing of that, and somebody has to read it
+        panic!("{name}: {} answers are written anew\n{}", differences.len(), differences.join("\n"));
     } else {
         panic!("{name}: {} answers are different. When that was meant, see tests/golden/mod.rs\n{}", differences.len(), differences[..differences.len().min(5)].join("\n"));
     }

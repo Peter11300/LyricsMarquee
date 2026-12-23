@@ -40,8 +40,9 @@ installer/build-mac.sh          # macOS 的 .app 與 .dmg，放在 target/dist�
 ```
 
 沒有真的在播歌時，Windows 可以用假播放器試：`cargo run --example fake_player -- 晴天 周杰倫 269 30 60`。
+畫一格要多久：`cargo test --release --lib cost -- --ignored --nocapture`。所有事件的四步順序（約 7 分鐘）：`cargo test --release --lib orders_of_four -- --ignored`。
 
-推送到 `main`、`rust-rewrite` 或對 `main` 開 PR 時，GitHub Actions（`.github/workflows/rust.yml`）會跑全部測試、建出安裝檔與 ZIP，再用已發佈的 1.5.1 實際升級一次（`installer/upgrade-test.ps1`，只在 CI 上跑），檔案可從該次執行的 Artifacts 下載。
+推送到 `main` 或對 `main` 開 PR 時，GitHub Actions（`.github/workflows/rust.yml`）會跑全部測試、建出安裝檔與 ZIP，再用已發佈的 1.5.1 實際升級一次（`installer/upgrade-test.ps1`，只在 CI 上跑），檔案可從該次執行的 Artifacts 下載。
 macOS 的在 `.github/workflows/rust-mac.yml`：全部測試、兩種處理器的 `.dmg`，再用已發佈的 Electron 2.0.0 實際換一次（`installer/upgrade-test-mac.sh`，只在 CI 上跑）。
 
 ## 程式怎麼分工
@@ -59,8 +60,9 @@ macOS 的在 `.github/workflows/rust-mac.yml`：全部測試、兩種處理器�
 
 ## 已知答案的測試
 
-`tests/fixtures/` 是標題解析、繁簡轉換、歌詞評分與解析、MV 對時的上萬筆已知答案，最初由 JavaScript 版（2.0.0 以前）產生，`cargo test` 會逐筆比對。
-刻意改了規則時，執行 `BLESS=1 cargo test` 更新答案，看過輸出裡的每一筆差異再提交（`tests/golden/mod.rs`）。
+`tests/fixtures/` 是標題解析、繁簡轉換、歌詞評分與解析的上萬筆已知答案，最初由 JavaScript 版（2.0.0 以前）產生，`cargo test` 會逐筆比對。
+刻意改了規則時，把環境變數 `BLESS` 設成 `1` 跑一次測試：測試會失敗並列出每一筆差異，同時更新答案檔。看過差異、拿掉變數再跑一次，通過後連同規則一起提交（`tests/golden/mod.rs`）。
+MV 對時的答案（`mv_sync.json`）是數值計算的結果，沒有自動更新，要改就直接編輯。
 `tests/data/` 是人工標註的真實標題：讀對的數量變多時，調高 `src/title_tests.rs` 的 `AT_LEAST`。
 
 ## 還沒驗證的部分

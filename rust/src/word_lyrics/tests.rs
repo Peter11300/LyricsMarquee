@@ -105,6 +105,15 @@ fn ttml_breaks_and_readings_are_not_shown_as_letters() {
     assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Hello world", "one two", "愛を", "の時", "空へ"]);
     let words = |i: usize| lines[i].words.as_ref().map(|w| w.iter().map(|w| (w.time, w.text.as_str())).collect::<Vec<_>>());
     assert_eq!((words(0), words(2)), (Some(vec![(1.0, "Hello "), (2.0, "world")]), Some(vec![(9.0, "愛"), (10.0, "を")])));
+    // Another voice, or another word, has times of its own
+    let base = r#"<span tts:ruby="container"><span tts:ruby="base">時</span><span tts:ruby="text" begin="14" end="15">とき</span></span>"#;
+    for (more, expected) in [
+        (r#"<span ttm:role="x-bg"><span tts:ruby="container"><span tts:ruby="base">空</span><span tts:ruby="text" begin="20" end="21">そら</span></span></span>"#, vec![(14.0, 15.0)]),
+        (r#"<span tts:ruby="container" begin="16" end="17"><span tts:ruby="base">空</span><span tts:ruby="text" begin="16" end="17">そら</span></span>"#, vec![(14.0, 15.0), (16.0, 17.0)]),
+    ] {
+        let line = &parse_ttml(&format!(r#"<p begin="13" end="22">{base}{more}</p>"#))[0];
+        assert_eq!(line.words.as_ref().map(|w| w.iter().map(|w| (w.time, w.end)).collect::<Vec<_>>()), Some(expected), "{more}");
+    }
     assert_eq!((words(3), words(4)), (Some(vec![(13.0, "の"), (14.0, "時")]), None), "without any time for a word the line is shown as a whole");
 }
 

@@ -550,7 +550,8 @@ impl App {
             }
             Change::Mode(_) | Change::WordByWord(_) => self.upgrade_shown_to_words(),
             Change::Traditional(_) => {
-                if let (None, Some(track)) = (self.skipped, self.track().cloned()) {
+                // What was skipped stays so, but not what was searched for by hand meanwhile
+                if let Some(track) = self.track().cloned().filter(|_| self.manual.is_some() || self.skipped.is_none()) {
                     self.load_lyrics(&track, false);
                 }
             }
@@ -622,9 +623,14 @@ impl App {
 
     /// On the lyrics bar, which comes back for it when it was only out of the way.
     fn notice(&mut self, text: String) {
+        let until = self.now + NOTICE_MS;
         if !self.shown || self.notice_until.is_some() {
-            self.notice_until = Some(self.now + NOTICE_MS);
+            self.notice_until = Some(until);
             self.update_visibility();
+        }
+        // About to go away by itself: not before this could be read
+        for at in [&mut self.not_found_until, &mut self.pause_hide_at].into_iter().flatten() {
+            *at = at.max(until);
         }
         self.effects.push(Effect::Notice(text));
     }
@@ -763,8 +769,9 @@ impl App {
             self.current_video = video_of(&track);
             self.lookup_retries = 0;
             self.length_corrections = 0;
-            // The lyrics stay when they fit the next video as well. Its intro is another one in any case.
-            let fits = length.is_none() || self.lyrics.as_ref().is_some_and(|l| is_same_length(l.duration));
+            // The lyrics stay when they fit the next video as well. Its intro is another one in any case, and captions are
+            // timed by their own video alone.
+            let fits = self.lyrics.as_ref().is_some_and(|l| !l.from_youtube_cc && (length.is_none() || is_same_length(l.duration)));
             if !is_new && self.status == LyricsStatus::Synced && fits {
                 self.lookup_length = length.or(self.lookup_length);
                 self.resolve_sync(&track, false);

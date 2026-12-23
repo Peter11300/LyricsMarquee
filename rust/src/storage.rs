@@ -56,7 +56,7 @@ impl Storage {
     }
 
     pub fn save(&mut self, name: &'static str, object: Object) {
-        if self.missing.contains(name) && self.dir.join(name).exists() {
+        if self.missing.contains(name) && self.dir.join(name).exists() && self.missing.remove(name) {
             self.log(name, &"was not there at the start, so it is left as it is");
             self.unreadable.insert(name);
         }

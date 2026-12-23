@@ -2,6 +2,26 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [Unreleased]
+### Changed
+- **Far less CPU while a line is sung**: only that line is drawn again, not the whole picture. Measured on one Windows computer: 6% of one core instead of 16% with whole-screen lyrics (2560 x 1440), 2% instead of 4% with five lines.
+- Windows: a new song is noticed after about 0.2 seconds instead of 0.5.
+- The Electron version (up to 2.0.0) is gone from the source code; it stays in the tag `electron-final` and in the old releases.
+
+### Fixed
+- **The next video of the same song** (audio after the music video, a live version) was shown with the timing of the last one, and after a few of them with the lyrics of another length.
+- **A bar on a screen that was unplugged** came back with only an eighth of it to be seen. It now comes back as a whole, and returns when the screen does.
+- While the lyrics source was down, hiding and showing the bar ended the wait for it: the song stayed without lyrics.
+- Play / Pause says that it cannot reach the player also when the bar is hidden because nothing plays or no lyrics were found.
+- Setting the clock of the computer back kept "lyrics not found" on the screen for as long, and stopped the lyrics.
+- Windows: with the Electron version still open from its ZIP there were two bars, and both wrote the settings. It is ended now, as on macOS.
+- What goes wrong inside with one song no longer closes the program.
+- "Look up again" says when nothing was found; switching between Traditional and Simplified no longer looks up podcasts; MV sync switched on in the moment a player leaves out the length starts all the same.
+- Line breaks and readings above Kanji in word-by-word files were shown as letters.
+- A settings folder that is not there at the start (on a network drive) is no longer replaced by the defaults when it comes back.
+- Windows: a word over many lines emptied its line; a click on a side handle fixed the width of the bar; the settings window says when another program uses the Play / Pause shortcut.
+- macOS: the button for the Homebrew command says that it was copied.
+
 ## [2.1.0] - 2026-12-23
 ### Changed
 - **The macOS version is rewritten in Rust** as well, and no longer brings a browser engine along. Measured on one Apple Silicon Mac with two lines of lyrics, against 1.5.1:

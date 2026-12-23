@@ -97,8 +97,11 @@ fn read_paragraph(inner: &str) -> (String, Vec<Word>) {
                 asides -= open.pop().is_some_and(|s| s.is_aside) as usize;
             } else if !attrs.ends_with('/') {
                 let has_role = attribute(attrs, regex!(r#"\sttm:role="([^"]*)""#)).is_some_and(|r| !r.is_empty());
-                let ruby = attribute(attrs, regex!(r#"\stts:ruby="([^"]*)""#)).unwrap_or("container");
-                let is_reading = !matches!(ruby, "container" | "baseContainer" | "base");
+                let ruby = attribute(attrs, regex!(r#"\stts:ruby="([^"]*)""#)).unwrap_or("");
+                let is_reading = !matches!(ruby, "" | "container" | "baseContainer" | "base");
+                if has_role || ruby == "container" {
+                    untimed = usize::MAX; // the readings that follow belong to something else
+                }
                 let is_aside = has_role || is_reading;
                 let (mut time, mut end) = begin_and_end(attrs);
                 if let Some(word) = words.get_mut(untimed).filter(|_| is_reading && end >= time) {

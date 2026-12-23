@@ -163,6 +163,20 @@ mod tests {
         assert_eq!(found, ["util.rs"]);
     }
 
+    /// Everything else waits and moves by `now_ms`. Here only what is kept in files, and `now_ms` itself to begin with.
+    #[test]
+    fn the_clock_is_only_asked_where_it_has_to_be() {
+        let asked = |file: &str| {
+            let code = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(file)).unwrap();
+            code.split("mod tests {").next().unwrap().matches("clock_ms()").count()
+        };
+        assert_eq!(["app/updates.rs", "storage.rs", "word_lyrics/mod.rs"].map(asked), [1, 1, 4]);
+        assert_eq!(asked("util.rs"), 4, "its definition, the start of now_ms, is_fresh and Told");
+        for file in ["app/mod.rs", "overlay.rs", "lyrics_service.rs", "win/mod.rs", "win/bar.rs", "win/media.rs", "mac/mod.rs", "mac/bar.rs", "mac/media.rs"] {
+            assert_eq!(asked(file), 0, "{file}");
+        }
+    }
+
     #[test]
     fn cache_names_match_the_electron_version() {
         assert_eq!(sha1_hex("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
