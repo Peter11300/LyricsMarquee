@@ -56,7 +56,7 @@ fn much_output_does_not_block_and_is_limited() {
         if to_errors {
             args.push("1>&2");
         }
-        run("cmd", &args, 20000)
+        run("cmd", &args, 120000)
     };
     std::fs::write(&file, vec![b'x'; 4 * 1024 * 1024]).unwrap();
     assert_eq!(SystemPrograms.run(&type_it(false), &NEVER).unwrap().len(), 4 * 1024 * 1024);

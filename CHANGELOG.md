@@ -22,6 +22,7 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 - With "reduce motion" switched on, the bars beside the title did not turn pale in a pause.
 - Windows: a word over many lines emptied its line; a click on a side handle fixed the width of the bar; the settings window says when another program uses the Play / Pause shortcut.
 - macOS: the button for the Homebrew command says that it was copied.
+- macOS: now and then the Electron version stayed open beside the new one, because macOS did not pass on that it should end. It is told directly then.
 
 ## [2.1.0] - 2026-12-23
 ### Changed

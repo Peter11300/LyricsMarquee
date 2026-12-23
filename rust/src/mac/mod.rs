@@ -4,6 +4,7 @@
 mod bar;
 pub mod letters;
 mod media;
+mod old_version;
 mod reader;
 mod scripts;
 mod search_window;
@@ -36,7 +37,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use timer::{later, Timer};
 
 const SHORTCUT_VISIBLE: u32 = 1;
@@ -322,36 +323,6 @@ fn only_one(dir: &Path) -> std::io::Result<Option<File>> {
     }
 }
 
-/// The Electron version knows nothing of our lock: there would be two bars, and both would write the settings. It gets
-/// a moment to save them and end.
-fn end_other_version(dir: &Path) {
-    let myself = NSRunningApplication::currentApplication();
-    let others: Vec<_> = NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!("com.lyricsmarquee.app")).iter().filter(|app| *app != myself).collect();
-    others.iter().for_each(|app| {
-        app.terminate();
-    });
-    let have_ended = |within: Duration| {
-        let start = Instant::now();
-        while !others.iter().all(|app| app.isTerminated()) {
-            if start.elapsed() > within {
-                return false;
-            }
-            // Only here macOS tells what has become of them. It returns at once when there is nothing to wait for
-            NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.05));
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        true
-    };
-    if !have_ended(Duration::from_secs(10)) {
-        // It hangs or is very busy. Its settings are safe: it swaps whole files in
-        others.iter().filter(|app| !app.isTerminated()).for_each(|app| {
-            app.forceTerminate();
-        });
-        let what = if have_ended(Duration::from_secs(5)) { "had to be stopped" } else { "did not end" };
-        log_error(dir, "start", &format!("another version {what}"));
-    }
-}
-
 pub fn run() {
     let dir = data_dir();
     let log_dir = dir.clone();
@@ -361,7 +332,7 @@ pub fn run() {
         Ok(Some(_lock)) => {
             // Something tried out in a folder of its own leaves the installed one alone
             if std::env::var_os("LYRICSMARQUEE_DATA_DIR").is_none() {
-                end_other_version(&dir);
+                old_version::end(&dir);
             }
             run_with(&dir, mtm);
         }
