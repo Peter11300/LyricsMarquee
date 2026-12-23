@@ -8,6 +8,7 @@ use crate::app::{Action, App};
 use crate::geometry::{resize_from_edge, Edge, Rect};
 use crate::overlay::{Next, Overlay, Zone};
 use crate::settings::Position;
+use crate::paint::Area;
 use crate::util::now_ms;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
@@ -225,9 +226,9 @@ impl Bar {
             self.content.forget_picture();
         }
         if let (Some(surface), Some(layer)) = (&mut self.surface, self.view.layer()) {
-            if self.content.frame(&mut surface.pixels, now_ms(), letters) {
+            if let Some(changed) = self.content.frame(&mut surface.pixels, now_ms(), letters).into_iter().reduce(Area::with) {
                 at_once(|| layer.setContentsScale(self.scale));
-                surface.show_in(&layer);
+                surface.show_in(&layer, changed);
             }
         }
         self.pacer.wait_for(self.content.next());

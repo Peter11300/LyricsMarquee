@@ -10,7 +10,7 @@ use crate::util::now_ms;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{w, Result, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
@@ -163,11 +163,22 @@ impl Bar {
             self.content.forget_picture();
         }
         if let Some(surface) = &mut self.surface {
-            if self.content.frame(surface.pixels(), now_ms(), letters) {
+            for changed in self.content.frame(surface.pixels(), now_ms(), letters) {
                 let size = SIZE { cx: width as i32, cy: height as i32 };
                 let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
-                // SAFETY: the picture is as large as `size`
-                let _ = unsafe { UpdateLayeredWindow(self.window, None, None, Some(&size), Some(surface.dc()), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA) };
+                let dirty = RECT { left: changed.x0 as i32, top: changed.y0 as i32, right: changed.x1 as i32, bottom: changed.y1 as i32 };
+                let from = POINT::default();
+                let info = UPDATELAYEREDWINDOWINFO {
+                    cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                    psize: &size, hdcSrc: surface.dc(), pptSrc: &from, pblend: &blend, dwFlags: ULW_ALPHA,
+                    // Only this part is copied: a whole screen thirty times a second is a lot of memory
+                    prcDirty: &dirty,
+                    ..Default::default()
+                };
+                // SAFETY: the picture is as large as `size`, and everything `info` points to lives until the call returns
+                if !unsafe { UpdateLayeredWindowIndirect(self.window, &info) }.as_bool() {
+                    self.content.forget_picture(); // the next one is sent as a whole
+                }
             }
         }
         match self.content.next() {

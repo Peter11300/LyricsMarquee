@@ -302,7 +302,8 @@ impl SettingsWindow {
             self.picture.setContentsScale(k);
             self.picture.setFrame(NSRect::new(NSPoint::new(0.0, top / k), NSSize::new(width as f64 / k, height as f64 / k)));
         });
-        surface.show_in(&self.picture);
+        let whole = surface.whole();
+        surface.show_in(&self.picture, whole);
     }
 
     fn scroll_to(&mut self, top: f64) {

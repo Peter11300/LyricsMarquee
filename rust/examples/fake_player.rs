@@ -1,4 +1,5 @@
 //! A player without sound, to try the program out: `fake_player <title> <artist> <length> <start> <seconds to run>`.
+//! More songs may follow, each `<title> <length> <seconds to run>`; it prints when each of them begins.
 //! Windows shows it like any other; it understands play / pause.
 
 #[cfg(windows)]
@@ -14,7 +15,8 @@ fn main() -> windows::core::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let text = |i: usize, other: &str| HSTRING::from(args.get(i).map_or(other, |a| a));
     let number = |i: usize, other: f64| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(other);
-    let (length, start, run) = (number(2, 269.0), number(3, 0.0), number(4, 30.0));
+    let (start, run) = (number(3, 0.0), number(4, 30.0));
+    let length = Arc::new(Mutex::new(number(2, 269.0)));
     let span = |seconds: f64| TimeSpan { duration: (seconds * 1e7) as i64 };
 
     // SAFETY: plain calls for a window of our own
@@ -33,9 +35,11 @@ fn main() -> windows::core::Result<()> {
 
     // (position, when that was, is playing)
     let state = Arc::new(Mutex::new((start, Instant::now(), true)));
+    let known = length.clone();
     let tell = move |controls: &SystemMediaTransportControls, state: (f64, Instant, bool)| -> windows::core::Result<()> {
         let position = state.0 + if state.2 { state.1.elapsed().as_secs_f64() } else { 0.0 };
         let line = SystemMediaTransportControlsTimelineProperties::new()?;
+        let length = *known.lock().unwrap();
         line.SetStartTime(span(0.0))?;
         line.SetMinSeekTime(span(0.0))?;
         line.SetMaxSeekTime(span(length))?;
@@ -44,16 +48,31 @@ fn main() -> windows::core::Result<()> {
         controls.UpdateTimelineProperties(&line)?;
         controls.SetPlaybackStatus(if state.2 { MediaPlaybackStatus::Playing } else { MediaPlaybackStatus::Paused })
     };
-    let shared = state.clone();
+    let tell = Arc::new(tell);
+    let (shared, answer) = (state.clone(), tell.clone());
     controls.ButtonPressed(&TypedEventHandler::new(move |controls: windows::core::Ref<SystemMediaTransportControls>, _| {
         let mut s = shared.lock().unwrap();
         *s = (s.0 + if s.2 { s.1.elapsed().as_secs_f64() } else { 0.0 }, Instant::now(), !s.2);
         println!("{}", if s.2 { "play" } else { "pause" });
-        tell(controls.ok()?, *s)
+        answer(controls.ok()?, *s)
     }))?;
-    let begin = Instant::now();
     let mut told = None::<Instant>;
-    while begin.elapsed().as_secs_f64() < run {
+    let (mut end, mut next) = (Instant::now() + Duration::from_secs_f64(run), 5);
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    println!("{} {}", now(), args.first().map_or("晴天", |a| a));
+    loop {
+        if Instant::now() >= end {
+            if args.len() < next + 3 {
+                break;
+            }
+            println!("{} {}", now(), args[next]);
+            show.MusicProperties()?.SetTitle(&text(next, ""))?;
+            show.Update()?;
+            std::thread::sleep(Duration::from_millis(150)); // like a browser: the length comes later
+            *length.lock().unwrap() = number(next + 1, 200.0);
+            *state.lock().unwrap() = (0.0, Instant::now(), true);
+            (end, told, next) = (Instant::now() + Duration::from_secs_f64(number(next + 2, 10.0)), None, next + 3);
+        }
         if told.is_none_or(|t| t.elapsed() > Duration::from_secs(4)) {
             told = Some(Instant::now());
             tell(&controls, *state.lock().unwrap())?;

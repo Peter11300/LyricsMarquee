@@ -3,11 +3,11 @@
 use crate::app::{App, LyricsStatus, NOTICE_MS, SYSTEM_SOURCE};
 use crate::appearance::Rgb;
 use crate::geometry::Rect;
-use crate::paint::{mix_colors, paint, Canvas, Mask, Paint, Stage};
+use crate::paint::{mix_colors, paint, scaled_area, Area, Canvas, Mask, Paint, Stage};
 use crate::settings::{DisplayMode, Lines, Settings, Speed, VisualStyle};
 use crate::text::{Fit, Font, Shaped, Shaper};
 use crate::timeline::{find_active_line, map_mv_to_song, sung_position};
-use crate::types::{Line, Lyrics, SyncMap, Track};
+use crate::types::{Line, Lyrics, SyncMap, Track, Word};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -388,6 +388,13 @@ pub enum Zone {
     Right,
 }
 
+/// The current line before any of its words is sung, with everything behind it. Once the list stands still, only this part
+/// of the picture and the three bars of the badge change; the rest of a whole screen is not drawn again.
+struct Unsung {
+    area: Area,
+    pixels: Vec<u32>,
+}
+
 #[derive(Default)]
 pub struct Overlay {
     width: usize,
@@ -407,6 +414,8 @@ pub struct Overlay {
     ticker: Ticker,
     notice: Option<(String, f64, Option<Sprite>)>,
     pose: Option<Pose>,
+    /// Belongs to the picture of `pose`.
+    unsung: Option<Unsung>,
     last_frame: f64,
     is_colouring: bool,
     is_moving: bool,
@@ -480,10 +489,11 @@ impl Overlay {
         }
     }
 
-    /// Draws into `pixels`; false when the picture there is still right.
-    pub fn frame(&mut self, pixels: &mut [u32], now: f64, shaper: &mut dyn Shaper) -> bool {
+    /// Draws into `pixels`, where the last picture still is, and returns the parts that are new; none when all of it is
+    /// still right.
+    pub fn frame(&mut self, pixels: &mut [u32], now: f64, shaper: &mut dyn Shaper) -> Vec<Area> {
         if self.view.settings.is_none() || pixels.len() != self.width * self.height || pixels.is_empty() {
-            return false;
+            return vec![];
         }
         let dt = ((now - self.last_frame) / 1000.0).clamp(0.0, 0.05);
         self.last_frame = now;
@@ -501,22 +511,52 @@ impl Overlay {
             Mode::List | Mode::PlainList | Mode::Status => self.pose_list(&mut pose, mode, &theme, dt, now, shaper),
         }
         self.pose_notice(&mut pose, &theme, now, shaper);
-        if self.pose.as_ref() == Some(&pose) {
-            return false;
+        let last = self.pose.replace(pose.clone());
+        if last.as_ref() == Some(&pose) {
+            return vec![];
+        }
+        let mut canvas = Canvas { width: self.width, height: self.height, pixels };
+        if let Some(changed) = last.and_then(|last| self.draw_changes(&mut canvas, &theme, &last, &pose, now)) {
+            return changed;
         }
 
-        pixels.copy_from_slice(&self.base);
-        let mut canvas = Canvas { width: self.width, height: self.height, pixels };
+        canvas.pixels.copy_from_slice(&self.base);
         self.draw_eq(&mut canvas, &theme, &pose);
+        self.unsung = None;
         match mode {
             Mode::Compact => self.draw_compact(&mut canvas, &theme, now),
             Mode::Ticker => self.draw_ticker(&mut canvas, &theme),
-            _ => self.draw_list(&mut canvas, mode, &theme, now),
+            _ => {
+                self.draw_list(&mut canvas, mode, &theme, now);
+                if let Some(area) = self.sung_area(now).filter(|_| self.turn(now) >= 1.0) {
+                    self.unsung = Some(Unsung { area, pixels: area.rows(self.width).flat_map(|row| canvas.pixels[row].iter().copied()).collect() });
+                }
+                self.draw_sung_words(&mut canvas, &theme, now);
+            }
         }
         self.draw_handles(&mut canvas, &theme);
         self.draw_notice(&mut canvas, &pose);
-        self.pose = Some(pose);
-        true
+        vec![Area { x0: 0, y0: 0, x1: self.width, y1: self.height }]
+    }
+
+    /// The bars of the badge and the words of the current line, when nothing else is different. `None`: more is.
+    fn draw_changes(&self, canvas: &mut Canvas, theme: &Theme, last: &Pose, pose: &Pose, now: f64) -> Option<Vec<Area>> {
+        let is_covered = self.view.is_unlocked || pose.notice != 0; // by something that is drawn on top
+        if is_covered || *last != (Pose { eq: last.eq, sung: last.sung, ..pose.clone() }) {
+            return None;
+        }
+        let words = if last.sung == pose.sung { None } else { Some(self.unsung.as_ref()?) };
+        let bars = self.eq_area().filter(|_| last.eq != pose.eq);
+        if let Some(area) = bars {
+            area.rows(self.width).for_each(|row| canvas.pixels[row.clone()].copy_from_slice(&self.base[row]));
+            self.draw_eq(canvas, theme, pose);
+        }
+        if let Some(Unsung { area, pixels }) = words {
+            let width = (area.x1 - area.x0).max(1);
+            area.rows(self.width).zip(pixels.chunks_exact(width)).for_each(|(row, before)| canvas.pixels[row].copy_from_slice(before));
+            self.draw_sung_words(canvas, theme, now);
+        }
+        Some(bars.into_iter().chain(words.map(|w| w.area)).collect())
     }
 
     fn px(&self, v: f64) -> f64 {
@@ -639,6 +679,12 @@ impl Overlay {
         let is_moving = self.view.is_playing() && self.eq_at.is_some() && !self.is_calm;
         let step = (now / EQ_STEP_MS).floor() * EQ_STEP_MS;
         [0.0, 1.3, 2.6].map(|shift| if is_moving { 30 + (70.0 * (step / 300.0 + shift).sin().abs()) as i32 } else { 30 })
+    }
+
+    /// Where the three bars are at most.
+    fn eq_area(&self) -> Option<Area> {
+        let (x, bottom) = self.eq_at?;
+        Some(Area::around(Rect { x, y: bottom - self.px(15.0), width: self.px(14.0), height: self.px(15.0) }, self.width, self.height))
     }
 
     fn draw_eq(&self, canvas: &mut Canvas, theme: &Theme, pose: &Pose) {
@@ -956,7 +1002,8 @@ impl Overlay {
         self.is_moving |= mode == Mode::List && turn < 1.0;
         pose.turn = (turn * 1000.0) as i32;
         let y = self.list_y(now);
-        pose.y = (y * 8.0) as i32;
+        // Lines of their normal size stand on whole pixels: in between there is nothing new to draw
+        pose.y = if mode == Mode::List { (y * 8.0) as i32 } else { y.round() as i32 };
 
         let room = self.px(24.0);
         let visible: Vec<usize> = self.visible_items(y, room);
@@ -1023,7 +1070,7 @@ impl Overlay {
                     }
                 }
             }
-            self.is_moving = true;
+            self.is_colouring = true; // so slowly that this is often enough
         }
         self.list.glide_to = self.px(18.0) - self.list.plain_scroll.min(most);
     }
@@ -1042,29 +1089,48 @@ impl Overlay {
         self.list.items.iter().enumerate().filter(|(_, item)| y + item.top + item.height > -room && y + item.top < self.stage.height + room).map(|(i, _)| i).collect()
     }
 
+    fn list_stage(&self) -> Stage {
+        Stage::new(self.stage).fading_ends(0.13)
+    }
+
+    /// A line of the list, where it is and how it looks at the moment.
+    fn placed(&self, index: usize, mode: Mode, now: f64) -> Option<(&Sprite, f64, f64, Look)> {
+        let item = self.list.items.get(index)?;
+        let sprite = self.list.sprites.get(&(index, item.weight))?;
+        let look = if mode == Mode::List { item.from.towards(item.to, self.turn(now)) } else { item.to };
+        let x = self.stage.x + (self.stage.width - sprite.text.width) / 2.0;
+        let y = self.stage.y + self.list_y(now) + item.top + (item.height - sprite.text.height) / 2.0;
+        Some((sprite, x, y, look))
+    }
+
     fn draw_list(&self, canvas: &mut Canvas, mode: Mode, theme: &Theme, now: f64) {
-        let stage = Stage::new(self.stage).fading_ends(0.13);
-        let turn = self.turn(now);
-        let y = self.list_y(now);
-        for i in self.visible_items(y, self.px(24.0)) {
-            let item = &self.list.items[i];
-            let Some(sprite) = self.list.sprites.get(&(i, item.weight)) else { continue };
-            let look = if mode == Mode::List { item.from.towards(item.to, turn) } else { item.to };
-            let x = self.stage.x + (self.stage.width - sprite.text.width) / 2.0;
-            let item_y = self.stage.y + y + item.top + (item.height - sprite.text.height) / 2.0;
+        let stage = self.list_stage();
+        for i in self.visible_items(self.list_y(now), self.px(24.0)) {
+            let Some((sprite, x, y, look)) = self.placed(i, mode, now) else { continue };
             let shadow = if theme.is_bare { look.color.alpha.max(look.glow) } else { look.glow };
-            sprite.draw_shadow(canvas, x, item_y, look.scale, shadow, &stage);
-            canvas.mask_scaled(&sprite.text.letters, x, item_y, look.scale, sprite.middle(), look.color, &stage);
-            if self.list.active == Some(Some(i)) && !sprite.text.parts.is_empty() && self.view.settings().word_by_word {
-                self.draw_sung_words(canvas, theme, i, sprite, (x, item_y), look, &stage, now);
-            }
+            sprite.draw_shadow(canvas, x, y, look.scale, shadow, &stage);
+            canvas.mask_scaled(&sprite.text.letters, x, y, look.scale, sprite.middle(), look.color, &stage);
         }
     }
 
+    /// The current line, when its words are coloured one by one.
+    fn sung_line(&self, now: f64) -> Option<(&[Word], &Sprite, f64, f64, Look)> {
+        let index = self.list.active.flatten().filter(|_| self.view.mode() == Mode::List && self.view.settings().word_by_word)?;
+        let (sprite, x, y, look) = self.placed(index, Mode::List, now).filter(|(sprite, ..)| !sprite.text.parts.is_empty())?;
+        Some((self.view.lines().get(index)?.words.as_deref()?, sprite, x, y, look))
+    }
+
+    fn sung_area(&self, now: f64) -> Option<Area> {
+        let (_, sprite, x, y, look) = self.sung_line(now)?;
+        let r = scaled_area(&sprite.text.letters, x, y, look.scale, sprite.middle());
+        // Letters in their normal size may stand between two pixels
+        Some(Area::around(Rect { x: r.x - 1.0, y: r.y - 1.0, width: r.width + 2.0, height: r.height + 2.0 }, self.width, self.height))
+    }
+
     /// The words that were sung again on top, in the full colour, the current one up to where the singer is.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_sung_words(&self, canvas: &mut Canvas, theme: &Theme, index: usize, sprite: &Sprite, (x, y): (f64, f64), look: Look, stage: &Stage, now: f64) {
-        let words = self.view.lines()[index].words.as_deref().unwrap_or(&[]);
+    fn draw_sung_words(&self, canvas: &mut Canvas, theme: &Theme, now: f64) {
+        let Some((words, sprite, x, y, look)) = self.sung_line(now) else { return };
+        let stage = self.list_stage();
         let position = sung_position(words, self.view.song_position(now).0.unwrap_or(0.0));
         let (cx, cy) = sprite.middle();
         for (i, boxes) in sprite.text.parts.iter().enumerate() {

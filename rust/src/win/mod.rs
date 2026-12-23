@@ -53,7 +53,7 @@ pub struct Program {
     settings: Option<SettingsWindow>,
     search: Option<SearchWindow>,
     sources: Arc<Sources>,
-    play_pause: Sender<()>,
+    play_pause: Sender<media::Wake>,
 }
 
 type Task = Box<dyn FnOnce(&mut Program)>;
@@ -135,7 +135,7 @@ fn register_class(name: PCWSTR, handle: Handler, style: WNDCLASS_STYLES) -> Resu
 }
 
 impl Program {
-    fn new(app: App, window: HWND, play_pause: Sender<()>, dir: &std::path::Path) -> Result<Self> {
+    fn new(app: App, window: HWND, play_pause: Sender<media::Wake>, dir: &std::path::Path) -> Result<Self> {
         Ok(Self {
             letters: Letters::new(app.lang())?,
             letters_for: app.lang(),
@@ -256,7 +256,7 @@ impl Program {
 
     fn start(&self, job: Job) {
         if let Job::PlayPause = job {
-            let _ = self.play_pause.send(());
+            let _ = self.play_pause.send(media::Wake::PlayPause);
             return;
         }
         jobs::start(job, self.sources.clone(), send);
@@ -367,11 +367,11 @@ fn try_run(dir: PathBuf) -> Result<()> {
         app.shortcut_ok = RegisterHotKey(Some(window), HOTKEY_VISIBLE, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'L' as u32).is_ok();
         app.play_shortcut_ok = RegisterHotKey(Some(window), HOTKEY_PLAY, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'P' as u32).is_ok();
     }
-    let (play_pause, requests) = channel();
-    let program = Program::new(app, window, play_pause, &dir)?;
+    let wakes = channel();
+    let program = Program::new(app, window, wakes.0.clone(), &dir)?;
     PROGRAM.with_borrow_mut(|p| *p = Some(program));
     std::thread::spawn(move || {
-        while catch_unwind(AssertUnwindSafe(|| media::watch(&requests, send))).is_err() {
+        while catch_unwind(AssertUnwindSafe(|| media::watch(&wakes, send))).is_err() {
             std::thread::sleep(Duration::from_secs(3)); // it is in the log; the next look may go well
         }
     });

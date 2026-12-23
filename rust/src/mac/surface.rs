@@ -1,5 +1,6 @@
 //! Brings drawn pixels to the screen, through memory the window server reads as well.
 
+use crate::paint::Area;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_core_graphics::{kCGColorSpaceSRGB, CGColorSpace};
@@ -15,7 +16,8 @@ pub struct Surface {
     pub pixels: Vec<u32>,
     pub width: usize,
     pub height: usize,
-    shared: Vec<CFRetained<IOSurfaceRef>>,
+    /// Each with the part that is not up to date in it.
+    shared: Vec<(CFRetained<IOSurfaceRef>, Option<Area>)>,
     /// Which one of `shared` was shown last.
     shown: usize,
 }
@@ -42,23 +44,32 @@ impl Surface {
         Self { pixels: vec![0; width * height], width, height, shared: vec![], shown: 0 }
     }
 
+    pub fn whole(&self) -> Area {
+        Area { x0: 0, y0: 0, x1: self.width, y1: self.height }
+    }
+
     /// One the window server is not reading right now.
     fn free(&mut self) -> Option<usize> {
-        let free = (0..self.shared.len()).find(|i| *i != self.shown && !self.shared[*i].is_in_use());
+        let free = (0..self.shared.len()).find(|i| *i != self.shown && !self.shared[*i].0.is_in_use());
         if free.is_some() {
             return free;
         }
         if self.shared.len() < MOST {
-            self.shared.push(new_shared(self.width, self.height)?);
+            self.shared.push((new_shared(self.width, self.height)?, Some(self.whole())));
             return Some(self.shared.len() - 1);
         }
         // All are taken: a picture that is half new is better than none
         Some((self.shown + 1) % MOST)
     }
 
-    pub fn show_in(&mut self, layer: &CALayer) {
+    /// `changed`: what is new in `pixels` since the last time.
+    pub fn show_in(&mut self, layer: &CALayer, changed: Area) {
+        for (_, old) in &mut self.shared {
+            *old = Some(old.map_or(changed, |old| old.with(changed)));
+        }
         let Some(index) = self.free() else { return };
-        let surface = &self.shared[index];
+        let (surface, old) = &mut self.shared[index];
+        let area = old.unwrap_or(changed);
         let row = surface.bytes_per_row() / 4;
         // SAFETY: between lock and unlock the memory is ours: `height` rows of `row` pixels, each at least `width` long
         unsafe {
@@ -66,11 +77,13 @@ impl Surface {
                 return;
             }
             let start = surface.base_address().cast::<u32>().as_ptr();
-            for (y, from) in self.pixels.chunks_exact(self.width).enumerate() {
-                std::ptr::copy_nonoverlapping(from.as_ptr(), start.add(y * row), self.width);
+            for (y, from) in (area.y0..area.y1).zip(area.rows(self.width)) {
+                let from = &self.pixels[from];
+                std::ptr::copy_nonoverlapping(from.as_ptr(), start.add(y * row + area.x0), from.len());
             }
             surface.unlock(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
         }
+        *old = None;
         let contents: *const IOSurfaceRef = &**surface;
         at_once(|| {
             // SAFETY: a layer takes such a surface as its contents, and keeps it as long as it needs it

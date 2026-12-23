@@ -115,6 +115,32 @@ fn box_blur(data: &mut [u8], step: usize, len: usize, radius: usize, line: &mut 
     }
 }
 
+/// Part of a picture, in whole pixels: from the upper left one up to, but without, the lower right one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    pub x0: usize,
+    pub y0: usize,
+    pub x1: usize,
+    pub y1: usize,
+}
+
+impl Area {
+    /// All pixels `rect` touches in a picture of this size.
+    pub fn around(rect: Rect, width: usize, height: usize) -> Self {
+        let within = |v: f64, most: usize| v.clamp(0.0, most as f64) as usize;
+        let (x0, y0) = (within(rect.x.floor(), width), within(rect.y.floor(), height));
+        Self { x0, y0, x1: within(rect.right().ceil(), width).max(x0), y1: within(rect.bottom().ceil(), height).max(y0) }
+    }
+    /// The smallest one with both in it.
+    pub fn with(self, other: Self) -> Self {
+        Self { x0: self.x0.min(other.x0), y0: self.y0.min(other.y0), x1: self.x1.max(other.x1), y1: self.y1.max(other.y1) }
+    }
+    /// Where its rows are in a picture `width` pixels wide.
+    pub fn rows(self, width: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+        (self.y0..self.y1).map(move |y| y * width + self.x0..y * width + self.x1)
+    }
+}
+
 fn div255(v: u32) -> u32 {
     (v + 128 + ((v + 128) >> 8)) >> 8
 }
@@ -193,10 +219,6 @@ fn blend(pixel: &mut u32, color: Rgb, alpha: u32) {
 impl Canvas<'_> {
     pub fn whole(&self) -> Stage {
         Stage::new(Rect { x: 0.0, y: 0.0, width: self.width as f64, height: self.height as f64 })
-    }
-
-    pub fn clear(&mut self) {
-        self.pixels.fill(0);
     }
 
     fn clip(&self, stage: &Stage) -> (i32, i32, i32, i32) {
@@ -286,22 +308,35 @@ impl Canvas<'_> {
         if mask.width == 0 || mask.height == 0 {
             return;
         }
-        let at = |v: f64, c: f64, origin: f64| origin + c + (v - c) * scale;
-        let (l, t) = (mask.left as f64, mask.top as f64);
-        let area = Rect { x: at(l, cx, x), y: at(t, cy, y), width: mask.width as f64 * scale, height: mask.height as f64 * scale };
-        let get = |mx: i64, my: i64| {
-            if mx < 0 || my < 0 || mx >= mask.width as i64 || my >= mask.height as i64 { 0.0 } else { mask.data[my as usize * mask.width + mx as usize] as f64 }
+        let strength = (fill.alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+        if strength == 0 {
+            return;
+        }
+        let area = scaled_area(mask, x, y, scale, (cx, cy));
+        let (x0, y0, x1, y1) = self.clip(stage);
+        let columns = x0.max(area.x.floor() as i32)..x1.min(area.right().ceil() as i32);
+        // For the middle of a pixel: the pixel of the mask before it, and how far it is on the way to the next one
+        let source = |at: i32, origin: f64, c: f64, first: i32| {
+            let m = (at as f64 + 0.5 - origin - c) / scale + c - first as f64 - 0.5;
+            (m.floor() as i64, ((m - m.floor()) * 256.0) as u32)
         };
-        self.shape(area, fill, stage, |px, py| {
-            let mx = (px - x - cx) / scale + cx - l - 0.5;
-            let my = (py - y - cy) / scale + cy - t - 0.5;
-            let (ix, iy) = (mx.floor(), my.floor());
-            let (fx, fy) = (mx - ix, my - iy);
-            let (ix, iy) = (ix as i64, iy as i64);
-            let upper = get(ix, iy) * (1.0 - fx) + get(ix + 1, iy) * fx;
-            let lower = get(ix, iy + 1) * (1.0 - fx) + get(ix + 1, iy + 1) * fx;
-            (upper * (1.0 - fy) + lower * fy) / 255.0
-        });
+        let across: Vec<(i64, u32)> = columns.clone().map(|tx| source(tx, x, cx, mask.left)).collect();
+        let row_of = |my: i64| if (0..mask.height as i64).contains(&my) { &mask.data[my as usize * mask.width..][..mask.width] } else { &[] };
+        for ty in y0.max(area.y.floor() as i32)..y1.min(area.bottom().ceil() as i32) {
+            let (my, down) = source(ty, y, cy, mask.top);
+            let (upper, lower) = (row_of(my), row_of(my + 1));
+            let strength = div255(strength * stage.row(ty));
+            for (tx, (mx, right)) in columns.clone().zip(&across) {
+                // Before the first one is as empty as after the last one
+                let get = |row: &[u8], mx: i64| row.get(mx as usize).copied().unwrap_or(0) as u32;
+                let between = |row: &[u8]| get(row, *mx) * (256 - right) + get(row, mx + 1) * right;
+                let covered = (between(upper) * (256 - down) + between(lower) * down) >> 16;
+                if covered > 0 {
+                    let alpha = div255(div255(covered * strength) * stage.column(tx));
+                    blend(&mut self.pixels[ty as usize * self.width + tx as usize], fill.color, alpha);
+                }
+            }
+        }
     }
 
     /// Two eighth notes over the whole square canvas: the icon of the program.
@@ -335,6 +370,12 @@ impl Canvas<'_> {
             covered * (0.5 + distance(rect, radius, x, y)).clamp(0.0, 1.0)
         });
     }
+}
+
+/// Where `mask_scaled` draws at most.
+pub fn scaled_area(mask: &Mask, x: f64, y: f64, scale: f64, (cx, cy): (f64, f64)) -> Rect {
+    let at = |v: i32, c: f64, origin: f64| origin + c + (v as f64 - c) * scale;
+    Rect { x: at(mask.left, cx, x), y: at(mask.top, cy, y), width: mask.width as f64 * scale, height: mask.height as f64 * scale }
 }
 
 /// From the border of a box with round corners, negative inside.

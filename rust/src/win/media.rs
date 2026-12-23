@@ -7,10 +7,10 @@ use crate::track_parser::{is_music_player, parse_track_metadata};
 use crate::types::Track;
 use crate::util::{now_ms, Told};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::{Error, Result, RuntimeType};
-use windows::Foundation::{AsyncStatus, IAsyncOperation, TimeSpan};
+use windows::Foundation::{AsyncStatus, IAsyncOperation, TimeSpan, TypedEventHandler};
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session, GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
@@ -20,7 +20,14 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, GWL_STYLE, WS_CAPTION};
 
+/// Windows tells when something is new. This is for what it does not tell: a player that says nothing, and programs that
+/// fill the screen.
 const LOOK_EVERY: Duration = Duration::from_millis(900);
+/// With a new song several things change one after another.
+const SETTLE: Duration = Duration::from_millis(50);
+/// How long the length of a new song is waited for, and how often it is looked for meanwhile.
+const LONGEST_HALF_TOLD: Duration = Duration::from_millis(600);
+const LOOK_AGAIN: Duration = Duration::from_millis(100);
 /// A player that hangs must not take the lyrics of all others with it.
 const LONGEST_ANSWER: Duration = Duration::from_secs(3);
 const TICKS_1601_TO_1970: i64 = 116_444_736_000_000_000; // of 100 ns
@@ -52,6 +59,98 @@ fn seconds(span: TimeSpan) -> f64 {
 
 fn is_status(session: &Session, status: Status) -> bool {
     session.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|s| s == status)
+}
+
+/// Why the loop of [`watch`] goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// It is time, or a player has something new.
+    Look,
+    /// A player came or went.
+    Players,
+    PlayPause,
+}
+
+/// Hears from Windows when a player has something new.
+struct Ears {
+    manager: Manager,
+    players_changed: Option<i64>,
+    players: Vec<(Session, Option<i64>, Option<i64>)>,
+}
+
+impl Ears {
+    /// Whatever cannot be heard is noticed at the next regular look.
+    fn new(manager: &Manager, wakes: &Sender<Wake>) -> Self {
+        let tell = |what: Wake| {
+            let wakes = wakes.clone();
+            move || { let _ = wakes.send(what); } // fails when nobody waits any more
+        };
+        let players_changed = { let tell = tell(Wake::Players); manager.SessionsChanged(&TypedEventHandler::new(move |_, _| { tell(); Ok(()) })).ok() };
+        let players = manager.GetSessions().into_iter().flatten().map(|player| {
+            let song = { let tell = tell(Wake::Look); player.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| { tell(); Ok(()) })).ok() };
+            let state = { let tell = tell(Wake::Look); player.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| { tell(); Ok(()) })).ok() };
+            (player, song, state)
+        }).collect();
+        Self { manager: manager.clone(), players_changed, players }
+    }
+}
+
+impl Drop for Ears {
+    /// Fails for players that are gone, and then there is nothing to take back.
+    fn drop(&mut self) {
+        if let Some(token) = self.players_changed {
+            let _ = self.manager.RemoveSessionsChanged(token);
+        }
+        for (player, song, state) in &self.players {
+            if let Some(token) = song {
+                let _ = player.RemoveMediaPropertiesChanged(*token);
+            }
+            if let Some(token) = state {
+                let _ = player.RemovePlaybackInfoChanged(*token);
+            }
+        }
+    }
+}
+
+/// Waits for the next reason to look. What comes shortly after belongs to it, except the shortcut, which is not to wait.
+fn next_wake(wakes: &Receiver<Wake>, longest: Duration) -> std::result::Result<Wake, RecvTimeoutError> {
+    let mut wake = match wakes.recv_timeout(longest) {
+        Err(RecvTimeoutError::Timeout) => return Ok(Wake::Look),
+        Err(gone) => return Err(gone),
+        Ok(Wake::PlayPause) => return Ok(Wake::PlayPause),
+        Ok(wake) => wake,
+    };
+    let start = Instant::now();
+    while let Ok(more) = wakes.recv_timeout(SETTLE.saturating_sub(start.elapsed())) {
+        match more {
+            Wake::PlayPause => return Ok(Wake::PlayPause),
+            Wake::Players => wake = Wake::Players,
+            Wake::Look => {}
+        }
+    }
+    Ok(wake)
+}
+
+/// A new title often comes a moment before the length of its song. Until then the player still tells that of the song
+/// before, and the lyrics would be looked for with it.
+#[derive(Default)]
+struct HalfTold {
+    /// Title and artist, and what came with them: when the player said where it is, and the length.
+    last: Option<([String; 2], (f64, Option<f64>))>,
+    since: Option<Instant>,
+}
+
+impl HalfTold {
+    /// Whether it is better to look again a little later.
+    fn is_it(&mut self, track: Option<&Track>, now: Instant) -> bool {
+        let told = track.map(|t| ([t.raw_title.clone(), t.raw_artist.clone()], (t.captured_at, t.duration)));
+        let is_old_length = matches!((&self.last, &told), (Some((song, length)), Some((new_song, new_length))) if song != new_song && length == new_length && length.1.is_some());
+        if is_old_length && now.duration_since(*self.since.get_or_insert(now)) < LONGEST_HALF_TOLD {
+            return true;
+        }
+        (self.last, self.since) = (told, None);
+        false
+    }
 }
 
 impl Player for Session {
@@ -125,11 +224,13 @@ pub fn is_foreground_fullscreen() -> bool {
     }
 }
 
-/// Runs until `requests` (each one is "play / pause") is closed.
-pub fn watch(requests: &Receiver<()>, send: impl Fn(Event)) {
+/// Runs as long as the program. `wakes` are both ends of one channel.
+pub fn watch(wakes: &(Sender<Wake>, Receiver<Wake>), send: impl Fn(Event)) {
     // SAFETY: this thread has no other use of COM
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut manager: Option<Manager> = None;
+    let mut ears: Option<Ears> = None;
+    let mut half_told = HalfTold::default();
     let mut paused_by_us = None;
     let mut failures = 0;
     let mut was_fullscreen = false;
@@ -140,8 +241,10 @@ pub fn watch(requests: &Receiver<()>, send: impl Fn(Event)) {
         manager = manager.or_else(|| Manager::RequestAsync().and_then(wait_for).ok());
         let chosen = manager.as_ref().and_then(|m| choose(m).map_err(|_| ()).transpose());
         if let Some(Err(())) = chosen {
-            manager = None;
+            (manager, ears) = (None, None);
         }
+        // Before the look: what changes after it is heard
+        ears = ears.or_else(|| manager.as_ref().map(|m| Ears::new(m, &wakes.0)));
         let chosen = chosen.and_then(std::result::Result::ok);
         let is_fullscreen = is_foreground_fullscreen();
         if is_fullscreen != was_fullscreen {
@@ -151,15 +254,17 @@ pub fn watch(requests: &Receiver<()>, send: impl Fn(Event)) {
         // Titles come from strangers: one that breaks this must not keep the shortcut from working
         let track = chosen.as_ref().map_or(Some(None), |s| catch_unwind(AssertUnwindSafe(|| read(s, &mut told))).ok().and_then(Result::ok));
         failures = if track.is_some() { 0 } else { failures + 1 };
+        let is_half_told = track.as_ref().is_some_and(|t| half_told.is_it(t.as_ref(), Instant::now()));
         // A player that does not answer once still plays: its lyrics stay
-        if track.is_some() || failures > 1 {
+        if !is_half_told && (track.is_some() || failures > 1) {
             send(Event::Track(track.flatten()));
         }
 
-        match requests.recv_timeout(LOOK_EVERY) {
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
-            Ok(()) => {
+        match next_wake(&wakes.1, if is_half_told { LOOK_AGAIN } else { LOOK_EVERY }) {
+            Err(_) => return,
+            Ok(Wake::Look) => {}
+            Ok(Wake::Players) => ears = None,
+            Ok(Wake::PlayPause) => {
                 let is_playing = chosen.as_ref().is_some_and(|s| is_status(s, Status::Playing));
                 send(Event::PlayPause(press(chosen, is_playing, &mut paused_by_us, Instant::now())));
             }
@@ -170,6 +275,62 @@ pub fn watch(requests: &Receiver<()>, send: impl Fn(Event)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::channel;
+
+    #[test]
+    fn the_length_of_the_last_song_is_not_taken_for_that_of_the_next() {
+        let track = |title: &str, captured_at: f64, duration: Option<f64>| Some(Track { raw_title: title.into(), captured_at, duration, ..Track::default() });
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut half_told = HalfTold::default();
+        assert!(!half_told.is_it(track("A", 1.0, Some(200.0)).as_ref(), at(0)));
+        assert!(!half_told.is_it(track("A", 1.0, Some(200.0)).as_ref(), at(900)));
+        assert!(half_told.is_it(track("B", 1.0, Some(200.0)).as_ref(), at(1000)));
+        assert!(half_told.is_it(track("B", 1.0, Some(200.0)).as_ref(), at(1100)));
+        assert!(!half_told.is_it(track("B", 2.0, Some(180.0)).as_ref(), at(1200)), "there it is");
+        // As long as the one before, but told anew
+        assert!(!half_told.is_it(track("C", 3.0, Some(180.0)).as_ref(), at(2000)));
+        // A player that never says so: the song is shown all the same
+        assert!(half_told.is_it(track("D", 3.0, Some(180.0)).as_ref(), at(3000)));
+        assert!(!half_told.is_it(track("D", 3.0, Some(180.0)).as_ref(), at(3650)));
+        assert!(!half_told.is_it(track("D", 3.0, Some(180.0)).as_ref(), at(3700)));
+        // Without any length there is nothing to wait for, and nothing after a pause without a song
+        assert!(!half_told.is_it(track("E", 4.0, None).as_ref(), at(4000)));
+        assert!(!half_told.is_it(track("F", 4.0, None).as_ref(), at(4100)));
+        assert!(!half_told.is_it(None, at(4200)));
+        assert!(!half_told.is_it(track("G", 4.0, Some(5.0)).as_ref(), at(4300)));
+    }
+
+    #[test]
+    fn what_changes_together_is_looked_at_once_and_the_shortcut_does_not_wait() {
+        let (tell, wakes) = channel();
+        [Wake::Look, Wake::Players, Wake::Look].into_iter().for_each(|w| tell.send(w).unwrap());
+        assert_eq!(next_wake(&wakes, LOOK_EVERY), Ok(Wake::Players));
+        assert_eq!(next_wake(&wakes, Duration::from_millis(20)), Ok(Wake::Look), "time is up");
+        [Wake::Look, Wake::PlayPause, Wake::Look].into_iter().for_each(|w| tell.send(w).unwrap());
+        assert_eq!(next_wake(&wakes, LOOK_EVERY), Ok(Wake::PlayPause));
+        assert_eq!(next_wake(&wakes, LOOK_EVERY), Ok(Wake::Look));
+        drop(tell);
+        assert!(next_wake(&wakes, LOOK_EVERY).is_err());
+    }
+
+    /// Not a check: when a song is noticed. Together with `cargo run --example fake_player`, see there.
+    #[test]
+    #[ignore]
+    fn notices() {
+        let ends = channel();
+        std::thread::spawn(move || {
+            let last = std::cell::RefCell::new(None);
+            watch(&ends, |event| if let Event::Track(track) = event {
+                let song = track.map(|t| (t.raw_title, t.duration, t.is_playing));
+                if *last.borrow() != song {
+                    println!("{:.0} {song:?}", crate::util::clock_ms());
+                    *last.borrow_mut() = song;
+                }
+            });
+        });
+        std::thread::sleep(Duration::from_secs(std::env::var("NOTICE_FOR").map_or(20, |s| s.parse().unwrap())));
+    }
 
     #[test]
     fn players_are_known_by_their_app_id() {

@@ -3,7 +3,6 @@ use crate::app::{Action, Change, Event, Job};
 use crate::app::Effect;
 use crate::storage::Storage;
 use crate::text::tests::Squares;
-use crate::types::Word;
 
 const WIDTH: usize = 800;
 
@@ -54,7 +53,7 @@ impl Bench {
     }
     fn frame_with(&mut self, shaper: &mut dyn Shaper) -> bool {
         self.pixels.resize(self.bar.width * self.bar.height, 0);
-        self.bar.frame(&mut self.pixels, self.now, shaper)
+        !self.bar.frame(&mut self.pixels, self.now, shaper).is_empty()
     }
     fn at(&mut self, seconds: f64) -> bool {
         self.now = seconds * 1000.0;
@@ -244,6 +243,93 @@ fn a_line_that_fits_does_not_move_and_less_motion_means_no_gliding() {
     assert_eq!(b.bar.next(), Next::After(CHECK_MS), "nothing to draw sixty times a second");
     b.at(7.0);
     assert_eq!(b.bar.list_y(b.now), there);
+}
+
+/// While a line is sung only that part is drawn, and the whole looks as if everything had been.
+#[test]
+fn drawing_only_what_has_changed_gives_the_same_picture() {
+    let mut letters = crate::testing::letters("zh-TW");
+    let texts = ["故事的小黃花 從出生那年就飄著", "Re So So Si Do Si La", "吹著前奏望著天空 我想起花瓣試著掉落", "消失的下雨天"];
+    let lines: Vec<Line> = (0..12).map(|i| sung(2.0 + i as f64 * 4.0, 5.5 + i as f64 * 4.0, texts[i % texts.len()])).collect();
+    for (count, style, size) in [
+        (Lines::Count(5), VisualStyle::FrostedPill, (1000, 300)), (Lines::Count(3), VisualStyle::TransparentText, (900, 220)), (Lines::Count(5), VisualStyle::FullWidthBar, (640, 150)),
+        (Lines::Fullscreen, VisualStyle::FrostedPill, (1280, 720)), (Lines::Fullscreen, VisualStyle::TransparentText, (1280, 720)), (Lines::Count(1), VisualStyle::FrostedPill, (800, 62)),
+    ] {
+        let mut b = Bench::new(lines.clone(), |s| { s.visible_lines = count; s.visual_style = style; });
+        b.bar.resize(size.0, size.1, 1.25);
+        let whole = size.0 * size.1;
+        let (mut drawn, mut partly, mut most) = (0, 0, 0);
+        let end = 23_000.0;
+        b.now = 9_000.0;
+        while b.now < end {
+            let before = b.pixels.clone();
+            b.pixels.resize(whole, 0);
+            let changed = b.bar.frame(&mut b.pixels, b.now, &mut letters);
+            if !changed.is_empty() {
+                drawn += 1;
+                let size = changed.iter().map(|area| (area.x1 - area.x0) * (area.y1 - area.y0)).sum();
+                if size < whole {
+                    partly += 1;
+                    most = most.max(size);
+                    let mut outside = b.pixels.clone();
+                    changed.iter().flat_map(|area| area.rows(b.bar.width)).for_each(|row| outside[row.clone()].copy_from_slice(&before[row]));
+                    assert!(outside == before, "{count:?} {style:?} at {}: something changed that was not told", b.now);
+                }
+            }
+            // Again from nothing
+            let mut anew = vec![0; whole];
+            let pose = b.bar.pose.take();
+            b.bar.frame(&mut anew, b.now, &mut letters);
+            assert!(anew == b.pixels && b.bar.pose == pose, "{count:?} {style:?} at {}: {changed:?}", b.now);
+            b.now += 40.0;
+        }
+        if count != Lines::Count(1) {
+            let part = if count == Lines::Fullscreen { 10 } else { 2 };
+            assert!(partly * 10 > drawn * 7 && most * part < whole, "{count:?} {style:?}: {partly} of {drawn} pictures partly, up to {most} of {whole} pixels");
+        }
+    }
+}
+
+#[test]
+fn lyrics_without_times_are_only_drawn_when_they_have_moved() {
+    let plain = Lyrics { plain_lines: (0..60).map(|i| format!("{i}")).collect(), ..Lyrics::default() };
+    let mut b = Bench::with(plain, true, |s| { s.visible_lines = Lines::Count(5); s.show_track_badge = false; });
+    b.run(10.0);
+    let from = b.bar.list_y(b.now);
+    let (looked, drawn) = b.run(20.0);
+    let moved = from - b.bar.list_y(b.now);
+    assert!(moved > 20.0 && drawn as f64 <= moved + 2.0 && looked < 320, "moved {moved} pixels, drew {drawn} of {looked} times");
+}
+
+/// Not a check: how long a picture takes. `cargo test --release --lib cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn cost() {
+    let mut letters = crate::testing::letters("zh-TW");
+    let texts = ["故事的小黃花 從出生那年就飄著", "童年的盪鞦韆 隨記憶一直晃到現在", "Re So So Si Do Si La", "吹著前奏望著天空 我想起花瓣試著掉落", "消失的下雨天 我好想再淋一遍"];
+    let lines: Vec<Line> = (0..20).map(|i| sung(2.0 + i as f64 * 4.0, 5.5 + i as f64 * 4.0, texts[i % texts.len()])).collect();
+    for (name, count, style, (w, h)) in [
+        ("whole screen", Lines::Fullscreen, VisualStyle::FrostedPill, (2560, 1440)), ("whole screen, no background", Lines::Fullscreen, VisualStyle::TransparentText, (2560, 1440)),
+        ("five lines", Lines::Count(5), VisualStyle::FrostedPill, (1225, 318)),
+    ] {
+        let mut b = Bench::new(lines.clone(), |s| { s.visible_lines = count; s.visual_style = style; });
+        b.bar.resize(w, h, 1.25);
+        b.now = 40_000.0;
+        // Like the window does it, for three lines
+        let (mut gliding, mut singing) = (vec![], vec![]);
+        while b.now < 54_000.0 {
+            let start = std::time::Instant::now();
+            let is_drawn = b.frame_with(&mut letters);
+            if is_drawn {
+                let took = start.elapsed().as_secs_f64() * 1000.0;
+                if b.bar.is_moving { gliding.push(took) } else { singing.push(took) }
+            }
+            b.now += match b.bar.next() { Next::Frame => 12.0, Next::After(ms) => ms };
+        }
+        let median = |all: &mut Vec<f64>| { all.sort_by(f64::total_cmp); all[all.len() / 2] };
+        let total = gliding.iter().chain(&singing).sum::<f64>() / 14_000.0 * 100.0;
+        println!("{name}: gliding {} x {:.2} ms, singing {} x {:.2} ms, {total:.1}% of one core", gliding.len(), median(&mut gliding), singing.len(), median(&mut singing));
+    }
 }
 
 /// Not a check: pictures to look at. `SHOTS=folder cargo test --lib shots -- --ignored`
