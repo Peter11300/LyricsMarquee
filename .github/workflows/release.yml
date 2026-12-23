@@ -10,30 +10,24 @@ permissions:
   contents: write
 
 jobs:
-  test:
+  version:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test
-      - name: Both versions are the one of the tag
+      - name: The version is the one of the tag
         run: |
-          app=$(node -p "require('./package.json').version")
-          rust=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
-          echo "package.json $app, Cargo.toml $rust, $GITHUB_REF_NAME"
-          [ "$app" = "$rust" ]
-          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$app" ]
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' rust/Cargo.toml | head -1)
+          echo "Cargo.toml $version, $GITHUB_REF_NAME"
+          [ -n "$version" ]
+          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$version" ]
 
+  # They run all tests
   build-windows:
-    needs: test
+    needs: version
     uses: ./.github/workflows/rust.yml
 
   build-macos:
-    needs: test
+    needs: version
     uses: ./.github/workflows/rust-mac.yml
 
   publish:

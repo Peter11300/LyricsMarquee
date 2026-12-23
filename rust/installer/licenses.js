@@ -21,8 +21,8 @@ for (const p of packages) {
   if (!files.length) missing.push(`${name} (${p.license})`);
   for (const f of files) add(fs.readFileSync(path.join(folder, f), 'utf8').replace(/\r\n/g, '\n').trim(), `${name} (${p.license})`);
 }
-const opencc = path.join(root, '..', 'node_modules', 'opencc-js');
-for (const f of ['LICENSE', 'THIRD_PARTY_LICENSES.md', 'LICENSES/Apache-2.0.txt']) {
+const opencc = path.join(root, 'assets', 'opencc', 'licenses');
+for (const f of ['LICENSE', 'THIRD_PARTY_LICENSES.md', 'Apache-2.0.txt']) {
   add(fs.readFileSync(path.join(opencc, f), 'utf8').replace(/\r\n/g, '\n').trim(), 'OpenCC dictionaries, from opencc-js');
 }
 

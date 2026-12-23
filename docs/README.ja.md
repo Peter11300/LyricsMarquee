@@ -12,7 +12,7 @@
 **完全無料・ログイン不要・Windows & macOS 対応・日本語／英語／繁體中文／简体中文の 4 言語対応・1〜11 行＆全画面スクロール歌詞・動画視聴時の自動非表示・YouTube 公式 MV 自動タイミング補正を搭載。**
 
 [![Download](https://img.shields.io/badge/最新版ダウンロード-Windows%20%26%20macOS-10b981?style=for-the-badge)](https://github.com/Peter11300/LyricsMarquee/releases/latest)
-[![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml)
+[![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/rust.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/rust.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
 <p align="center">

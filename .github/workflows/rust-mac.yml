@@ -6,14 +6,12 @@ on:
     paths:
       - 'rust/**'
       - 'assets/icon.png'
-      - 'package-lock.json'
       - '.github/workflows/rust-mac.yml'
   pull_request:
     branches: [main]
     paths:
       - 'rust/**'
       - 'assets/icon.png'
-      - 'package-lock.json'
       - '.github/workflows/rust-mac.yml'
   workflow_call: # release.yml: the macOS files of a release
 
@@ -51,15 +49,10 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      # For the list of licences
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
-
-      # Only for the licence of the OpenCC dictionaries; without the scripts Electron is not downloaded
-      - name: Install dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts
 
       - name: Build the app and the disk image for both processors
         run: |

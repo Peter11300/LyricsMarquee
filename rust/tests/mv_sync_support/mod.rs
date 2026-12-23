@@ -92,7 +92,7 @@ impl Drop for TempDir {
     }
 }
 
-/// mulberry32, as in test/support/forAll.js and rust/tools/mv_fixtures.js
+/// mulberry32, as it was used for fixtures/mv_sync.json
 pub struct Rng(u32);
 
 impl Rng {
@@ -114,7 +114,7 @@ impl Rng {
     }
 }
 
-/// The same noise as `song` in rust/tools/mv_fixtures.js
+/// The same noise as in fixtures/mv_sync.json
 pub fn song(seed: u32, count: usize) -> Vec<f32> {
     let mut r = Rng::new(seed);
     let mut level = 0.0f64;

@@ -1,4 +1,4 @@
-//! The same inputs must give what the JavaScript version gave (fixtures/mv_sync.json, made by tools/mv_fixtures.js).
+//! The same inputs must give what the JavaScript version (up to 2.0.0) gave: fixtures/mv_sync.json.
 
 mod mv_sync_support;
 

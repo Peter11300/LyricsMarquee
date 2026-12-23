@@ -12,7 +12,7 @@ Play music on **YouTube, Spotify, YouTube Music, or Apple Music** and enjoy sync
 **100% free, no login or API keys required, supports Windows & macOS, 4 built-in languages, 1–11 lines & full-screen scrolling lyrics, smart auto-hide when watching videos, and automatic YouTube Official MV sync.**
 
 [![Download](https://img.shields.io/badge/Download%20Latest-Windows%20%26%20macOS-10b981?style=for-the-badge)](https://github.com/Peter11300/LyricsMarquee/releases/latest)
-[![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml)
+[![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/rust.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/rust.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
 <p align="center">

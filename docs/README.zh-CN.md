@@ -12,7 +12,7 @@
 **完全免费、免注册登录、支持 Windows & macOS、内置简中／繁中／英文／日文界面、支持 1～11 行与全屏歌词、看视频自动隐身不挡字幕，连有片头剧情的 YouTube MV 也能自动对齐。**
 
 [![Download](https://img.shields.io/badge/下载最新版-Windows%20%26%20macOS-10b981?style=for-the-badge)](https://github.com/Peter11300/LyricsMarquee/releases/latest)
-[![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/ci.yml)
+[![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/rust.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/rust.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
 
 <p align="center">

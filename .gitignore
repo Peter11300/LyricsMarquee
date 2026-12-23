@@ -4,7 +4,6 @@ out/
 .DS_Store
 Thumbs.db
 *.log
-*.asar
 *.orig
 *.zip
 *.dmg

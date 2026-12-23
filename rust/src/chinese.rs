@@ -1,6 +1,6 @@
 //! Simplified <-> Traditional Chinese with the same results as `chineseConversion.js`, which is OpenCC.
 //!
-//! The dictionaries (`tools/gen_opencc_dicts.js`) stay the sorted text they are stored as; a longest match is a
+//! The dictionaries (from opencc-js 1.4.2, see assets/opencc/README.md) stay the sorted text they are stored as; a longest match is a
 //! binary search in it. Each is unpacked the first time it is needed.
 
 use std::io::Read;

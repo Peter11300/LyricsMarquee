@@ -2,18 +2,16 @@ name: CI (Rust, Windows)
 
 on:
   push:
-    branches: [main, rust-rewrite]
+    branches: [main]
     paths:
       - 'rust/**'
       - 'assets/icon.ico'
-      - 'package-lock.json'
       - '.github/workflows/rust.yml'
   pull_request:
     branches: [main]
     paths:
       - 'rust/**'
       - 'assets/icon.ico'
-      - 'package-lock.json'
       - '.github/workflows/rust.yml'
   workflow_call: # release.yml: the Windows files of a release
 
@@ -61,16 +59,11 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      # For the list of licences
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
-
-      # Only for the licence of the OpenCC dictionaries; without the scripts Electron is not downloaded
-      - name: Install dependencies
-        working-directory: .
-        run: npm ci --ignore-scripts
 
       - name: Build the installer and the ZIP
         run: ./installer/build.ps1

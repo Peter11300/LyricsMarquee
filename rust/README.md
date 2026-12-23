@@ -3,7 +3,7 @@
 整個程式用 Rust 重寫：歌詞、設定、搜尋視窗都是原生繪製，沒有 HTML／JavaScript，也不帶瀏覽器引擎。
 設定檔、歌詞快取、逐首時間微調沿用 Electron 版的同一個資料夾與格式（Windows：`%APPDATA%\lyrics-marquee`；macOS：`~/Library/Application Support/lyrics-marquee`），兩版可以互相切換（先結束其中一版再開另一版）。
 macOS 版需要 macOS 13 以上，設計說明在 [`docs/2026-12-22-macos.md`](docs/2026-12-22-macos.md)。
-推送 `v*` 標籤時由 `release.yml` 一起發佈兩個平台，版本號共用；`package.json` 的版本號不同會中止。發佈後會自動更新 `homebrew-tap` 的版本與校驗碼。
+推送 `v*` 標籤時由 `release.yml` 一起發佈兩個平台，版本號共用，標籤和 `Cargo.toml` 的版本號不同會中止。發佈後會自動更新 `homebrew-tap` 的版本與校驗碼。
 
 | Windows，2026-12-22 在同一台電腦量測 | Rust 2.0.0 | Electron 1.5.1 |
 |---|---|---|
@@ -36,7 +36,7 @@ cargo run                       # 開發版
 bash -c 'LYRICSMARQUEE_DATA_DIR=/c/temp/lm cargo run'   # 用另外的設定資料夾，不動到平常用的設定
 pwsh installer/build.ps1        # 安裝檔與免安裝 ZIP，放在 target/dist（另需 Node.js 與 NSIS 3）
 pwsh installer/build.ps1 -Trial # 用別的名稱與資料夾的安裝檔，試裝時不影響已安裝的版本
-installer/build-mac.sh          # macOS 的 .app 與 .dmg，放在 target/dist（另需 Node.js，並先在上一層執行 npm ci）
+installer/build-mac.sh          # macOS 的 .app 與 .dmg，放在 target/dist（另需 Node.js）
 ```
 
 沒有真的在播歌時，Windows 可以用假播放器試：`cargo run --example fake_player -- 晴天 周杰倫 269 30 60`。
@@ -57,20 +57,11 @@ macOS 的在 `.github/workflows/rust-mac.yml`：全部測試、兩種處理器�
 | `src/lyrics_service.rs`、`src/word_lyrics/` | 找歌詞、找逐字時間 |
 | `src/mv_sync/` | MV 對時 |
 
-## 與 JavaScript 版的對照測試
+## 已知答案的測試
 
-標題解析、繁簡轉換、歌詞評分與解析、MV 對時的答案，都用 `tools/` 裡的產生器從 JavaScript 版取得，存在 `tests/fixtures/`，
-`cargo test` 會逐筆比對。JavaScript 版的規則有改時，重新產生：
-
-```bash
-node tools/gen_title_fixtures.js
-node tools/gen_chinese_fixtures.js
-node tools/gen_lyrics_fixtures.js
-node tools/mv_fixtures.js
-```
-
-標題與歌詞的產生器後面加上數字（例如 `node tools/gen_lyrics_fixtures.js 20000`）會另外產生大量題目：
-標題的在 `cargo test` 時一起比對，歌詞的要用 `cargo test --test lyrics_diff -- --ignored`。
+`tests/fixtures/` 是標題解析、繁簡轉換、歌詞評分與解析、MV 對時的上萬筆已知答案，最初由 JavaScript 版（2.0.0 以前）產生，`cargo test` 會逐筆比對。
+刻意改了規則時，執行 `BLESS=1 cargo test` 更新答案，看過輸出裡的每一筆差異再提交（`tests/golden/mod.rs`）。
+`tests/data/` 是人工標註的真實標題：讀對的數量變多時，調高 `src/title_tests.rs` 的 `AT_LEAST`。
 
 ## 還沒驗證的部分
 
