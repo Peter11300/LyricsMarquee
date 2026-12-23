@@ -199,6 +199,17 @@ pub mod tests {
         assert_eq!(parse_file(&file).unwrap().0, size(32));
     }
 
+    #[test]
+    fn no_room_for_the_backup_does_not_make_a_good_file_unreadable() {
+        let (dir, file) = setup();
+        fs::write(&file, r#"{"fontSize":32}"#).unwrap();
+        fs::create_dir(dir.0.join("settings.json.bak.tmp")).unwrap();
+        let mut told = 0;
+        assert_eq!(read_user_file(&file, |_| told += 1).unwrap(), Some(size(32)));
+        assert_eq!(told, 1);
+        assert!(!with_suffix(&file, ".bak").exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_file_that_may_not_be_read_is_an_error_not_nothing_saved() {

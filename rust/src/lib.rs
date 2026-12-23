@@ -19,6 +19,8 @@ pub mod storage;
 mod testing;
 pub mod text;
 pub mod timeline;
+#[cfg(test)]
+mod title_tests;
 pub mod title_cleaner;
 pub mod track_parser;
 pub mod types;

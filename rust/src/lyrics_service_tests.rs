@@ -272,6 +272,33 @@ fn a_song_found_by_asking_again_is_no_longer_taken_for_unknown() {
     assert!(look(false), "gone again when the song is played the next time");
 }
 
+/// NetEase Cloud Music and QQ Music were removed in 1.4.0: their terms do not allow third-party software to use the
+/// service or to copy whole lyrics. A new address has to be checked first, then added here.
+/// Lyrics: LRCLIB is open, contributions to AMLL are CC0, Unison allows open-source apps that show the credit.
+#[test]
+fn no_address_is_asked_that_nobody_has_checked() {
+    const CHECKED: [&str; 12] = [
+        "api.github.com", "github.com", "lrclib.net", "music.youtube.com", "raw.githubusercontent.com", "sponsor.ajay.app", "unison.betterlyrics.org", "www.gyan.dev", "www.youtube.com",
+        // Only in tests
+        "evil.example", "example.com", "127.0.0.1",
+    ];
+    fn look(dir: &std::path::Path, found: &mut Vec<String>) {
+        for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                look(&path, found);
+                continue;
+            }
+            let code = std::fs::read_to_string(&path).unwrap();
+            let hosts = regex!(r"https?://([A-Za-z0-9.-]+)").captures_iter(&code).map(|m| m[1].to_string());
+            let banned = ["163", "qq", "kugou", "kuwo"].map(|name| format!("{name}.com"));
+            found.extend(hosts.filter(|h| !CHECKED.contains(&h.as_str())).chain(banned.into_iter().filter(|b| code.contains(b.as_str()))).map(|h| format!("{h} in {}", path.display())));
+        }
+    }
+    let mut found = vec![];
+    look(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// Anybody can send lyrics to LRCLIB. One row with 150,000 times would become 150,000 copies of its text.
 #[test]
 fn lyrics_made_to_fill_the_memory_do_not() {

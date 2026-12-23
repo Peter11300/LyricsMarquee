@@ -608,6 +608,24 @@ fn closes_for_the_installer_only_when_that_has_really_started() {
 }
 
 #[test]
+fn a_download_that_failed_says_why_until_it_is_tried_again() {
+    let mut b = Bench::new();
+    b.checked(AskedBy::Timer);
+    b.act(Action::InstallUpdate);
+    b.handle(Event::Downloading(99));
+    b.handle(Event::Downloaded(Err(Error::Failed("disk full".into()))));
+    // The song goes on meanwhile
+    playing(&mut b, "A");
+    playing(&mut b, "B");
+    b.checked(AskedBy::Timer);
+    b.wait(60_000.0);
+    assert!(matches!(b.app.update_progress(), Some(UpdateProgress::Failed(why)) if why.contains("disk full")), "{:?}", b.app.update_progress());
+    b.act(Action::InstallUpdate);
+    assert_eq!(b.app.update_progress(), Some(&UpdateProgress::Downloading(0)));
+    assert_eq!(b.count(|e| matches!(e, Effect::Start(Job::Download(_)))), 2);
+}
+
+#[test]
 fn looks_for_updates_by_itself_unless_switched_off() {
     let mut b = Bench::new();
     b.app.start();

@@ -193,14 +193,6 @@ fn among_videos_of_one_singer_the_right_title_always_wins() {
     }
 }
 
-#[test]
-fn only_sources_whose_terms_allow_it_are_asked() {
-    let code = [include_str!("../src/mv_sync/youtube.rs"), include_str!("../src/mv_sync/engine.rs"), include_str!("../src/mv_sync/mod.rs")].concat();
-    for banned in ["163.com", "qq.com", "kugou", "kuwo"] {
-        assert!(!code.contains(banned), "{banned}");
-    }
-}
-
 // --- regions ---
 
 fn chunk(st_start_sec: f64, offset_sec: f64, correlation: f64, z_score: f64) -> Chunk {

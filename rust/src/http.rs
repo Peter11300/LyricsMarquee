@@ -197,4 +197,18 @@ mod tests {
         assert!(result.is_err() && start.elapsed() < Duration::from_secs(3), "{result:?} after {:?}", start.elapsed());
         assert!(!dir.0.join("f").exists());
     }
+
+    #[test]
+    fn a_download_that_cannot_be_written_ends_with_the_reason() {
+        let dir = TempDir::new();
+        let result = Internet::default().download(&server(1 << 20), "test", &dir.0.join("gone").join("f"), &mut |_, _| {});
+        assert!(result.is_err());
+        #[cfg(windows)] // the installer from last time is still open
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let file = dir.0.join("f");
+            let _held = std::fs::OpenOptions::new().write(true).create(true).truncate(true).share_mode(0).open(&file).unwrap();
+            assert!(Internet::default().download(&server(1 << 20), "test", &file, &mut |_, _| {}).is_err());
+        }
+    }
 }

@@ -268,6 +268,28 @@ fn answers_are_remembered_but_not_while_a_source_was_down() {
     assert_eq!(again.count(""), 0);
 }
 
+/// Whichever of the three sources, or the file of one, cannot be reached.
+#[test]
+fn no_words_is_only_remembered_when_every_source_has_said_so() {
+    let row = || amll_row("1-2-a.ttml", "測試歌", "某歌手");
+    let base = base_of(&SONG);
+    for amll in [vec![], vec![("index.jsonl", "!".to_string())], vec![("index.jsonl", row()), ("1-2-a.ttml", "!".into())]] {
+        for lrclib in [vec![], vec![("lrclib", "!".to_string())]] {
+            for unison_is in [vec![], vec![("unison", "!".to_string())]] {
+                let routes = [&amll[..], &lrclib[..], &unison_is[..]].concat();
+                let is_down = routes.iter().any(|(_, body)| body == "!");
+                let what = format!("{routes:?}");
+                let dir = TempDir::new();
+                let first = find(&service(&network(routes), Some(&dir)), &track(60.0), Some(&base));
+                assert_eq!(first, if is_down { Err(Error::Unavailable) } else { Ok(None) }, "{what}");
+                let up = network(vec![("unison", unison())]);
+                let next = source(find(&service(&up, Some(&dir)), &track(60.0), Some(&base)));
+                assert_eq!((next.as_deref(), up.count("") > 0), if is_down { (Some("unison"), true) } else { (None, false) }, "{what}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_cancelled_lookup_does_not_ask_the_next_source() {
     let cancel = Cancel::new();

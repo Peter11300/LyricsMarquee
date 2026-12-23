@@ -97,6 +97,27 @@ mod tests {
     }
 
     #[test]
+    fn exactly_what_the_segments_cover_is_removed_and_nothing_is_skipped() {
+        let mut next = random(5);
+        let mut overlaps = 0;
+        for _ in 0..400 {
+            let mut segments: Vec<[f64; 2]> = (0..1 + next(4.0) as usize).map(|_| { let a = next(250.0).floor(); [a, a + 1.0 + next(39.0).floor()] }).collect();
+            segments.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            overlaps += segments.windows(2).any(|s| s[1][0] < s[0][1]) as u32;
+            let map = SyncMap { kind: "sponsorblock".into(), segments: segments.clone(), ..SyncMap::default() };
+            let mut sung = 0.0;
+            for i in 0..3200 {
+                let mv_sec = i as f64 / 10.0;
+                let is_covered = segments.iter().any(|[from, end]| mv_sec >= *from && mv_sec < *end);
+                let here = map_mv_to_song(mv_sec, Some(&map));
+                assert!((here.song_sec - sung).abs() < 0.05 && here.in_offtopic == is_covered, "{segments:?} at {mv_sec}: {here:?}, not {sung}");
+                sung += if is_covered { 0.0 } else { 0.1 };
+            }
+        }
+        assert!(overlaps >= 20, "only {overlaps} with overlapping parts");
+    }
+
+    #[test]
     fn waits_through_a_story_in_the_middle() {
         let regions = vec![Region { from_mv_sec: 0.0, offset_sec: 10.0 }, Region { from_mv_sec: 100.0, offset_sec: 30.0 }];
         let map = SyncMap { kind: "regions".into(), regions, ..SyncMap::default() };
