@@ -463,22 +463,25 @@ fn entries(items: &[Item]) -> Vec<&Item> {
     items.iter().flat_map(|item| if let Item::Submenu { items, .. } = item { entries(items) } else { vec![item] }).collect()
 }
 
-fn find(app: &App, wanted: impl Fn(&Action) -> bool) -> (String, Mark, bool, Action) {
-    entries(&app.menu()).into_iter().find_map(|item| match item {
-        Item::Entry { text, mark, is_enabled, action } if wanted(action) => Some((text.clone(), mark.clone(), *is_enabled, action.clone())),
+fn shortcut(app: &App, wanted: Action) -> &'static str {
+    let menu = app.menu();
+    let found = entries(&menu).into_iter().find_map(|item| match item {
+        Item::Entry { shortcut, action, .. } if *action == wanted => Some(*shortcut),
         _ => None,
-    }).expect("in the menu")
+    });
+    found.expect("in the menu")
 }
 
 #[test]
 fn the_menu_shows_shortcuts_only_when_they_work() {
     let mut b = Bench::new();
+    assert_eq!((shortcut(&b.app, Action::PlayPause), shortcut(&b.app, Action::ToggleVisible)), (PLAY_SHORTCUT_LABEL, SHORTCUT_LABEL));
     b.app.shortcut_ok = false;
-    assert!(find(&b.app, |a| *a == Action::PlayPause).0.ends_with(&format!("({PLAY_SHORTCUT_LABEL})")));
-    assert!(!find(&b.app, |a| *a == Action::ToggleVisible).0.contains(SHORTCUT_LABEL));
+    assert_eq!((shortcut(&b.app, Action::PlayPause), shortcut(&b.app, Action::ToggleVisible)), (PLAY_SHORTCUT_LABEL, ""));
     // The settings window names each one that does not
     assert!(matches!(&b.app.taken_shortcuts()[..], [text] if text.contains(SHORTCUT_LABEL)));
     b.app.play_shortcut_ok = false;
+    assert_eq!(shortcut(&b.app, Action::PlayPause), "");
     assert!(matches!(&b.app.taken_shortcuts()[..], [_, text] if text.contains(PLAY_SHORTCUT_LABEL)));
 }
 

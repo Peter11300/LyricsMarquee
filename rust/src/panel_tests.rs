@@ -12,6 +12,22 @@ fn app(lang: &'static str) -> App {
     app
 }
 
+/// The banner says what the button does: there may be no file for this computer.
+#[test]
+fn without_an_installer_the_banner_talks_about_the_page() {
+    let mut app = app("en");
+    let texts = |app: &App| {
+        let mut panel = everything_open();
+        panel.update(app, &mut Squares);
+        panel.elements.iter().map(|e| e.name.clone()).collect::<Vec<_>>()
+    };
+    with_update(&mut app);
+    assert!(texts(&app).contains(&app.t("updateBannerSub")) && texts(&app).contains(&app.t("btnUpdateNow")));
+    let info = UpdateInfo { has_update: true, latest_version: "9.0.0".into(), installer: None, release_url: String::new() };
+    app.handle(Event::UpdateCheck { by: AskedBy::SettingsWindow, result: Ok(info) }, 0.0);
+    assert!(texts(&app).contains(&app.t("updateBannerPage")) && texts(&app).contains(&app.t("btnDownloadRelease")));
+}
+
 fn with_update(app: &mut App) {
     let installer = Installer { name: "LyricsMarquee-Setup-9.0.0.exe".into(), url: String::new(), size: 1, hash: String::new() };
     let info = UpdateInfo { has_update: true, latest_version: "9.0.0".into(), installer: Some(installer), release_url: String::new() };
@@ -54,6 +70,55 @@ fn nothing_overlaps_or_sticks_out_in_any_language() {
             panel.update(&app, &mut crate::testing::letters(lang));
             check_layout(&panel, lang);
         }
+    }
+}
+
+#[test]
+fn no_label_is_cut_off_in_any_language() {
+    for (lang, _) in LANGUAGES {
+        let mut letters = crate::testing::letters(lang);
+        for scale in [1.0, 1.25, 2.0] {
+            let mut panel = Panel { scale, ..everything_open() };
+            panel.update(&app(lang), &mut letters);
+            for e in &panel.elements {
+                if let Look::Text { text, font, fit: Fit::Ellipsis(room), .. } = &e.look {
+                    let width = letters.size(text, font, Fit::Line).0;
+                    assert!(width.ceil() <= room.ceil(), "{lang} {scale}: \"{text}\" needs {width}, there is {room}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn what_is_held_down_looks_pressed_until_the_mouse_leaves() {
+    let mut app = app("zh-TW");
+    with_update(&mut app);
+    app.engine = Some(EngineStatus::default());
+    let mut panel = everything_open();
+    panel.update(&app, &mut Squares);
+    let all: Vec<(Msg, Rect)> = panel.elements.iter().filter(|e| e.is_enabled).filter_map(|e| Some((e.msg.clone()?, e.rect))).collect();
+    for (msg, rect) in all {
+        let picture = |panel: &mut Panel| {
+            let (width, height) = (WIDTH as usize, rect.height as usize + 20);
+            let mut pixels = vec![0; width * height];
+            panel.draw(&mut Canvas { width, height, pixels: &mut pixels }, rect.y - 10.0, &mut Squares);
+            pixels
+        };
+        let away = picture(&mut panel);
+        panel.hover = Some(msg.clone());
+        let over = picture(&mut panel);
+        panel.pressed = Some(msg.clone());
+        let down = picture(&mut panel);
+        assert!(down != over && down != away, "{msg:?} does not look pressed");
+        panel.hover = None;
+        let outside = picture(&mut panel);
+        if matches!(msg, Msg::Slide(_)) {
+            assert!(outside == down, "{msg:?} still follows the mouse");
+        } else {
+            assert!(outside == away, "{msg:?} still looks pressed, but letting go here does nothing");
+        }
+        panel.pressed = None;
     }
 }
 
@@ -180,6 +245,8 @@ fn shots() {
             panel.shows_focus = true;
         }
         app.engine = Some(EngineStatus::default());
+        panel.hover = Some(match name { "panel-first" => Msg::Close, "panel-all" => Msg::Toggle(Toggle::MvSync), _ => Msg::PickFont });
+        panel.pressed = panel.hover.clone();
         panel.update(&app, &mut letters);
         let (w, h) = ((WIDTH * scale) as usize, panel.height as usize);
         let mut pixels = vec![0; w * h];

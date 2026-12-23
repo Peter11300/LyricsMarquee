@@ -28,7 +28,16 @@ pub fn resolve_language(setting: &str, system_locale: &str) -> &'static str {
 
 /// The text for `key`, with `{name}` replaced by the given values.
 pub fn text(lang: &str, key: &str, vars: &[(&str, &str)]) -> String {
-    let found = [lang, "en"].iter().find_map(|l| MESSAGES.get(*l)?.get(key));
+    text_on(cfg!(target_os = "macos"), lang, key, vars)
+}
+
+/// Some things have another name or place on a Mac: there "keyMac" goes first.
+fn text_on(is_mac: bool, lang: &str, key: &str, vars: &[(&str, &str)]) -> String {
+    let own = is_mac.then(|| format!("{key}Mac"));
+    let found = [lang, "en"].iter().find_map(|l| {
+        let texts = MESSAGES.get(*l)?;
+        own.as_ref().and_then(|own| texts.get(own)).or_else(|| texts.get(key))
+    });
     // In one pass: a song called "{artist}" must not be filled in again
     let mut rest = found.map_or(key, String::as_str);
     let mut out = String::new();
@@ -65,6 +74,30 @@ mod tests {
                 assert_eq!(holes(value), holes(&english[key]), "{code} {key}");
             }
         }
+    }
+
+    #[test]
+    fn a_mac_is_not_told_about_things_only_windows_has() {
+        let foreign = [
+            "右下", "桌面圖示", "桌面图标", "工作列", "托盘", "開機", "开机", "tray", "Tray", "at startup", "at Startup", "Installer", "Ctrl",
+            "トレイ", "デスクトップアイコン", "インストーラー", "PC ", "⌘ +",
+            // The icon opens a menu, and nothing is installed by itself
+            "點此顯示", "点此显示", "click to show", "クリックで表示", "一鍵", "一键", "Update Now", "今すぐ更新", "自動下載並升級", "自动下载并升级", "upgrade automatically", "自動ダウンロード",
+        ];
+        for (lang, _) in LANGUAGES {
+            for key in MESSAGES[lang].keys().filter(|key| !key.ends_with("Win")) {
+                let text = text_on(true, lang, key, &[]);
+                assert!(!foreign.iter().any(|word| text.contains(word)), "{lang} {key}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_mac_gets_the_words_of_a_mac() {
+        assert_eq!(text_on(true, "en", "toggleAutoLaunchTitle", &[]), "Open at login");
+        assert_eq!(text_on(false, "en", "toggleAutoLaunchTitle", &[]), "Launch at startup");
+        assert_eq!(text_on(true, "en", "searchClose", &[]), text_on(false, "en", "searchClose", &[]));
+        assert_eq!(text_on(true, "xx", "toggleAutoLaunchTitle", &[]), "Open at login");
     }
 
     #[test]

@@ -2,6 +2,15 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [Unreleased]
+### Changed
+- The parts of the settings window look pressed while the mouse button is held on them.
+- macOS: closer to other Mac programs. The menu shows its shortcuts at the right end and has no pictures in front of some entries only, Cmd+comma opens the settings, the hand is for links only, and shortcuts are written as ⇧⌘L and ⌥⌘P.
+
+### Fixed
+- macOS: some texts told about the lower right corner, a desktop icon, starting the computer or an installer, which is how it is on Windows.
+- The English label "Background strength" was cut off.
+
 ## [2.1.1] - 2026-12-23
 ### Changed
 - **Far less CPU while a line is sung**: only that line is drawn again, not the whole picture. Measured on one Windows computer: 2% of one core instead of 13% with whole-screen lyrics (2560 x 1440), 0.8% instead of 3.3% with five lines.

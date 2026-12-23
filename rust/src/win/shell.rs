@@ -189,7 +189,10 @@ fn fill(menu: HMENU, items: Vec<Item>, actions: &mut Vec<Action>) -> Result<()> 
                     fill(sub, items, actions)?;
                     AppendMenuW(menu, MF_POPUP, sub.0 as usize, &label(&text))?;
                 }
-                Item::Entry { text, mark, is_enabled, action } => {
+                Item::Entry { mut text, shortcut, mark, is_enabled, action } => {
+                    if !shortcut.is_empty() {
+                        text += &format!(" ({shortcut})");
+                    }
                     actions.push(action);
                     let id = actions.len();
                     let is_on = matches!(mark, Mark::Radio(true) | Mark::Check(true));
@@ -446,6 +449,23 @@ pub fn dark_control(message: u32, dc: WPARAM) -> LRESULT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_shows_the_shortcut_behind_the_text() {
+        let entry = |text: &str, shortcut| Item::Entry { text: text.into(), shortcut, mark: Mark::None, is_enabled: true, action: Action::Quit };
+        // SAFETY: plain calls for a menu that is never shown
+        unsafe {
+            let menu = CreatePopupMenu().unwrap();
+            fill(menu, vec![entry("Hide Lyrics", "Ctrl+Shift+L"), entry("Quit", "")], &mut Vec::new()).unwrap();
+            let text = |id| {
+                let mut letters = [0u16; 64];
+                let length = GetMenuStringW(menu, id, Some(&mut letters), MF_BYCOMMAND);
+                String::from_utf16_lossy(&letters[..length as usize])
+            };
+            assert_eq!((text(1), text(2)), ("Hide Lyrics (Ctrl+Shift+L)".into(), "Quit".into()));
+            DestroyMenu(menu).unwrap();
+        }
+    }
 
     #[test]
     fn a_question_that_is_closed_before_it_opens_closes_as_soon_as_it_does() {

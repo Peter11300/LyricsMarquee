@@ -1,7 +1,7 @@
 //! The parts of macOS around the windows: menu bar, menus, screens, shortcuts, questions, launch at login.
 
 use super::timer::later;
-use super::{media, read, send, with};
+use super::{media, read, send, shortcuts, with};
 use crate::app::menu::{Item, Mark};
 use crate::app::{Action, Event};
 use crate::appearance::Rgb;
@@ -70,6 +70,7 @@ pub fn wants_no_animations() -> bool {
 // ---- Menus ----
 
 /// What the entries of the menu that is open mean, by their tag.
+#[derive(Clone)]
 enum Choice {
     Act(Action),
     /// "" = the font of the system
@@ -111,15 +112,20 @@ define_class!(
                 fill(menu, items);
             }
         }
+        #[unsafe(method(menuWillOpen:))]
+        fn menu_will_open(&self, _: &NSMenu) {
+            shortcuts::pause();
+        }
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _: &NSMenu) {
+            shortcuts::resume().into_iter().for_each(super::shortcut_lost);
+        }
     }
 
     impl Target {
         #[unsafe(method(chosen:))]
         fn chosen(&self, item: &NSMenuItem) {
-            let choice = CHOICES.with_borrow_mut(|all| {
-                let tag = item.tag() as usize;
-                (tag < all.len()).then(|| all.swap_remove(tag))
-            });
+            let choice = CHOICES.with_borrow(|all| all.get(item.tag() as usize).cloned());
             match choice {
                 Some(Choice::Act(action)) => with(move |p| p.act(action)),
                 Some(Choice::Font(name)) => super::settings_window::set_font(name),
@@ -152,6 +158,21 @@ fn add_choice(choice: Choice) -> usize {
     })
 }
 
+/// "⇧⌘L" as macOS wants it. It draws them at the right end of the menu.
+fn keys_of(shortcut: &str) -> (String, NSEventModifierFlags) {
+    let mut modifiers = NSEventModifierFlags::empty();
+    let mut key = String::new();
+    for c in shortcut.chars() {
+        match c {
+            '⌘' => modifiers |= NSEventModifierFlags::Command,
+            '⇧' => modifiers |= NSEventModifierFlags::Shift,
+            '⌥' => modifiers |= NSEventModifierFlags::Option,
+            _ => key.extend(c.to_lowercase()), // a capital letter would mean Shift once more
+        }
+    }
+    (key, modifiers)
+}
+
 fn fill(menu: &NSMenu, items: Vec<Item>) {
     let mtm = menu.mtm();
     menu.setAutoenablesItems(false);
@@ -169,8 +190,11 @@ fn fill(menu: &NSMenu, items: Vec<Item>) {
                 item.setSubmenu(Some(&sub));
                 item
             }
-            Item::Entry { text, mark, is_enabled, action } => {
+            Item::Entry { text, shortcut, mark, is_enabled, action } => {
                 let item = entry(&text, Some(add_choice(Choice::Act(action))), mtm);
+                let (key, modifiers) = keys_of(shortcut);
+                item.setKeyEquivalent(&NSString::from_str(&key));
+                item.setKeyEquivalentModifierMask(modifiers);
                 item.setEnabled(is_enabled);
                 if matches!(mark, Mark::Radio(true) | Mark::Check(true)) {
                     item.setState(NSControlStateValueOn);
@@ -199,11 +223,11 @@ pub fn choose_font(view: &NSView, at: NSPoint, system: &str, names: &[String], c
     menu.popUpMenuPositioningItem_atLocation_inView(chosen.as_deref(), at, Some(view));
 }
 
-/// Never seen, as the program has no place in the Dock, but it is where Cmd+C, Cmd+V, Cmd+W and Cmd+Q come from.
+/// Never seen, as the program has no place in the Dock, but it is where Cmd+C, Cmd+V, Cmd+W, Cmd+Q and Cmd+comma come from.
 pub fn main_menu(mtm: MainThreadMarker) {
     let bar = NSMenu::new(mtm);
     let groups: [&[(objc2::runtime::Sel, &str)]; 3] = [
-        &[(sel!(terminate:), "q")],
+        &[(sel!(openSettings:), ","), (sel!(terminate:), "q")], // the first one is for the delegate
         &[(sel!(undo:), "z"), (sel!(redo:), "Z"), (sel!(cut:), "x"), (sel!(copy:), "c"), (sel!(paste:), "v"), (sel!(selectAll:), "a")],
         &[(sel!(performClose:), "w"), (sel!(performMiniaturize:), "m")],
     ];
@@ -402,6 +426,15 @@ mod tests {
         let above = Rect { x: 100.0, y: 1107.0, width: 1920.0, height: 1080.0 };
         assert_eq!(turned(above, 1107.0), Rect { y: -1080.0, ..above });
         assert_eq!(turned(turned(above, 1107.0), 1107.0), above);
+    }
+
+    #[test]
+    fn shortcuts_are_what_macos_shows() {
+        use NSEventModifierFlags as Keys;
+        assert_eq!(keys_of("⇧⌘L"), ("l".into(), Keys::Shift | Keys::Command));
+        assert_eq!(keys_of("⌥⌘P"), ("p".into(), Keys::Option | Keys::Command));
+        assert_eq!(keys_of("⌘,"), (",".into(), Keys::Command));
+        assert_eq!(keys_of(""), (String::new(), Keys::empty()));
     }
 
     #[test]

@@ -20,6 +20,7 @@ const MARGIN: f64 = 20.0;
 
 pub const BACK: Rgb = Rgb(0x0f, 0x14, 0x1e);
 const WHITE: Rgb = Rgb(255, 255, 255);
+const BLACK: Rgb = Rgb(0, 0, 0);
 pub const ACCENT: Rgb = Rgb(0x6e, 0xe7, 0xb7);
 const TEXT: Paint = paint(Rgb(0xf1, 0xf5, 0xf9), 1.0);
 const SOFT: Paint = paint(Rgb(0xcb, 0xd5, 0xe1), 1.0);
@@ -81,6 +82,14 @@ pub enum Role {
     Slider,
 }
 
+/// Where the mouse is, seen from a part of the window.
+#[derive(Clone, Copy, PartialEq)]
+enum Mouse {
+    Away,
+    Over,
+    Down,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Style {
     Pill(bool),
@@ -137,6 +146,8 @@ pub struct Panel {
     /// The focus was moved by the keyboard, so it has to be seen.
     pub shows_focus: bool,
     pub hover: Option<Msg>,
+    /// The mouse button went down on it and is still held.
+    pub pressed: Option<Msg>,
     letters: HashMap<String, Rc<Shaped>>,
 }
 
@@ -291,7 +302,8 @@ impl Builder<'_> {
             }
             Some(UpdateProgress::Installing) => (self.t("btnInstalling"), self.t("btnInstalling"), false),
             Some(UpdateProgress::Failed(err)) => (err.clone(), self.t("btnRetryUpdate"), true),
-            None => (self.t("updateBannerSub"), self.t(if can_install { "btnUpdateNow" } else { "btnDownloadRelease" }), true),
+            None if can_install => (self.t("updateBannerSub"), self.t("btnUpdateNow"), true),
+            None => (self.t("updateBannerPage"), self.t("btnDownloadRelease"), true),
         };
         let title = self.app.tr("updateBannerTitle", &[("version", &version)]);
         let (x, width) = self.column();
@@ -528,7 +540,7 @@ impl Builder<'_> {
         let sliders = [("apOpacity", Slider::Opacity, opacity), ("apRadius", Slider::Radius, look.radius / MAX_RADIUS)];
         for (i, (key, slider, value)) in sliders.into_iter().enumerate() {
             let (left, top) = place(4 + i);
-            let w = self.k(120.0);
+            let w = self.k(100.0); // leaves room for "Background strength"
             label(self, left, top, key, half - w - self.k(10.0));
             let name = self.t(key);
             let e = self.push(Rect { x: left + half - w, y: top, width: w, height: 0.0 }, Look::Slider(value));
@@ -801,10 +813,24 @@ impl Panel {
     fn draw_element(&mut self, canvas: &mut Canvas, e: &Element, rect: Rect, stage: &Stage, shaper: &mut dyn Shaper) {
         let k = self.scale;
         let line = k.round().max(1.0);
-        let is_hovered = e.is_enabled && e.msg.is_some() && self.hover == e.msg;
+        let is_over = self.hover == e.msg;
+        let mouse = if !e.is_enabled || e.msg.is_none() {
+            Mouse::Away
+        } else if self.pressed == e.msg && (is_over || e.role == Role::Slider) {
+            Mouse::Down // a slider follows the mouse wherever it goes, anything else is let go of
+        } else if is_over {
+            Mouse::Over
+        } else {
+            Mouse::Away
+        };
         let strength = if e.is_enabled { 1.0 } else { 0.45 };
         match &e.look {
-            Look::Nothing => {}
+            Look::Nothing => {
+                if mouse == Mouse::Down {
+                    let around = Rect { x: rect.x - 6.0 * k, y: rect.y, width: rect.width + 12.0 * k, height: rect.height };
+                    canvas.round_rect(around, 6.0 * k, paint(WHITE, 0.08), stage);
+                }
+            }
             Look::Box { fill, border, radius } => {
                 canvas.round_rect(rect, radius * k, *fill, stage);
                 if let Some(border) = border {
@@ -823,7 +849,7 @@ impl Panel {
                     canvas.mask(&shaped.letters, rect.x, rect.y, GREEN, &stage.within(part));
                 }
             }
-            Look::Button { style, text, font, swatch } => self.draw_button(canvas, rect, *style, (text, font), *swatch, is_hovered, strength, stage, shaper),
+            Look::Button { style, text, font, swatch } => self.draw_button(canvas, rect, *style, (text, font), *swatch, mouse, strength, stage, shaper),
             Look::Check(is_on) => {
                 if *is_on {
                     canvas.round_rect(rect, 4.0 * k, GREEN, stage);
@@ -841,11 +867,20 @@ impl Panel {
                 let x = rect.x + radius + (rect.width - 2.0 * radius) * value;
                 canvas.round_rect(track, 2.0 * k, paint(WHITE, 0.22 * strength), stage);
                 canvas.round_rect(Rect { width: x - rect.x, ..track }, 2.0 * k, GREEN.faded(strength), stage);
-                canvas.round_rect(Rect { x: x - radius, y: middle - radius, width: 2.0 * radius, height: 2.0 * radius }, radius, paint(if e.is_enabled { ACCENT } else { MUTED.color }, 1.0), stage);
+                let knob = match mouse {
+                    Mouse::Down => GREEN.towards(paint(WHITE, 1.0), 0.5),
+                    _ if e.is_enabled => GREEN,
+                    _ => MUTED,
+                };
+                canvas.round_rect(Rect { x: x - radius, y: middle - radius, width: 2.0 * radius, height: 2.0 * radius }, radius, knob, stage);
             }
             Look::Color(color) => {
                 canvas.round_rect(rect, 7.0 * k, paint(*color, strength), stage);
-                canvas.frame(rect, 7.0 * k, line, paint(WHITE, if is_hovered { 0.6 } else { 0.3 }), stage);
+                if mouse == Mouse::Down {
+                    canvas.round_rect(rect, 7.0 * k, paint(BLACK, 0.25), stage); // seen on bright colours, the frame on dark ones
+                }
+                let frame = match mouse { Mouse::Away => 0.3, Mouse::Over => 0.6, Mouse::Down => 1.0 };
+                canvas.frame(rect, 7.0 * k, line, paint(WHITE, frame), stage);
             }
             Look::Scenery => canvas.gradient(rect, 10.0 * k, [Rgb(0x5b, 0x7f, 0xa6), Rgb(0xb9, 0x8a, 0x6b), Rgb(0xe3, 0xd3, 0xb6)], stage),
         }
@@ -857,8 +892,9 @@ impl Panel {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_button(&mut self, canvas: &mut Canvas, rect: Rect, style: Style, (text, font): (&str, &Font), swatch: Option<[Rgb; 2]>, is_hovered: bool, strength: f64, stage: &Stage, shaper: &mut dyn Shaper) {
+    fn draw_button(&mut self, canvas: &mut Canvas, rect: Rect, style: Style, (text, font): (&str, &Font), swatch: Option<[Rgb; 2]>, mouse: Mouse, strength: f64, stage: &Stage, shaper: &mut dyn Shaper) {
         let k = self.scale;
+        let is_hovered = mouse != Mouse::Away;
         let lit = |normal: f64, hovered: f64| paint(WHITE, if is_hovered { hovered } else { normal });
         let clear = paint(WHITE, 0.0);
         let (fill, border, color, radius) = match style {
@@ -869,6 +905,11 @@ impl Panel {
             Style::Ghost => (clear, lit(0.12, 0.25), if is_hovered { TEXT } else { MUTED }, 7.0),
             Style::Link => (clear, clear, if is_hovered { GREEN } else { MUTED }, 6.0),
             Style::Summary(_) => (clear, clear, if is_hovered { TEXT } else { MUTED }, 6.0),
+        };
+        let fill = match (mouse, style) {
+            (Mouse::Down, Style::Pill(true) | Style::Primary) => GREEN.towards(paint(BLACK, 1.0), 0.2),
+            (Mouse::Down, _) => paint(WHITE, 0.2),
+            _ => fill,
         };
         canvas.round_rect(rect, radius * k, fill.faded(strength), stage);
         canvas.frame(rect, radius * k, k.round().max(1.0), border.faded(strength), stage);

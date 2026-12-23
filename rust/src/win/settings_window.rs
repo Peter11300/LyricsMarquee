@@ -37,7 +37,6 @@ pub struct SettingsWindow {
     scroll: f64,
     /// Of the visible part, in pixels
     view: (f64, f64),
-    pressed: Option<Msg>,
     fonts: Option<HWND>,
 }
 
@@ -68,7 +67,7 @@ impl SettingsWindow {
             window
         };
         darken(window);
-        Ok(Self { window, reader: Reader::new(window), panel: Panel::new(is_first_run, scale), surface: None, title: String::new(), scroll: 0.0, view: (0.0, 0.0), pressed: None, fonts: None })
+        Ok(Self { window, reader: Reader::new(window), panel: Panel::new(is_first_run, scale), surface: None, title: String::new(), scroll: 0.0, view: (0.0, 0.0), fonts: None })
     }
 
     /// Something changed: look at everything again.
@@ -377,7 +376,7 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
             // SAFETY: the structure is as large as it says
             let _ = unsafe { TrackMouseEvent(&mut track) };
             // Most movements change nothing, and `with` would look at everything again
-            let what = read(|p| p.settings.as_ref().map(|s| (s.msg_at(x, y), s.pressed.clone(), s.panel.hover.clone()))).flatten();
+            let what = read(|p| p.settings.as_ref().map(|s| (s.msg_at(x, y), s.panel.pressed.clone(), s.panel.hover.clone()))).flatten();
             match what {
                 Some((_, Some(Msg::Slide(slider)), _)) => here(move |s, app| slide(s, app, slider, x)),
                 Some((now, _, before)) if now != before => super::quietly(|p| {
@@ -406,12 +405,13 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
                 let _ = SetFocus(Some(window));
             }
             here(move |s, app| {
-                s.pressed = s.msg_at(x, y);
+                s.panel.pressed = s.msg_at(x, y);
+                s.panel.hover = s.panel.pressed.clone();
                 s.panel.shows_focus = false;
-                if s.pressed.is_some() {
-                    s.panel.focus = s.pressed.clone();
+                if s.panel.pressed.is_some() {
+                    s.panel.focus = s.panel.pressed.clone();
                 }
-                if let Some(Msg::Slide(slider)) = s.pressed {
+                if let Some(Msg::Slide(slider)) = s.panel.pressed {
                     slide(s, app, slider, x);
                 }
                 s.repaint();
@@ -420,7 +420,7 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
         WM_LBUTTONUP => {
             with(move |p| {
                 let Some(s) = &mut p.settings else { return };
-                let pressed = s.pressed.take();
+                let pressed = s.panel.pressed.take();
                 // Let go somewhere else: the user thought better of it
                 if let Some(msg) = pressed.filter(|m| s.msg_at(x, y).as_ref() == Some(m)) {
                     press(p, &msg);
@@ -429,7 +429,10 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
             // SAFETY: plain call
             let _ = unsafe { ReleaseCapture() };
         }
-        WM_CAPTURECHANGED => here(|s, _| s.pressed = None),
+        WM_CAPTURECHANGED => here(|s, _| {
+            s.panel.pressed = None;
+            s.repaint();
+        }),
         WM_MOUSEWHEEL => {
             let turned = (w.0 >> 16 & 0xffff) as i16 as f64 / 120.0;
             here(move |s, _| s.scroll_to(s.scroll - turned * 2.0 * LINE * s.panel.scale));

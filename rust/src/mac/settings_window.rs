@@ -5,7 +5,7 @@ use super::reader::Reader;
 use super::surface::{at_once, Surface};
 use super::timer::{later, Timer};
 use super::{read, shell, with, Program};
-use crate::app::App;
+use crate::app::{Action, App};
 use crate::appearance::{sanitize_font, Rgb};
 use crate::geometry::Rect;
 use crate::paint::Canvas;
@@ -95,7 +95,10 @@ define_class!(
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
             let (x, y) = self.place(event);
-            hover(move |s| s.msg_at(x, y));
+            hover(move |s| {
+                s.panel.pressed = None; // no button is down when this comes, even if nobody told it was let go
+                s.msg_at(x, y)
+            });
         }
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _: &NSEvent) {
@@ -105,12 +108,13 @@ define_class!(
         fn mouse_down(&self, event: &NSEvent) {
             let (x, y) = self.place(event);
             here(move |s, app| {
-                s.pressed = s.msg_at(x, y);
+                s.panel.pressed = s.msg_at(x, y);
+                s.panel.hover = s.panel.pressed.clone();
                 s.panel.shows_focus = false;
-                if s.pressed.is_some() {
-                    s.panel.focus = s.pressed.clone();
+                if s.panel.pressed.is_some() {
+                    s.panel.focus = s.panel.pressed.clone();
                 }
-                if let Some(Msg::Slide(slider)) = s.pressed {
+                if let Some(Msg::Slide(slider)) = s.panel.pressed {
                     s.slide(app, slider, x);
                 }
                 s.is_stale = true;
@@ -118,11 +122,15 @@ define_class!(
         }
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
-            let (x, _) = self.place(event);
+            let (x, y) = self.place(event);
             here(move |s, app| {
-                if let Some(Msg::Slide(slider)) = s.pressed {
+                if let Some(Msg::Slide(slider)) = s.panel.pressed {
                     s.slide(app, slider, x);
+                    return;
                 }
+                let now = s.msg_at(x, y); // macOS does not tell `mouseMoved:` meanwhile
+                s.is_stale |= s.panel.hover != now;
+                s.panel.hover = now;
             });
         }
         #[unsafe(method(mouseUp:))]
@@ -130,7 +138,8 @@ define_class!(
             let (x, y) = self.place(event);
             with(move |p| {
                 let Some(s) = &mut p.settings else { return };
-                let pressed = s.pressed.take();
+                let pressed = s.panel.pressed.take();
+                s.is_stale = true;
                 // Let go somewhere else: the user thought better of it
                 if let Some(msg) = pressed.filter(|m| s.msg_at(x, y).as_ref() == Some(m)) {
                     press(p, &msg);
@@ -182,7 +191,6 @@ pub struct SettingsWindow {
     is_placed: bool,
     /// The picture is not what it should be any more.
     is_stale: bool,
-    pressed: Option<Msg>,
     /// Which of the colours the colour window is for.
     picking: Option<usize>,
     save: Option<Timer>,
@@ -240,7 +248,7 @@ impl SettingsWindow {
         window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
         window.makeFirstResponder(Some(&view));
         let panel = Panel::new(is_first_run, window.backingScaleFactor());
-        Self { window, scroller, view, picture, surface: None, panel, reader, title: String::new(), is_placed: false, is_stale: true, pressed: None, picking: None, save: None }
+        Self { window, scroller, view, picture, surface: None, panel, reader, title: String::new(), is_placed: false, is_stale: true, picking: None, save: None }
     }
 
     pub fn tree(&self) -> accesskit::TreeUpdate {
@@ -383,18 +391,19 @@ fn save() {
 }
 
 /// Most movements change nothing, so not everything is looked at again.
-fn hover(find: impl FnOnce(&SettingsWindow) -> Option<Msg>) {
-    let mut is_over = false;
+fn hover(find: impl FnOnce(&mut SettingsWindow) -> Option<Msg>) {
+    let mut is_link = false;
     super::quietly(|p| {
         let Some(s) = &mut p.settings else { return };
+        let was_pressed = s.panel.pressed.is_some();
         let now = find(s);
-        is_over = now.is_some();
-        if s.panel.hover != now {
+        is_link = matches!(&now, Some(Msg::Act(Action::OpenUrl(_)))); // buttons have the arrow on a Mac
+        if s.panel.hover != now || was_pressed != s.panel.pressed.is_some() {
             s.panel.hover = now;
             s.draw(&mut p.letters);
         }
     });
-    if is_over { NSCursor::pointingHandCursor() } else { NSCursor::arrowCursor() }.set();
+    if is_link { NSCursor::pointingHandCursor() } else { NSCursor::arrowCursor() }.set();
 }
 
 fn press(p: &mut Program, msg: &Msg) {

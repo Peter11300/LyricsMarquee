@@ -38,8 +38,11 @@ pub const NOTICE_MS: f64 = 1800.0;
 
 /// The name of every player that is not one of the well-known ones; also what the settings file calls them.
 pub const SYSTEM_SOURCE: &str = "系統播放";
-const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘⇧L" } else { "Ctrl+Shift+L" };
-const PLAY_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘⌥P" } else { "Ctrl+Alt+P" };
+const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⇧⌘L" } else { "Ctrl+Shift+L" };
+const PLAY_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌥⌘P" } else { "Ctrl+Alt+P" };
+/// Every Mac program has these two; on Windows there is nothing like it.
+const SETTINGS_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘," } else { "" };
+const QUIT_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘Q" } else { "" };
 /// What brings the helper programs on macOS, where the user has to do it.
 pub const BREW_COMMAND: &str = "brew install yt-dlp ffmpeg media-control";
 

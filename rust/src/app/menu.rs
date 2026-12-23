@@ -1,6 +1,6 @@
 //! The menu of the tray icon, as data. It is made anew every time it is opened.
 
-use super::{source_name, Action, App, AskedBy, Change, LyricsStatus, Skipped, SyncStatus, PLAY_SHORTCUT_LABEL, SHORTCUT_LABEL, SYSTEM_SOURCE};
+use super::{source_name, Action, App, AskedBy, Change, LyricsStatus, Skipped, SyncStatus, PLAY_SHORTCUT_LABEL, QUIT_SHORTCUT_LABEL, SETTINGS_SHORTCUT_LABEL, SHORTCUT_LABEL, SYSTEM_SOURCE};
 use crate::i18n::LANGUAGES;
 use crate::settings::{DisplayMode, Lines, Position, Speed, VisualStyle};
 use crate::update::CURRENT_VERSION;
@@ -22,21 +22,37 @@ pub enum Mark {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Separator,
-    Entry { text: String, mark: Mark, is_enabled: bool, action: Action },
+    /// `shortcut` is what to press, "" = nothing.
+    Entry { text: String, shortcut: &'static str, mark: Mark, is_enabled: bool, action: Action },
     Label(String),
     Submenu { text: String, items: Vec<Item> },
 }
 
+impl Item {
+    fn with_shortcut(mut self, label: &'static str) -> Self {
+        if let Item::Entry { shortcut, .. } = &mut self {
+            *shortcut = label;
+        }
+        self
+    }
+}
+
+/// Menus of a Mac have pictures in front of all entries of a group or of none, and the words are enough here.
+fn without_picture(text: &str) -> &str {
+    text.trim_start_matches(|c: char| !c.is_alphanumeric())
+}
+
 fn entry(text: String, action: Action) -> Item {
-    Item::Entry { text, mark: Mark::None, is_enabled: true, action }
+    entry_if(true, text, action)
 }
 
 fn entry_if(is_enabled: bool, text: String, action: Action) -> Item {
-    Item::Entry { text, mark: Mark::None, is_enabled, action }
+    let text = if cfg!(target_os = "macos") { without_picture(&text).to_string() } else { text };
+    Item::Entry { text, shortcut: "", mark: Mark::None, is_enabled, action }
 }
 
 fn check(text: String, is_on: bool, action: Action) -> Item {
-    Item::Entry { text, mark: Mark::Check(is_on), is_enabled: true, action }
+    Item::Entry { text, shortcut: "", mark: Mark::Check(is_on), is_enabled: true, action }
 }
 
 impl App {
@@ -86,12 +102,6 @@ impl App {
         format!("{source} ｜ {}{}", self.t(key), if key == "statusSynced" { sync } else { String::new() })
     }
 
-    /// Text ending in "({shortcut})"; the hint is dropped when the shortcut does not work.
-    fn with_shortcut(&self, key: &str, shortcut: &str, works: bool) -> String {
-        let text = self.tr(key, &[("shortcut", shortcut)]);
-        if works { text } else { text.replace(&format!("({shortcut})"), "").trim().to_string() }
-    }
-
     /// What the settings window says about shortcuts another program has taken.
     pub fn taken_shortcuts(&self) -> Vec<String> {
         [(self.shortcut_ok, "shortcutTaken", SHORTCUT_LABEL), (self.play_shortcut_ok, "playShortcutTaken", PLAY_SHORTCUT_LABEL)]
@@ -101,7 +111,7 @@ impl App {
     /// One entry for each choice, the current one marked.
     fn choices<T: PartialEq>(&self, current: T, options: impl IntoIterator<Item = (T, &'static str)>, change: impl Fn(T) -> Change) -> Vec<Item> {
         options.into_iter().map(|(value, key)| {
-            Item::Entry { text: self.t(key), mark: Mark::Radio(value == current), is_enabled: true, action: Action::Set(change(value)) }
+            Item::Entry { text: self.t(key), shortcut: "", mark: Mark::Radio(value == current), is_enabled: true, action: Action::Set(change(value)) }
         }).collect()
     }
 
@@ -119,11 +129,12 @@ impl App {
             menu.push(entry(self.tr("trayUpdateAvailable", &[("version", &info.latest_version)]), Action::AskUpdate));
         }
         let show_or_hide = if s.is_visible { "trayHideOverlay" } else { "trayShowOverlay" };
+        let working = |label, works| if works { label } else { "" }; // another program may have taken it
         menu.extend([
             Item::Separator,
-            entry_if(self.current.is_some(), self.with_shortcut("trayPlayPause", PLAY_SHORTCUT_LABEL, self.play_shortcut_ok), Action::PlayPause),
-            entry(self.t("trayOpenControlCenter"), Action::OpenSettings),
-            entry(self.with_shortcut(show_or_hide, SHORTCUT_LABEL, self.shortcut_ok), Action::ToggleVisible),
+            entry_if(self.current.is_some(), self.t("trayPlayPause"), Action::PlayPause).with_shortcut(working(PLAY_SHORTCUT_LABEL, self.play_shortcut_ok)),
+            entry(self.t("trayOpenControlCenter"), Action::OpenSettings).with_shortcut(SETTINGS_SHORTCUT_LABEL),
+            entry(self.t(show_or_hide), Action::ToggleVisible).with_shortcut(working(SHORTCUT_LABEL, self.shortcut_ok)),
             entry(self.t(if self.is_unlocked { "trayLockDrag" } else { "trayUnlockDrag" }), Action::ToggleDrag),
             Item::Separator,
             entry(self.t("trayManualSearch"), Action::OpenSearch),
@@ -156,7 +167,7 @@ impl App {
         menu.extend([
             Item::Separator,
             entry(self.tr("trayCheckUpdate", &[("version", CURRENT_VERSION)]), Action::CheckUpdates(AskedBy::Menu)),
-            entry(self.t("trayQuit"), Action::Quit),
+            entry(self.t("trayQuit"), Action::Quit).with_shortcut(QUIT_SHORTCUT_LABEL),
         ]);
         menu
     }
@@ -176,7 +187,7 @@ impl App {
             *is_enabled = s.custom_bounds.is_some();
         }
         let sizes = [(17.0, "fontSmall"), (21.0, "fontMedium"), (26.0, "fontLarge"), (32.0, "fontXLarge"), (40.0, "fontHuge")];
-        let language = |code, text| Item::Entry { text, mark: Mark::Radio(s.language == code), is_enabled: true, action: Action::Set(Change::Language(code)) };
+        let language = |code, text| Item::Entry { text, shortcut: "", mark: Mark::Radio(s.language == code), is_enabled: true, action: Action::Set(Change::Language(code)) };
         let mut languages = vec![language("auto", self.t("langAuto")), Item::Separator];
         languages.extend(LANGUAGES.map(|(code, name)| language(code, name.into())));
 
@@ -217,5 +228,17 @@ impl App {
     fn sources(&self) -> Vec<Item> {
         let playing = self.current.as_ref().map(|t| source_name(&t.source)).filter(|name| !name.is_empty() && !SOURCES.contains(name));
         SOURCES.iter().copied().chain(playing).map(|source| check(self.source_label(source), !self.is_source_ignored(source), Action::ToggleSource(source.into()))).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_picture_is_taken_away() {
+        for (text, rest) in [("⚙️ 設定…", "設定…"), ("⬆️ Update Available (v9.0.0)", "Update Available (v9.0.0)"), ("⏯ 播放／暫停", "播放／暫停"), ("Settings…", "Settings…"), ("🔒", "")] {
+            assert_eq!(without_picture(text), rest);
+        }
     }
 }

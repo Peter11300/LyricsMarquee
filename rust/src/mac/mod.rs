@@ -251,6 +251,10 @@ fn shortcut(id: u32) {
     with(move |p| p.act(if id == SHORTCUT_PLAY { Action::PlayPause } else { Action::ToggleVisible }));
 }
 
+fn shortcut_lost(id: u32) {
+    with(move |p| *(if id == SHORTCUT_PLAY { &mut p.app.play_shortcut_ok } else { &mut p.app.shortcut_ok }) = false);
+}
+
 define_class!(
     /// Hears what happens to the program as a whole.
     // SAFETY: NSObject may be subclassed, and there is no Drop
@@ -279,8 +283,8 @@ define_class!(
     }
 
     impl Delegate {
-        #[unsafe(method(show:))]
-        fn show(&self, _: &AnyObject) {
+        #[unsafe(method(openSettings:))]
+        fn open_settings(&self, _: &AnyObject) {
             with(|p| p.act(Action::OpenSettings));
         }
         #[unsafe(method(motionChanged:))]
@@ -374,7 +378,7 @@ fn run_with(dir: &Path, mtm: MainThreadMarker) {
     // SAFETY: the methods exist, and the delegate lives until the program ends
     unsafe {
         NSDistributedNotificationCenter::defaultCenter().addObserver_selector_name_object_suspensionBehavior(
-            &delegate, sel!(show:), Some(&NSString::from_str(SHOW)), Some(&folder_id(dir)), NSNotificationSuspensionBehavior::DeliverImmediately,
+            &delegate, sel!(openSettings:), Some(&NSString::from_str(SHOW)), Some(&folder_id(dir)), NSNotificationSuspensionBehavior::DeliverImmediately,
         );
         NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(&delegate, sel!(motionChanged:), Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification), None);
     }
@@ -396,6 +400,12 @@ fn run_with(dir: &Path, mtm: MainThreadMarker) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2::ClassType;
+
+    #[test]
+    fn the_settings_entry_of_the_main_menu_has_somebody_who_hears_it() {
+        assert!(Delegate::class().instance_method(sel!(openSettings:)).is_some());
+    }
 
     #[test]
     fn a_second_one_with_the_same_folder_is_noticed() {
