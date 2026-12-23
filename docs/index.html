@@ -1,20 +1,21 @@
 <!DOCTYPE html>
+<!-- 改完這個檔要執行 node scripts/website.mjs，重新產生 en/、ja/、zh-CN/ 三個語言的頁面 -->
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="google-site-verification" content="QMXGYEDVwvhHfFcPLzocaosgqMpbx1jHhE5XtMt_ggM" />
-  <title>LyricsMarquee — 免費跨平台桌面動態歌詞</title>
-  <meta name="description" content="免費的桌面歌詞軟體。在 Spotify、YouTube、YouTube Music 或 Apple Music 播歌，桌面就會出現同步歌詞。支援 Windows 與 Mac，附安裝教學。" />
+  <title data-i="metaTitle">LyricsMarquee 桌面歌詞 — Spotify、YouTube 免費同步歌詞</title>
+  <meta name="description" content="免費的桌面歌詞軟體，支援 Windows 與 Mac。在 Spotify、YouTube、YouTube Music 或 Apple Music 播歌，桌面就會出現跟著唱的動態歌詞。下載只有 2～3 MB，不用註冊，MV 也會自動對時。" data-i-content="metaDesc" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="LyricsMarquee — 免費跨平台桌面動態歌詞" />
-  <meta property="og:description" content="免費的桌面歌詞軟體。在 Spotify、YouTube、YouTube Music 或 Apple Music 播歌，桌面就會出現同步歌詞。支援 Windows 與 Mac，附安裝教學。" />
+  <meta property="og:title" content="LyricsMarquee 桌面歌詞 — Spotify、YouTube 免費同步歌詞" data-i-content="metaTitle" />
+  <meta property="og:description" content="免費的桌面歌詞軟體，支援 Windows 與 Mac。在 Spotify、YouTube、YouTube Music 或 Apple Music 播歌，桌面就會出現跟著唱的動態歌詞。下載只有 2～3 MB，不用註冊，MV 也會自動對時。" data-i-content="metaDesc" />
   <meta property="og:image" content="https://peter11300.github.io/LyricsMarquee/social-preview.png?v=3" />
   <meta property="og:url" content="https://peter11300.github.io/LyricsMarquee/" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://peter11300.github.io/LyricsMarquee/social-preview.png?v=3" />
-  <meta name="twitter:title" content="LyricsMarquee — 免費跨平台桌面動態歌詞" />
-  <meta name="twitter:description" content="Free, open-source floating &amp; full-screen desktop lyrics for YouTube, Spotify, YouTube Music &amp; Apple Music on Windows and macOS." />
+  <meta name="twitter:title" content="LyricsMarquee 桌面歌詞 — Spotify、YouTube 免費同步歌詞" data-i-content="metaTitle" />
+  <meta name="twitter:description" content="免費的桌面歌詞軟體，支援 Windows 與 Mac。在 Spotify、YouTube、YouTube Music 或 Apple Music 播歌，桌面就會出現跟著唱的動態歌詞。下載只有 2～3 MB，不用註冊，MV 也會自動對時。" data-i-content="metaDesc" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
   <meta property="og:image:alt" content="LyricsMarquee desktop lyrics overlay preview" />
@@ -23,14 +24,40 @@
   <meta property="og:locale:alternate" content="en_US" />
   <meta property="og:locale:alternate" content="ja_JP" />
   <meta property="og:locale:alternate" content="zh_CN" />
-  <meta name="keywords" content="LyricsMarquee, desktop lyrics, 桌面歌詞, 動態歌詞, Spotify lyrics, YouTube Music lyrics, Apple Music lyrics, 歌詞顯示, デスクトップ歌詞, 桌面歌词" />
+  <meta name="keywords" content="LyricsMarquee, desktop lyrics, 桌面歌詞, 動態歌詞, 同步歌詞, 逐字歌詞, Spotify lyrics, YouTube Music lyrics, Apple Music lyrics, 歌詞顯示, デスクトップ歌詞, 桌面歌词" />
   <meta name="author" content="Lone Workman" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="theme-color" content="#fbf8f1" />
   <link rel="canonical" href="https://peter11300.github.io/LyricsMarquee/" />
+  <link rel="alternate" hreflang="zh-Hant" href="https://peter11300.github.io/LyricsMarquee/" />
+  <link rel="alternate" hreflang="zh-Hans" href="https://peter11300.github.io/LyricsMarquee/zh-CN/" />
+  <link rel="alternate" hreflang="en" href="https://peter11300.github.io/LyricsMarquee/en/" />
+  <link rel="alternate" hreflang="ja" href="https://peter11300.github.io/LyricsMarquee/ja/" />
+  <link rel="alternate" hreflang="x-default" href="https://peter11300.github.io/LyricsMarquee/en/" />
   <link rel="author" href="https://loneworkman.com/" />
   <link rel="icon" type="image/png" href="icon.png" />
   <link rel="apple-touch-icon" href="icon.png" />
+  <!-- root-only -->
+  <script>
+    // 第一次來、瀏覽器不是繁體中文的人，帶到他的語言。自己選過語言、從其他語言的頁面點回來、搜尋引擎都不轉
+    (() => {
+      const from = document.referrer.startsWith(new URL('.', location.href).href);
+      if (from || /bot|crawl|spider|slurp/i.test(navigator.userAgent)) return;
+      const pages = { 'zh-TW': '', 'zh-CN': 'zh-CN/', en: 'en/', ja: 'ja/' };
+      let lang = null;
+      try { lang = localStorage.getItem('lang'); } catch { /* 私密瀏覽可能禁用 localStorage */ }
+      if (!lang || !Object.hasOwn(pages, lang)) {
+        const l = (navigator.language || 'zh-TW').toLowerCase();
+        lang = l.startsWith('zh') ? (/tw|hk|mo|hant/.test(l) ? 'zh-TW' : 'zh-CN') : l.startsWith('ja') ? 'ja' : 'en';
+      }
+      if (pages[lang]) location.replace(pages[lang] + location.search + location.hash);
+    })();
+  </script>
+  <!-- /root-only -->
+  <script>
+    // 先決定顯示哪個系統的說明，畫面才不會跳
+    document.documentElement.classList.add('js', /mac/i.test(navigator.platform || navigator.userAgent) ? 'os-mac' : 'os-win');
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@700&family=Noto+Sans+TC:wght@400;600&display=swap" rel="stylesheet" />
@@ -47,7 +74,8 @@
     "license": "https://opensource.org/licenses/MIT",
     "image": "https://peter11300.github.io/LyricsMarquee/icon.png",
     "screenshot": "https://peter11300.github.io/LyricsMarquee/social-preview.png",
-    "inLanguage": ["zh-TW", "zh-CN", "en", "ja"],
+    "inLanguage": ["zh-Hant", "zh-Hans", "en", "ja"],
+    "fileSize": "3 MB",
     "isAccessibleForFree": true,
     "author": {
       "@type": "Person",
@@ -60,7 +88,7 @@
       "price": "0",
       "priceCurrency": "USD"
     },
-    "description": "Free, open-source cross-platform floating and full-screen desktop lyrics overlay for Spotify, YouTube, YouTube Music, and Apple Music with automatic YouTube Official MV sync."
+    "description": "免費的桌面歌詞軟體，支援 Windows 與 Mac。在 Spotify、YouTube、YouTube Music 或 Apple Music 播歌，桌面就會出現跟著唱的動態歌詞。下載只有 2～3 MB，不用註冊，MV 也會自動對時。"
   }
   </script>
   <style>
@@ -92,11 +120,12 @@
     header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 24px 0; }
     .brand { display: inline-flex; align-items: center; gap: 10px; font: 700 20px var(--hand); text-decoration: none; }
     .nav { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; }
-    .lang-btn { background: none; border: 0; font: inherit; color: var(--ink-faint); cursor: pointer; padding: 6px 8px; border-radius: 6px; }
-    .lang-btn:hover { color: var(--ink); }
-    .lang-btn[aria-pressed="true"] { color: var(--ink); font-weight: 600; background: var(--highlight); }
+    .lang { color: var(--ink-faint); text-decoration: none; padding: 6px 8px; border-radius: 6px; }
+    .lang:hover { color: var(--ink); }
+    .lang[aria-current] { color: var(--ink); font-weight: 600; background: var(--highlight); }
 
     h1, h2, h3 { font-family: var(--hand); line-height: 1.3; text-wrap: balance; }
+    :lang(ja) :is(h2, h3) { word-break: auto-phrase; } /* 日文標題不要斷在詞中間 */
     h2 { font-size: 30px; margin-bottom: 8px; }
     h3 { font-size: 20px; margin-bottom: 4px; }
     section { padding-top: 88px; scroll-margin-top: -40px; }
@@ -123,6 +152,10 @@
     .under { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-top: 12px; font-size: 14px; color: var(--ink-faint); }
     .text-btn { background: none; border: 0; font: inherit; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; padding: 4px; }
     .text-btn:hover { color: var(--accent); }
+
+    .facts { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 32px; margin: 28px 0 0; }
+    .facts b { display: block; font: 700 36px/1.25 var(--hand); }
+    .facts span { color: var(--ink-soft); }
 
     .os-tabs { display: none; margin: 20px 0 32px; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; width: fit-content; }
     .js .os-tabs { display: flex; }
@@ -170,6 +203,10 @@
       section { padding-top: 64px; }
       h2 { font-size: 26px; }
       .how { grid-template-columns: 1fr; gap: 24px; }
+      .facts { grid-template-columns: 1fr; gap: 8px; margin-top: 20px; }
+      .facts li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--rule); padding-bottom: 8px; }
+      .facts b { font-size: 26px; white-space: nowrap; }
+      .facts span { text-align: right; }
       .frame { padding: 5px; }
       .steps > li { padding-left: 56px; }
       .btn { padding: 12px 18px; }
@@ -197,7 +234,7 @@
         <a href="#faq" data-i="navFaq">常見問題</a>
         <a href="https://github.com/Peter11300/LyricsMarquee">GitHub</a>
         <div role="group" aria-label="Language">
-          <button class="lang-btn" data-lang="zh-TW">繁中</button><button class="lang-btn" data-lang="zh-CN">简中</button><button class="lang-btn" data-lang="en">EN</button><button class="lang-btn" data-lang="ja">日本語</button>
+          <a class="lang" data-lang="zh-TW" lang="zh-Hant" hreflang="zh-Hant" href="./" aria-current="page">繁中</a><a class="lang" data-lang="zh-CN" lang="zh-Hans" hreflang="zh-Hans" href="zh-CN/">简中</a><a class="lang" data-lang="en" lang="en" hreflang="en" href="en/">EN</a><a class="lang" data-lang="ja" lang="ja" hreflang="ja" href="ja/">日本語</a>
         </div>
       </div>
     </header>
@@ -212,8 +249,8 @@
             <a class="btn mac-only" data-dl="macArm" href="https://github.com/Peter11300/LyricsMarquee/releases/download/v2.3.0/LyricsMarquee-2.3.0-arm64.dmg"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3.5V13.5M10 13.5L6 9.5M10 13.5L14 9.5M4 16.5H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-i="dlArm">下載 Mac 版（Apple 晶片）</span></a>
             <a class="btn alt mac-only" data-dl="macX64" href="https://github.com/Peter11300/LyricsMarquee/releases/download/v2.3.0/LyricsMarquee-2.3.0-x64.dmg" data-i="dlIntel">Intel 晶片</a>
           </div>
-          <p class="fine win-only"><span data-ver>v2.3.0</span> · Windows 10 / 11 · <a data-dl="winZip" href="https://github.com/Peter11300/LyricsMarquee/releases/download/v2.3.0/LyricsMarquee-2.3.0-win.zip" data-i="portable">免安裝版 ZIP</a><span class="js-only"> · <button class="text-btn" data-os="mac" data-i="toMac">我用 Mac</button></span></p>
-          <p class="fine mac-only"><span data-ver>v2.3.0</span> · macOS 13+ · <span data-i="chip">不確定晶片？點左上角蘋果選單 →「關於這台 Mac」</span><span class="js-only"> · <button class="text-btn" data-os="win" data-i="toWin">我用 Windows</button></span></p>
+          <p class="fine win-only"><span data-ver>v2.3.0</span> · Windows 10 / 11 · <span data-i="fwDl">約 2 MB</span> · <a data-dl="winZip" href="https://github.com/Peter11300/LyricsMarquee/releases/download/v2.3.0/LyricsMarquee-2.3.0-win.zip" data-i="portable">免安裝版 ZIP</a><span class="js-only"> · <button class="text-btn" data-os="mac" data-i="toMac">我用 Mac</button></span></p>
+          <p class="fine mac-only"><span data-ver>v2.3.0</span> · macOS 13+ · <span data-i="fmDl">約 3 MB</span> · <span data-i="chip">不確定晶片？點左上角蘋果選單 →「關於這台 Mac」</span><span class="js-only"> · <button class="text-btn" data-os="win" data-i="toWin">我用 Windows</button></span></p>
         </div>
         <div class="sketch" aria-hidden="true">
         <svg viewBox="0 0 220 210" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -248,8 +285,25 @@
       </div>
       </div>
 
-      <div class="frame"><video id="demo" src="media/demo.zh-TW.mp4" poster="media/demo.zh-TW.webp" width="1280" height="720" muted loop playsinline preload="metadata" aria-label="LyricsMarquee demo"></video></div>
-      <div class="under"><span data-i="demoNote">歌詞列是 App 的真實畫面，歌曲為示範用。逐字上色不是每首歌都有，要有逐字資料的歌才會。</span><button class="text-btn js-only" id="playBtn"></button></div>
+      <div class="frame"><video id="demo" src="media/demo.zh-TW.mp4" poster="media/demo.zh-TW.webp" width="1280" height="720" muted loop playsinline preload="metadata" aria-label="示範影片：播歌後歌詞出現並逐字上色、打字不受影響、MV 片頭時歌詞等待、切換行數" data-i-aria-label="altDemo"></video></div>
+      <div class="under"><span data-i="demoNote">歌詞列是 App 的真實畫面，歌曲為示範用。逐字上色不是每首歌都有，要有逐字資料的歌才會。</span><button class="text-btn js-only" id="playBtn" data-play="播放示範" data-i-data-play="play" data-pause="暫停" data-i-data-pause="pause"></button></div>
+
+      <section id="light">
+        <h2 data-i="lightH">很輕，開著也不礙事</h2>
+        <p class="lead" data-i="lightLead">歌詞是程式自己畫的，沒有附帶一整個瀏覽器，所以整天開著也佔不了多少資源。</p>
+        <ul class="facts win-only">
+          <li><b data-i="fwDl">約 2 MB</b><span data-i="lDl">下載大小</span></li>
+          <li><b data-i="fwMem">不到 20 MB</b><span data-i="lMem">播歌時的記憶體</span></li>
+          <li><b data-i="fwCpu">1～2%</b><span data-i="lCpu">播歌時的處理器用量</span></li>
+        </ul>
+        <ul class="facts mac-only">
+          <li><b data-i="fmDl">約 3 MB</b><span data-i="lDl">下載大小</span></li>
+          <li><b data-i="fmMem">約 40 MB</b><span data-i="lMem">播歌時的記憶體</span></li>
+          <li><b data-i="fmCpu">約 3%</b><span data-i="lCpu">播歌時的處理器用量</span></li>
+        </ul>
+        <p class="fine win-only" data-i="fwNote">在一台 Windows 電腦上播歌、顯示 5 行歌詞時量到的，處理器以單一核心計算。<a href="https://github.com/Peter11300/LyricsMarquee/blob/main/rust/README.md">怎麼量的</a></p>
+        <p class="fine mac-only" data-i="fmNote">在一台 Apple 晶片的 Mac 上播歌、顯示 2 行歌詞時量到的，處理器以單一核心計算。<a href="https://github.com/Peter11300/LyricsMarquee/blob/main/rust/README.md">怎麼量的</a></p>
+      </section>
 
       <section id="start">
         <h2 data-i="startH">三步驟開始用</h2>
@@ -269,20 +323,20 @@
             <h3 data-i="m1h">下載，拖進「應用程式」</h3>
             <p data-i="m1p">打開下載好的 .dmg，把 LyricsMarquee 拖進「應用程式」資料夾，再從那裡打開。</p>
             <div class="note"><strong data-i="m1nH">macOS 不讓你打開？</strong><p data-i="m1nP">到「系統設定 → 隱私權與安全性」，捲到最下面按「仍要打開」。這是免費的個人作品，沒有購買商業簽章，所以 macOS 會先擋下來。</p></div>
-            <div class="note"><strong data-i="brewH">習慣用 Homebrew？</strong><div class="brew"><code>brew install --cask peter11300/tap/lyricsmarquee</code><button class="text-btn js-only" data-copy data-i="copy">複製</button></div></div>
+            <div class="note"><strong data-i="brewH">習慣用 Homebrew？</strong><div class="brew"><code>brew install --cask peter11300/tap/lyricsmarquee</code><button class="text-btn js-only" data-copy data-copied="已複製" data-i-data-copied="copied" data-i="copy">複製</button></div></div>
           </li>
           <li>
             <span class="num" aria-hidden="true">2</span>
             <h3 data-i="s2h">按「開始使用」</h3>
             <p class="win-only" data-i="w2p">第一次打開只有這一個畫面，按下綠色按鈕就好。「MV 歌詞對時元件」會自己在背景裝好，不用等它。</p>
             <p class="mac-only" data-i="m2p">第一次打開只有一個畫面，按下綠色按鈕就好。如果 macOS 問能不能控制 Spotify 或「音樂」，請按「允許」，這樣才知道你在聽哪首歌。</p>
-            <img class="shot win-only" data-img="start" src="media/start.zh-TW.webp" width="575" height="340" loading="lazy" alt="LyricsMarquee">
+            <img class="shot win-only" src="media/start.zh-TW.webp" width="575" height="340" loading="lazy" alt="第一次開啟的畫面，中間是「開始使用」按鈕" data-i-alt="altStart">
           </li>
           <li>
             <span class="num" aria-hidden="true">3</span>
             <h3 data-i="s3h">播一首歌</h3>
             <p data-i="s3p">用 Spotify 或在瀏覽器打開 YouTube，歌詞會自己出現在螢幕下方。滑鼠可以直接點到歌詞後面的東西，打字也不受影響。</p>
-            <div class="note mac-only"><strong data-i="m3nH">常在 Mac 的瀏覽器看 MV？</strong><p data-i="m3nP">多裝這兩個元件，瀏覽器的播放時間會更準，有劇情的 MV 也對得上：</p><div class="brew"><code>brew install media-control yt-dlp</code><button class="text-btn js-only" data-copy data-i="copy">複製</button></div></div>
+            <div class="note mac-only"><strong data-i="m3nH">常在 Mac 的瀏覽器看 MV？</strong><p data-i="m3nP">多裝這兩個元件，瀏覽器的播放時間會更準，有劇情的 MV 也對得上：</p><div class="brew"><code>brew install media-control yt-dlp</code><button class="text-btn js-only" data-copy data-copied="已複製" data-i-data-copied="copied" data-i="copy">複製</button></div></div>
           </li>
         </ol>
       </section>
@@ -314,11 +368,11 @@
               <p data-i="u6p"><b>不是每首歌都有：</b>要有人做過逐字資料的歌才會逐字上色，目前大約四分之一的歌有，熱門歌比較多。有的話，唱到哪個字就亮到哪個字，單行、多行和全螢幕都可以；沒有的歌照常整句顯示。不喜歡的話，點音符圖示 →「顯示偏好設定」，取消「逐字上色（像 KTV）」。</p>
             </div>
           </div>
-          <div><img class="shot" data-img="settings" src="media/settings.zh-TW.webp" width="575" height="740" loading="lazy" alt="LyricsMarquee"></div>
+          <div><img class="shot" src="media/settings.zh-TW.webp" width="575" height="740" loading="lazy" alt="設定畫面，可選歌詞行數、外觀、位置與字體大小" data-i-alt="altSettings"></div>
         </div>
         <h3 data-i="u5h">搬到別的位置，或改寬度</h3>
         <p class="lead" data-i="u5p">在設定裡按「拖曳移動／調寬度」。按住歌詞列拖到想要的地方，拉左右兩側的綠色把手改寬度，最後按「鎖定位置」。</p>
-        <img class="shot" data-img="move" src="media/move.zh-TW.webp" width="760" height="180" loading="lazy" alt="LyricsMarquee">
+        <img class="shot" src="media/move.zh-TW.webp" width="760" height="180" loading="lazy" alt="解鎖後的歌詞列，左右有綠色把手，右上角是「鎖定位置」按鈕" data-i-alt="altMove">
       </section>
 
       <section id="faq">
@@ -326,8 +380,9 @@
         <div class="faq">
           <details open><summary data-i="q1">歌詞沒有出現？</summary><div data-i="a1">以下情況歌詞列會自動收起來，避免擋到你：<ul><li>影片不像歌曲（教學、Vlog 等），或長度超過 12 分鐘</li><li>正在全螢幕看影片或玩遊戲</li><li>這首歌找不到歌詞</li></ul>都不是的話，按一次快捷鍵，確認歌詞沒有被隱藏。不想自動收起，可以在「更多設定」關掉。</div></details>
           <details><summary data-i="q2">MV 的歌詞對不上？</summary><div data-i="a2">MV 常有片頭或中段劇情，App 會自動找出歌聲從哪裡開始，第一次播放需要一點時間。還是對不上的話，先到設定確認「MV 歌詞對時元件」顯示已啟用（Mac 要自己安裝，見上面第 3 步），再用「歌詞時間微調」調整。也歡迎<a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">回報是哪支 MV</a>。</div></details>
+          <details><summary data-i="q6">為什麼有的歌詞不會跟著唱？</summary><div data-i="a6">歌詞主要來自 LRCLIB，大多有每一句的時間。只有純文字的歌會整首慢慢往上捲，沒辦法逐句對準。LRCLIB 沒有的 MV，會改用唱片公司或歌手寫在影片說明欄的歌詞，那也是純文字，歌詞列會寫明來源。</div></details>
           <details><summary data-i="q3">支援哪些播放器？</summary><div data-i="a3">Spotify、Apple Music，以及在瀏覽器播放的 YouTube 和 YouTube Music。瀏覽器在 Windows 支援 Chrome、Edge、Firefox，在 Mac 支援 Chrome、Edge、Safari、Arc、Brave。</div></details>
-          <details><summary data-i="q4">會收集我的資料嗎？</summary><div data-i="a4">不用帳號，我們也沒有收集資料的伺服器。為了找歌詞，App 會把歌名、歌手這類歌曲資訊送到 LRCLIB，找逐字歌詞時也可能送到 Unison；對準 MV 時會查詢 YouTube 和 SponsorBlock；檢查更新時會連到 GitHub。</div></details>
+          <details><summary data-i="q4">會收集我的資料嗎？</summary><div data-i="a4">不用帳號，我們也沒有收集資料的伺服器。為了找歌詞，App 會把歌名、歌手這類歌曲資訊送到 LRCLIB，找逐字歌詞時也可能送到 Unison，或從 GitHub 下載 AMLL 的歌詞檔；對準 MV 時會查詢 YouTube 和 SponsorBlock；檢查更新時會連到 GitHub。</div></details>
           <details><summary data-i="q5">怎麼移除？</summary><div><p class="win-only" data-i="a5w">到 Windows「設定 → 應用程式 → 已安裝的應用程式」，找到 LyricsMarquee 按解除安裝。</p><p class="mac-only" data-i="a5m">先從音符圖示選「結束 LyricsMarquee」，再把它從「應用程式」拖進垃圾桶。</p></div></details>
         </div>
       </section>
@@ -343,155 +398,24 @@
   </div>
 
   <script>
-    // 繁體中文直接寫在上面的 HTML；這裡只放其他語言，key 對應 data-i
-    const COPY = {
-      'zh-TW': {
-        pause: '暫停', play: '播放示範', copied: '已複製',
-        alt: { demo: '示範影片：播歌後歌詞出現並逐字上色、打字不受影響、MV 片頭時歌詞等待、切換行數', start: '第一次開啟的畫面，中間是「開始使用」按鈕', settings: '設定畫面，可選歌詞行數、外觀、位置與字體大小', move: '解鎖後的歌詞列，左右有綠色把手，右上角是「鎖定位置」按鈕' }
-      },
-      'zh-CN': {
-        navStart: '开始使用', navFaq: '常见问题',
-        title: '打开音乐，歌词就<span class="marker">安静浮现</span>',
-        lead: '在 Spotify、YouTube、YouTube Music 或 Apple Music 放歌，桌面上就会出现跟着唱的歌词。免费，不用注册。',
-        dlWin: '下载 Windows 版', dlArm: '下载 Mac 版（Apple 芯片）', dlIntel: 'Intel 芯片', portable: '免安装版 ZIP', toMac: '我用 Mac', toWin: '我用 Windows',
-        chip: '不确定芯片？点左上角苹果菜单 →“关于本机”', demoNote: '歌词栏是 App 的真实画面，歌曲仅供演示。逐字上色不是每首歌都有，要有逐字数据的歌才会。', pause: '暂停', play: '播放演示',
-        startH: '三步开始用', startLead: '装好就能用，不需要先设置任何东西。',
-        w1h: '下载，双击安装', w1p: '点上面的“下载 Windows 版”，再双击下载好的文件。几秒就装好，不需要管理员权限。',
-        w1nH: '出现蓝色的“Windows 已保护你的电脑”？', w1nP: '点“更多信息”，再点“仍要运行”。这是免费的个人作品，没有购买商业签名，所以 Windows 会先提醒你。代码和打包过程都公开在 GitHub。',
-        m1h: '下载，拖进“应用程序”', m1p: '打开下载好的 .dmg，把 LyricsMarquee 拖进“应用程序”文件夹，再从那里打开。',
-        m1nH: 'macOS 不让你打开？', m1nP: '到“系统设置 → 隐私与安全性”，滚到最下面点“仍要打开”。这是免费的个人作品，没有购买商业签名，所以 macOS 会先拦下来。',
-        brewH: '习惯用 Homebrew？', copy: '复制', copied: '已复制',
-        s2h: '点“开始使用”', w2p: '第一次打开只有这一个画面，点绿色按钮就好。“MV 歌词对时组件”会自己在后台装好，不用等它。',
-        m2p: '第一次打开只有一个画面，点绿色按钮就好。如果 macOS 问能不能控制 Spotify 或“音乐”，请点“允许”，这样才知道你在听哪首歌。',
-        s3h: '放一首歌', s3p: '用 Spotify 或在浏览器打开 YouTube，歌词会自己出现在屏幕下方。鼠标可以直接点到歌词后面的东西，打字也不受影响。',
-        m3nH: '常在 Mac 的浏览器看 MV？', m3nP: '多装这两个组件，浏览器的播放时间会更准，有剧情的 MV 也对得上：',
-        useH: '常用操作', keyP: '先记这一个就够：', keyP2: '隐藏歌词，再按一次叫回来。',
-        u1h: '打开设置', u1w: '双击桌面的 LyricsMarquee 图标。或点右下角的音符图标（看不到就先点 <b>^</b>），选“设置…”。', u1m: '点屏幕右上角的音符图标，选“设置…”。',
-        u2h: '换行数、字体、外观', u2p: '在设置的“更多设置”里点一下就换，歌词会马上变给你看。可以选 1 到 11 行，或让歌词铺满整个屏幕。',
-        u3h: '歌词太快或太慢', u3p: '点音符图标 →“歌词时间微调”，每次提前或延后 0.5 秒。每首歌会分开记住。',
-        u4h: '找不到歌词，或抓错歌', u4p: '在设置里点“手动搜索歌词”，输入歌名和歌手。换下一首歌时会恢复自动。',
-        keyPlay: '播放或暂停正在播的歌，不用切回播放器。', u6h: '像 KTV 一样逐字上色', u6p: '<b>不是每首歌都有：</b>要有人做过逐字数据的歌才会逐字上色，目前大约四分之一的歌有，热门歌比较多。有的话，唱到哪个字就亮到哪个字，单行、多行和全屏都可以；没有的歌照常整句显示。不喜欢的话，点音符图标 →“显示偏好设置”，取消“逐字上色（像 KTV）”。',
-        u5h: '搬到别的位置，或改宽度', u5p: '在设置里点“拖动移动／调宽度”。按住歌词栏拖到想要的地方，拉左右两侧的绿色把手改宽度，最后点“锁定位置”。',
-        faqH: '常见问题', q1: '歌词没有出现？',
-        a1: '以下情况歌词栏会自动收起来，避免挡到你：<ul><li>视频不像歌曲（教程、Vlog 等），或长度超过 12 分钟</li><li>正在全屏看视频或玩游戏</li><li>这首歌找不到歌词</li></ul>都不是的话，按一次快捷键，确认歌词没有被隐藏。不想自动收起，可以在“更多设置”关掉。',
-        q2: 'MV 的歌词对不上？', a2: 'MV 常有片头或中段剧情，App 会自动找出歌声从哪里开始，第一次播放需要一点时间。还是对不上的话，先到设置确认“MV 歌词对时组件”显示已启用（Mac 要自己安装，见上面第 3 步），再用“歌词时间微调”调整。也欢迎<a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">反馈是哪支 MV</a>。',
-        q3: '支持哪些播放器？', a3: 'Spotify、Apple Music，以及在浏览器播放的 YouTube 和 YouTube Music。浏览器在 Windows 支持 Chrome、Edge、Firefox，在 Mac 支持 Chrome、Edge、Safari、Arc、Brave。',
-        q4: '会收集我的数据吗？', a4: '不用账号，我们也没有收集数据的服务器。为了找歌词，App 会把歌名、歌手这类歌曲信息发到 LRCLIB，找逐字歌词时也可能发到 Unison；对准 MV 时会查询 YouTube 和 SponsorBlock；检查更新时会连到 GitHub。',
-        q5: '怎么卸载？', a5w: '到 Windows“设置 → 应用 → 安装的应用”，找到 LyricsMarquee 点卸载。', a5m: '先从音符图标选“退出 LyricsMarquee”，再把它从“应用程序”拖进废纸篓。',
-        foot: 'MIT 许可，免费开源 · 作者 <a href="https://loneworkman.com/">Lone Workman</a>', footRel: '所有版本', footIssue: '反馈问题',
-        alt: { demo: '演示视频：放歌后歌词出现并逐字上色、打字不受影响、MV 片头时歌词等待、切换行数', start: '第一次打开的画面，中间是“开始使用”按钮', settings: '设置画面，可选歌词行数、外观、位置与字体大小', move: '解锁后的歌词栏，左右有绿色把手，右上角是“锁定位置”按钮' }
-      },
-      en: {
-        navStart: 'Get started', navFaq: 'FAQ',
-        title: 'Play music, and lyrics <span class="marker">quietly appear</span>',
-        lead: 'Play a song on Spotify, YouTube, YouTube Music or Apple Music, and lyrics that follow along show up on your desktop. Free, no account.',
-        dlWin: 'Download for Windows', dlArm: 'Download for Mac (Apple chip)', dlIntel: 'Intel chip', portable: 'Portable ZIP', toMac: 'I use a Mac', toWin: 'I use Windows',
-        chip: 'Not sure which chip? Apple menu → About This Mac', demoNote: 'The lyrics bar is the real app. The song was made up for this demo. Not every song lights up word by word: only songs with word timing do.', pause: 'Pause', play: 'Play demo',
-        startH: 'Up and running in three steps', startLead: 'It works as soon as it is installed. Nothing to set up first.',
-        w1h: 'Download and double-click', w1p: 'Click “Download for Windows” above, then double-click the file. It installs in seconds and needs no administrator rights.',
-        w1nH: 'Seeing a blue “Windows protected your PC” screen?', w1nP: 'Click “More info”, then “Run anyway”. This is a free personal project without a paid certificate, so Windows warns you first. The code and the build process are public on GitHub.',
-        m1h: 'Download and drag to Applications', m1p: 'Open the .dmg, drag LyricsMarquee into your Applications folder, then open it from there.',
-        m1nH: 'macOS won’t let you open it?', m1nP: 'Go to System Settings → Privacy & Security, scroll to the bottom and click “Open Anyway”. This is a free personal project without a paid certificate, so macOS blocks it at first.',
-        brewH: 'Prefer Homebrew?', copy: 'Copy', copied: 'Copied',
-        s2h: 'Click “Start using”', w2p: 'The first launch shows just this one window. Click the green button. The MV sync component installs itself in the background, so you don’t have to wait.',
-        m2p: 'The first launch shows just one window. Click the green button. If macOS asks whether LyricsMarquee may control Spotify or Music, choose Allow, so it can tell which song is playing.',
-        s3h: 'Play a song', s3p: 'Use Spotify, or open YouTube in your browser. Lyrics appear at the bottom of the screen. You can click straight through them, and typing is never interrupted.',
-        m3nH: 'Watch a lot of music videos in a Mac browser?', m3nP: 'Install these two extras for more accurate browser timing and for videos with story scenes:',
-        useH: 'Everyday use', keyP: 'The one shortcut to remember:', keyP2: 'hides the lyrics. Press it again to bring them back.',
-        u1h: 'Open settings', u1w: 'Double-click the LyricsMarquee icon on your desktop. Or click the music note at the bottom right (click <b>^</b> if it is hidden) and choose “Settings…”.', u1m: 'Click the music note at the top right of the screen and choose “Settings…”.',
-        u2h: 'Change lines, text size or style', u2p: 'Click an option under “More settings” and the lyrics change right away. Choose 1 to 11 lines, or let the lyrics fill the screen.',
-        u3h: 'Lyrics too early or too late', u3p: 'Click the music note → “Lyrics Timing Offset” to shift them by half a second at a time. Each song remembers its own setting.',
-        u4h: 'No lyrics, or the wrong song', u4p: 'Click “Manual Search” in settings and type the title and artist. Automatic detection returns with the next song.',
-        keyPlay: 'plays or pauses the song without switching to the player.', u6h: 'Words light up as they are sung', u6p: '<b>Not every song has it:</b> only songs someone has timed word by word, about a quarter of songs for now, more of the popular ones. For those, each word lights up as the singer reaches it, like karaoke, in one line, several lines or full screen. Other songs show whole lines as usual. To turn it off, click the music note → “Preferences” and untick “Color words as they are sung”.',
-        u5h: 'Move it or change its width', u5p: 'Click “Move / Resize” in settings. Drag the bar where you want it, pull the green handles on either side to change the width, then click “Lock Position”.',
-        faqH: 'FAQ', q1: 'Lyrics aren’t showing?',
-        a1: 'The bar hides itself in these cases so it stays out of your way:<ul><li>The video doesn’t look like a song (tutorials, vlogs), or is longer than 12 minutes</li><li>You are watching a video or playing a game in full screen</li><li>No lyrics were found for this song</li></ul>If none of these apply, press the shortcut once in case the lyrics are hidden. You can turn off automatic hiding under “More settings”.',
-        q2: 'Lyrics don’t match the music video?', a2: 'Music videos often have story scenes. The app works out where the singing starts, which takes a moment the first time. If it is still off, check in settings that the MV Sync Component is enabled (on a Mac you install it yourself, see step 3 above), then adjust with “Lyrics Timing Offset”. You can also <a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">tell us which video it was</a>.',
-        q3: 'Which players work?', a3: 'Spotify, Apple Music, and YouTube or YouTube Music in a browser. On Windows: Chrome, Edge and Firefox. On a Mac: Chrome, Edge, Safari, Arc and Brave.',
-        q4: 'Does it collect my data?', a4: 'There is no account, and we run no server that collects data. To find lyrics, the app sends song details such as title and artist to LRCLIB, and for word-by-word lyrics also to Unison. To match music videos it queries YouTube and SponsorBlock. Update checks go to GitHub.',
-        q5: 'How do I remove it?', a5w: 'Go to Windows Settings → Apps → Installed apps, find LyricsMarquee and choose Uninstall.', a5m: 'Choose “Quit LyricsMarquee” from the music note, then drag the app from Applications to the Trash.',
-        foot: 'MIT License, free and open source · by <a href="https://loneworkman.com/">Lone Workman</a>', footRel: 'All versions', footIssue: 'Report a problem',
-        alt: { demo: 'Demo video: lyrics appear when a song plays and light up word by word, typing is not interrupted, lyrics wait during an MV intro, and the number of lines changes', start: 'First launch window with the “Start using” button', settings: 'Settings window with lines, style, position and text size', move: 'Unlocked lyrics bar with green handles on both sides and a “Lock Position” button' }
-      },
-      ja: {
-        navStart: 'はじめかた', navFaq: 'よくある質問',
-        title: '音楽を流せば、歌詞が<span class="marker">静かに浮かぶ</span>',
-        lead: 'Spotify、YouTube、YouTube Music、Apple Music で曲を流すと、歌に合わせて進む歌詞がデスクトップに表示されます。無料、登録不要。',
-        dlWin: 'Windows 版をダウンロード', dlArm: 'Mac 版（Apple チップ）', dlIntel: 'Intel チップ', portable: 'インストール不要の ZIP', toMac: 'Mac を使っている', toWin: 'Windows を使っている',
-        chip: 'チップがわからないときは、アップルメニュー →「この Mac について」', demoNote: '歌詞バーは実際のアプリの画面です。曲はデモ用に作ったものです。一文字ずつの色づけは、文字ごとのデータがある曲だけです。', pause: '一時停止', play: 'デモを再生',
-        startH: '3 ステップで使えます', startLead: 'インストールすればすぐ使えます。先に設定することはありません。',
-        w1h: 'ダウンロードしてダブルクリック', w1p: '上の「Windows 版をダウンロード」を押し、届いたファイルをダブルクリックします。数秒で終わり、管理者権限もいりません。',
-        w1nH: '青い「Windows によって PC が保護されました」が出たら', w1nP: '「詳細情報」→「実行」を押してください。無料の個人制作で有料の署名を付けていないため、Windows が先に警告します。コードとビルドの過程は GitHub で公開しています。',
-        m1h: 'ダウンロードして「アプリケーション」へ', m1p: '.dmg を開き、LyricsMarquee を「アプリケーション」フォルダにドラッグして、そこから開きます。',
-        m1nH: 'macOS に止められたら', m1nP: '「システム設定 → プライバシーとセキュリティ」を一番下までスクロールし、「このまま開く」を押してください。無料の個人制作で有料の署名を付けていないため、最初は止められます。',
-        brewH: 'Homebrew を使うなら', copy: 'コピー', copied: 'コピーしました',
-        s2h: '「使い始める」を押す', w2p: '最初に出るのはこの画面だけです。緑のボタンを押せば完了。「MV 同期コンポーネント」は裏で自動的に入るので、待つ必要はありません。',
-        m2p: '最初に出る画面は 1 つだけです。緑のボタンを押せば完了。Spotify や「ミュージック」の制御を許可するか聞かれたら「許可」を押してください。再生中の曲を知るために必要です。',
-        s3h: '曲を流す', s3p: 'Spotify か、ブラウザの YouTube で曲を流すと、画面の下に歌詞が出てきます。歌詞の後ろもそのままクリックでき、文字入力のじゃまもしません。',
-        m3nH: 'Mac のブラウザで MV をよく見るなら', m3nP: 'この 2 つを入れると、ブラウザの再生位置がより正確になり、ドラマ入りの MV にも合うようになります：',
-        useH: 'よく使う操作', keyP: 'まず覚えるのはこれだけ：', keyP2: 'で歌詞を隠し、もう一度押すと戻ります。',
-        u1h: '設定を開く', u1w: 'デスクトップの LyricsMarquee アイコンをダブルクリックします。または右下の音符アイコン（見えないときは <b>^</b> を押す）から「設定…」を選びます。', u1m: '画面右上の音符アイコンから「設定…」を選びます。',
-        u2h: '行数・文字サイズ・見た目を変える', u2p: '「その他の設定」で選ぶと、歌詞がすぐに変わります。1〜11 行のほか、画面いっぱいの表示も選べます。',
-        u3h: '歌詞が早い・遅い', u3p: '音符アイコン →「タイミング微調整」で 0.5 秒ずつずらせます。設定は曲ごとに記憶されます。',
-        u4h: '歌詞がない、違う曲になる', u4p: '設定の「手動検索」で曲名とアーティストを入力します。次の曲からは自動検出に戻ります。',
-        keyPlay: 'で再生中の曲を再生・一時停止します。プレーヤーに切り替える必要はありません。', u6h: 'カラオケのように一文字ずつ色づけ', u6p: '<b>すべての曲ではありません：</b>文字ごとのタイミングが用意された曲だけで、今のところ全体の 4 分の 1 ほど（人気曲ほど多め）です。対応曲では歌われた文字から順に明るくなり、1 行でも複数行・全画面でも使えます。データがない曲はいつもどおり行単位で表示します。オフにするには音符アイコン →「環境設定」で「歌に合わせて一文字ずつ色づけ」のチェックを外します。',
-        u5h: '場所や幅を変える', u5p: '設定の「移動・幅調整」を押します。歌詞バーを好きな場所へドラッグし、左右の緑のハンドルで幅を変えたら「位置ロック」を押します。',
-        faqH: 'よくある質問', q1: '歌詞が出てこない',
-        a1: '次のときは、じゃまにならないよう自動で隠れます：<ul><li>動画が曲ではなさそう（解説、Vlog など）、または 12 分を超えている</li><li>全画面で動画やゲームを表示している</li><li>その曲の歌詞が見つからない</li></ul>どれにも当てはまらないときは、歌詞を隠していないか、ショートカットを一度押して確かめてください。自動で隠す機能は「その他の設定」でオフにできます。',
-        q2: 'MV と歌詞が合わない', a2: 'MV には冒頭や途中にドラマが入ることがあります。アプリは歌の始まりを自動で探しますが、初回は少し時間がかかります。それでも合わないときは、設定で「MV 同期コンポーネント」が有効か確かめ（Mac では上の手順 3 のとおり自分で入れます）、「タイミング微調整」で直してください。<a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">どの MV か教えてもらえる</a>と助かります。',
-        q3: '対応しているプレーヤーは？', a3: 'Spotify、Apple Music、ブラウザで再生する YouTube と YouTube Music です。ブラウザは Windows では Chrome、Edge、Firefox、Mac では Chrome、Edge、Safari、Arc、Brave に対応しています。',
-        q4: 'データは収集される？', a4: 'アカウントは不要で、データを集めるサーバーもありません。歌詞を探すために曲名やアーティスト名などの曲情報を LRCLIB に送り、一文字ずつの歌詞を探すときは Unison にも送ることがあります。MV に合わせるときは YouTube と SponsorBlock、更新の確認では GitHub に接続します。',
-        q5: 'アンインストールするには？', a5w: 'Windows の「設定 → アプリ → インストールされているアプリ」で LyricsMarquee を選び、アンインストールします。', a5m: '音符アイコンから「LyricsMarquee を終了」を選び、「アプリケーション」からゴミ箱へドラッグします。',
-        foot: 'MIT ライセンス、無料のオープンソース · 作者 <a href="https://loneworkman.com/">Lone Workman</a>', footRel: 'すべてのバージョン', footIssue: '問題を報告',
-        alt: { demo: 'デモ動画：曲を流すと歌詞が表示されて一文字ずつ色づき、入力をじゃませず、MV の冒頭では歌詞が待ち、行数も切り替えられる', start: '「使い始める」ボタンがある初回起動の画面', settings: '行数、見た目、位置、文字サイズを選べる設定画面', move: 'ロックを外した歌詞バー。左右に緑のハンドル、右上に「位置ロック」ボタン' }
-      }
-    };
     const root = document.documentElement;
     const all = (s) => document.querySelectorAll(s);
     const video = document.getElementById('demo');
     const playBtn = document.getElementById('playBtn');
-    all('[data-i]').forEach((el) => { COPY['zh-TW'][el.dataset.i] = el.innerHTML; });
-
-    // 私密瀏覽可能禁用 localStorage，不記住語言即可
-    const store = {
-      get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
-      set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* 同上 */ } }
-    };
-    function detectLang() {
-      const saved = store.get('lang');
-      if (saved && Object.hasOwn(COPY, saved)) return saved;
-      const l = (navigator.language || 'zh-TW').toLowerCase();
-      if (l.startsWith('zh')) return /tw|hk|mo|hant/.test(l) ? 'zh-TW' : 'zh-CN';
-      return l.startsWith('ja') ? 'ja' : 'en';
-    }
-
-    let lang;
-    const wantsMotion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const updatePlayLabel = () => { playBtn.textContent = COPY[lang][video.paused ? 'play' : 'pause']; };
-    function setLang(next) {
-      const changed = (lang || 'zh-TW') !== next;
-      const shouldPlay = lang ? !video.paused : wantsMotion;
-      lang = next;
-      const c = COPY[lang];
-      root.lang = { 'zh-TW': 'zh-Hant', 'zh-CN': 'zh-Hans' }[lang] || lang;
-      all('[data-i]').forEach((el) => { el.innerHTML = c[el.dataset.i]; });
-      all('[data-img]').forEach((el) => { el.src = `media/${el.dataset.img}.${lang}.webp`; el.alt = c.alt[el.dataset.img]; });
-      all('.lang-btn').forEach((b) => b.setAttribute('aria-pressed', b.dataset.lang === lang));
-      video.setAttribute('aria-label', c.alt.demo);
-      if (changed) { video.poster = `media/demo.${lang}.webp`; video.src = `media/demo.${lang}.mp4`; }
-      if (shouldPlay) video.play().catch(() => {}); // 瀏覽器擋自動播放時，留著封面與播放按鈕
-      updatePlayLabel();
-    }
+    const updatePlayLabel = () => { playBtn.textContent = playBtn.dataset[video.paused ? 'play' : 'pause']; };
     function setOs(os) {
       root.classList.toggle('os-mac', os === 'mac');
       root.classList.toggle('os-win', os !== 'mac');
       all('.os-tabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.os === os));
     }
 
-    root.classList.add('js');
-    setOs(/mac/i.test(navigator.platform || navigator.userAgent) ? 'mac' : 'win');
-    setLang(detectLang());
-    all('.lang-btn').forEach((b) => b.addEventListener('click', () => { setLang(b.dataset.lang); store.set('lang', lang); }));
+    setOs(root.classList.contains('os-mac') ? 'mac' : 'win');
+    updatePlayLabel();
+    // 瀏覽器擋自動播放時，留著封面與播放按鈕
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) video.play().catch(() => {});
+    all('.lang').forEach((a) => a.addEventListener('click', () => {
+      try { localStorage.setItem('lang', a.dataset.lang); } catch { /* 私密瀏覽不記住語言即可 */ }
+    }));
     all('[data-os]').forEach((b) => b.addEventListener('click', () => setOs(b.dataset.os)));
     ['play', 'pause'].forEach((e) => video.addEventListener(e, updatePlayLabel));
     playBtn.addEventListener('click', () => { if (video.paused) video.play().catch(() => {}); else video.pause(); });
@@ -499,8 +423,10 @@
       const code = b.previousElementSibling;
       try {
         await navigator.clipboard.writeText(code.textContent);
-        b.textContent = COPY[lang].copied;
-        setTimeout(() => { b.textContent = COPY[lang].copy; }, 1500);
+        const label = b.textContent;
+        if (label === b.dataset.copied) return;
+        b.textContent = b.dataset.copied;
+        setTimeout(() => { b.textContent = label; }, 1500);
       } catch { getSelection().selectAllChildren(code); } // 不能寫剪貼簿時先幫忙選取
     }));
 

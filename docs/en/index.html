@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<!-- 由 scripts/website.mjs 產生，請改 docs/index.html 或那支程式裡的翻譯 -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="google-site-verification" content="QMXGYEDVwvhHfFcPLzocaosgqMpbx1jHhE5XtMt_ggM" />
+  <title>LyricsMarquee — Free desktop lyrics for Spotify, YouTube and Apple Music</title>
+  <meta name="description" content="Free desktop lyrics for Windows and Mac. Play a song on Spotify, YouTube, YouTube Music or Apple Music and synced lyrics appear on your screen. A 2–3 MB download, no account, and music videos are synced for you." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="LyricsMarquee — Free desktop lyrics for Spotify, YouTube and Apple Music" />
+  <meta property="og:description" content="Free desktop lyrics for Windows and Mac. Play a song on Spotify, YouTube, YouTube Music or Apple Music and synced lyrics appear on your screen. A 2–3 MB download, no account, and music videos are synced for you." />
+  <meta property="og:image" content="https://peter11300.github.io/LyricsMarquee/media/share.en.jpg" />
+  <meta property="og:url" content="https://peter11300.github.io/LyricsMarquee/en/" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://peter11300.github.io/LyricsMarquee/media/share.en.jpg" />
+  <meta name="twitter:title" content="LyricsMarquee — Free desktop lyrics for Spotify, YouTube and Apple Music" />
+  <meta name="twitter:description" content="Free desktop lyrics for Windows and Mac. Play a song on Spotify, YouTube, YouTube Music or Apple Music and synced lyrics appear on your screen. A 2–3 MB download, no account, and music videos are synced for you." />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="720" />
+  <meta property="og:image:alt" content="LyricsMarquee desktop lyrics overlay preview" />
+  <meta property="og:site_name" content="LyricsMarquee" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:locale:alternate" content="zh_TW" />
+  <meta property="og:locale:alternate" content="zh_CN" />
+  <meta property="og:locale:alternate" content="ja_JP" />
+  <meta name="keywords" content="LyricsMarquee, desktop lyrics, 桌面歌詞, 動態歌詞, 同步歌詞, 逐字歌詞, Spotify lyrics, YouTube Music lyrics, Apple Music lyrics, 歌詞顯示, デスクトップ歌詞, 桌面歌词" />
+  <meta name="author" content="Lone Workman" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta name="theme-color" content="#fbf8f1" />
+  <link rel="canonical" href="https://peter11300.github.io/LyricsMarquee/en/" />
+  <link rel="alternate" hreflang="zh-Hant" href="https://peter11300.github.io/LyricsMarquee/" />
+  <link rel="alternate" hreflang="zh-Hans" href="https://peter11300.github.io/LyricsMarquee/zh-CN/" />
+  <link rel="alternate" hreflang="en" href="https://peter11300.github.io/LyricsMarquee/en/" />
+  <link rel="alternate" hreflang="ja" href="https://peter11300.github.io/LyricsMarquee/ja/" />
+  <link rel="alternate" hreflang="x-default" href="https://peter11300.github.io/LyricsMarquee/en/" />
+  <link rel="author" href="https://loneworkman.com/" />
+  <link rel="icon" type="image/png" href="../icon.png" />
+  <link rel="apple-touch-icon" href="../icon.png" />
+  <script>
+    // 先決定顯示哪個系統的說明，畫面才不會跳
+    document.documentElement.classList.add('js', /mac/i.test(navigator.platform || navigator.userAgent) ? 'os-mac' : 'os-win');
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@700&family=Noto+Sans+TC:wght@400;600&display=swap" rel="stylesheet" />
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "LyricsMarquee",
+  "applicationCategory": "MultimediaApplication",
+  "operatingSystem": "Windows 10, Windows 11, macOS 13 or later",
+  "softwareVersion": "2.3.0",
+  "url": "https://peter11300.github.io/LyricsMarquee/en/",
+  "downloadUrl": "https://github.com/Peter11300/LyricsMarquee/releases/latest",
+  "license": "https://opensource.org/licenses/MIT",
+  "image": "https://peter11300.github.io/LyricsMarquee/icon.png",
+  "screenshot": "https://peter11300.github.io/LyricsMarquee/media/share.en.jpg",
+  "inLanguage": [
+    "zh-Hant",
+    "zh-Hans",
+    "en",
+    "ja"
+  ],
+  "fileSize": "3 MB",
+  "isAccessibleForFree": true,
+  "author": {
+    "@type": "Person",
+    "name": "Lone Workman",
+    "url": "https://loneworkman.com/",
+    "sameAs": [
+      "https://github.com/Peter11300"
+    ]
+  },
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "description": "Free desktop lyrics for Windows and Mac. Play a song on Spotify, YouTube, YouTube Music or Apple Music and synced lyrics appear on your screen. A 2–3 MB download, no account, and music videos are synced for you."
+}
+</script>
+  <style>
+    :root {
+      --paper: #fbf8f1; --paper-card: #fffdf8; --paper-tint: #f3ede0;
+      --ink: #22201d; --ink-soft: #5c564e; --ink-faint: #6f685d;
+      --rule: rgba(34, 32, 29, 0.16); --accent: #b4472b; --highlight: rgba(244, 206, 108, 0.48);
+      --hand: 'LXGW WenKai TC', 'PingFang TC', 'Microsoft JhengHei UI', 'Yu Gothic UI', serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--paper); color: var(--ink);
+      font-family: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei UI', -apple-system, 'Yu Gothic UI', sans-serif;
+      font-size: 16px; line-height: 1.75; overflow-wrap: break-word; -webkit-font-smoothing: antialiased;
+    }
+    /* 中文字型會把英文的彎引號撐成全形寬 */
+    :lang(en) body { font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    a { color: var(--ink); text-underline-offset: 3px; text-decoration-color: rgba(34, 32, 29, 0.35); }
+    a:hover { color: var(--accent); text-decoration-color: currentColor; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+    img, video { display: block; max-width: 100%; height: auto; }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+    /* 依選的系統只顯示對應內容；沒有 JS 時兩種都顯示 */
+    .os-win .mac-only, .os-mac .win-only { display: none !important; }
+    .js-only { display: none; }
+    .js .js-only { display: inline; }
+
+    header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; padding: 24px 0; }
+    .brand { display: inline-flex; align-items: center; gap: 10px; font: 700 20px var(--hand); text-decoration: none; }
+    .nav { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; }
+    .lang { color: var(--ink-faint); text-decoration: none; padding: 6px 8px; border-radius: 6px; }
+    .lang:hover { color: var(--ink); }
+    .lang[aria-current] { color: var(--ink); font-weight: 600; background: var(--highlight); }
+
+    h1, h2, h3 { font-family: var(--hand); line-height: 1.3; text-wrap: balance; }
+    :lang(ja) :is(h2, h3) { word-break: auto-phrase; } /* 日文標題不要斷在詞中間 */
+    h2 { font-size: 30px; margin-bottom: 8px; }
+    h3 { font-size: 20px; margin-bottom: 4px; }
+    section { padding-top: 88px; scroll-margin-top: -40px; }
+    .lead { color: var(--ink-soft); max-width: 36em; }
+
+    .hero { padding: 40px 0 44px; display: grid; grid-template-columns: 1fr 210px; align-items: center; gap: 32px; }
+    .hero > div { min-width: 0; }
+    .hero h1 { font-size: clamp(32px, 5vw, 48px); margin-bottom: 16px; word-break: keep-all; }
+    .hero .lead { font-size: 17px; max-width: 32em; margin-bottom: 28px; }
+    .marker { background: linear-gradient(transparent 62%, var(--highlight) 62%, var(--highlight) 92%, transparent 92%); }
+    .cta { display: flex; flex-wrap: wrap; gap: 14px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 10px; padding: 12px 24px; font-weight: 600; text-decoration: none;
+      background: var(--ink); color: var(--paper); border: 2px solid var(--ink); border-radius: 12px 14px 11px 13px;
+      box-shadow: 4px 4px 0 rgba(194, 81, 52, 0.32); transition: transform 0.14s ease, box-shadow 0.14s ease;
+    }
+    .btn:hover { color: var(--paper); transform: translate(-1px, -1px); box-shadow: 5px 5px 0 rgba(194, 81, 52, 0.45); }
+    .btn.alt, .btn.alt:hover { background: var(--paper-card); color: var(--ink); box-shadow: none; }
+    .fine { margin-top: 14px; font-size: 14px; color: var(--ink-faint); }
+    .fine a { color: var(--ink-soft); }
+
+    .frame { background: var(--paper-card); border: 2px solid var(--ink); border-radius: 16px 19px 15px 18px; padding: 8px; box-shadow: 6px 6px 0 var(--paper-tint); }
+    .frame video { width: 100%; aspect-ratio: 16 / 9; border-radius: 9px; }
+    .under { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-top: 12px; font-size: 14px; color: var(--ink-faint); }
+    .text-btn { background: none; border: 0; font: inherit; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; padding: 4px; }
+    .text-btn:hover { color: var(--accent); }
+
+    .facts { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px 32px; margin: 28px 0 0; }
+    .facts b { display: block; font: 700 36px/1.25 var(--hand); }
+    .facts span { color: var(--ink-soft); }
+
+    .os-tabs { display: none; margin: 20px 0 32px; border: 2px solid var(--ink); border-radius: 12px; overflow: hidden; width: fit-content; }
+    .js .os-tabs { display: flex; }
+    .os-tabs button { border: 0; background: var(--paper-card); color: var(--ink); font: inherit; font-weight: 600; padding: 9px 24px; cursor: pointer; }
+    .os-tabs button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+    .os-tabs button:focus-visible { outline-offset: -5px; }
+
+    .steps { list-style: none; }
+    .steps > li { position: relative; padding: 0 0 36px 64px; }
+    .num {
+      position: absolute; left: 0; top: -4px; width: 42px; height: 42px; display: grid; place-items: center;
+      font: 700 21px var(--hand); background: var(--highlight); border: 2px solid var(--ink); border-radius: 50% 46% 52% 48%;
+    }
+    .steps > li:not(:last-child)::after { content: ''; position: absolute; left: 20px; top: 46px; bottom: 10px; border-left: 2px dashed var(--rule); }
+    .steps > li:last-child { padding-bottom: 0; }
+    .steps p, .how p { color: var(--ink-soft); max-width: 40em; }
+    .note { margin-top: 14px; padding: 14px 18px; background: var(--paper-tint); border-radius: 12px; max-width: 40em; font-size: 15px; }
+    .shot { margin-top: 18px; border-radius: 12px; border: 2px solid var(--ink); }
+    .brew { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+    .brew code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 13px ui-monospace, Consolas, monospace; background: var(--paper-card); border: 1px dashed var(--rule); border-radius: 8px; padding: 8px 12px; }
+
+    kbd { font: 600 0.88em ui-monospace, Consolas, monospace; background: var(--paper-card); border: 1.5px solid var(--ink); border-bottom-width: 3px; border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+    .key { margin: 24px 0 40px; padding: 22px 26px; background: var(--highlight); border-radius: 14px 17px 13px 16px; font-size: 18px; }
+    .how { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 44px; align-items: start; margin-bottom: 48px; }
+    .how > div { min-width: 0; }
+    .how .stack > div + div { margin-top: 32px; }
+    .how .shot { margin-top: 0; }
+
+    .faq { margin-top: 20px; border-top: 1px solid var(--rule); }
+    details { border-bottom: 1px solid var(--rule); }
+    summary { cursor: pointer; padding: 16px 32px 16px 0; font-weight: 600; list-style: none; position: relative; }
+    summary::-webkit-details-marker { display: none; }
+    summary::after { content: '＋'; position: absolute; right: 4px; top: 16px; color: var(--accent); }
+    details[open] summary::after { content: '－'; }
+    details > div { padding: 0 0 20px; color: var(--ink-soft); max-width: 44em; }
+    details ul { padding-left: 1.3em; margin: 6px 0; }
+
+    footer { margin-top: 88px; border-top: 1px solid var(--rule); padding: 28px 0 46px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; font-size: 14px; color: var(--ink-faint); }
+    footer nav { display: flex; gap: 18px; flex-wrap: wrap; }
+    footer a { color: var(--ink-soft); }
+
+    @media (max-width: 720px) {
+      .hero { grid-template-columns: 1fr; padding: 20px 0 32px; }
+      .sketch { display: none; }
+      section { padding-top: 64px; }
+      h2 { font-size: 26px; }
+      .how { grid-template-columns: 1fr; gap: 24px; }
+      .facts { grid-template-columns: 1fr; gap: 8px; margin-top: 20px; }
+      .facts li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--rule); padding-bottom: 8px; }
+      .facts b { font-size: 26px; white-space: nowrap; }
+      .facts span { text-align: right; }
+      .frame { padding: 5px; }
+      .steps > li { padding-left: 56px; }
+      .btn { padding: 12px 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .btn { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="#">
+        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M12 24.5C12 26.4 10 27.8 7.8 27.4C5.8 27 4.7 25.4 5.2 23.8C5.7 22.1 7.8 21.1 9.9 21.6C11.2 21.9 12 23 12 24.5Z" stroke="#22201d" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="rgba(244,206,108,0.55)"/>
+          <path d="M26 21.5C26 23.4 24 24.8 21.8 24.4C19.8 24 18.7 22.4 19.2 20.8C19.7 19.1 21.8 18.1 23.9 18.6C25.2 18.9 26 20 26 21.5Z" stroke="#22201d" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" fill="rgba(244,206,108,0.55)"/>
+          <path d="M12 24V8.8C12 8.2 12.4 7.7 13 7.5L25 4.8C25.6 4.7 26 5.1 26 5.7V21" stroke="#22201d" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M12.3 12.6L25.7 9.8" stroke="#c25134" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <span>LyricsMarquee</span>
+      </a>
+      <div class="nav">
+        <a href="#start">Get started</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/Peter11300/LyricsMarquee">GitHub</a>
+        <div role="group" aria-label="Language">
+          <a class="lang" data-lang="zh-TW" lang="zh-Hant" hreflang="zh-Hant" href="../">繁中</a><a class="lang" data-lang="zh-CN" lang="zh-Hans" hreflang="zh-Hans" href="../zh-CN/">简中</a><a class="lang" data-lang="en" aria-current="page" lang="en" hreflang="en" href="../en/">EN</a><a class="lang" data-lang="ja" lang="ja" hreflang="ja" href="../ja/">日本語</a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <div class="hero">
+        <div>
+          <h1>Play music, and lyrics <span class="marker">quietly appear</span></h1>
+          <p class="lead">Play a song on Spotify, YouTube, YouTube Music or Apple Music, and lyrics that follow along show up on your desktop. Free, no account.</p>
+          <div class="cta">
+            <a class="btn win-only" data-dl="winExe" href="https://github.com/Peter11300/LyricsMarquee/releases/download/v2.3.0/LyricsMarquee-Setup-2.3.0.exe"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3.5V13.5M10 13.5L6 9.5M10 13.5L14 9.5M4 16.5H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download for Windows</span></a>
+            <a class="btn mac-only" data-dl="macArm" href="https://github.com/Peter11300/LyricsMarquee/releases/download/v2.3.0/LyricsMarquee-2.3.0-arm64.dmg"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 3.5V13.5M10 13.5L6 9.5M10 13.5L14 9.5M4 16.5H16" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download for Mac (Apple chip)</span></a>
+            <a class="btn alt mac-only" data-dl="macX64" href="https://github.com/Peter11300/LyricsMarquee/releases/download/v2.3.0/LyricsMarquee-2.3.0-x64.dmg">Intel chip</a>
+          </div>
+          <p class="fine win-only"><span data-ver>v2.3.0</span> · Windows 10 / 11 · <span>About 2 MB</span> · <a data-dl="winZip" href="https://github.com/Peter11300/LyricsMarquee/releases/download/v2.3.0/LyricsMarquee-2.3.0-win.zip">Portable ZIP</a><span class="js-only"> · <button class="text-btn" data-os="mac">I use a Mac</button></span></p>
+          <p class="fine mac-only"><span data-ver>v2.3.0</span> · macOS 13+ · <span>About 3 MB</span> · <span>Not sure which chip? Apple menu → About This Mac</span><span class="js-only"> · <button class="text-btn" data-os="win">I use Windows</button></span></p>
+        </div>
+        <div class="sketch" aria-hidden="true">
+        <svg viewBox="0 0 220 210" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <!-- Soft warm watercolor wash behind sketch -->
+          <ellipse cx="116" cy="112" rx="72" ry="66" fill="rgba(244, 206, 108, 0.24)" transform="rotate(-8 116 112)" />
+          <ellipse cx="92" cy="126" rx="46" ry="38" fill="rgba(194, 81, 52, 0.08)" />
+
+          <!-- Hand-drawn vinyl record -->
+          <path d="M108 42C151 41 182 74 181 115C180 156 146 186 105 184C64 182 35 151 37 110C39 70 68 43 108 42Z" stroke="#22201d" stroke-width="2.2" stroke-linecap="round" fill="#fffdf8"/>
+          <path d="M109 58C141 58 164 82 164 114C163 145 138 168 106 167" stroke="#22201d" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="6 5" opacity="0.45"/>
+          <path d="M72 78C56 93 52 121 63 142" stroke="#22201d" stroke-width="1.2" stroke-linecap="round" opacity="0.45"/>
+          <!-- Center label -->
+          <path d="M109 89C123 89 133 99 133 113C133 127 122 137 108 137C95 137 85 126 85 113C85 99 95 89 109 89Z" fill="rgba(194, 81, 52, 0.16)" stroke="#22201d" stroke-width="1.9"/>
+          <circle cx="109" cy="113" r="5" fill="#fbf8f1" stroke="#22201d" stroke-width="1.8"/>
+
+          <!-- Floating hand-drawn lyric ribbon -->
+          <path d="M22 152C52 138 86 166 124 152C155 140 176 154 198 144" stroke="#c25134" stroke-width="2" stroke-linecap="round"/>
+          <path d="M40 165C74 156 102 174 142 164" stroke="#22201d" stroke-width="1.4" stroke-linecap="round" opacity="0.5"/>
+
+          <!-- Tiny floating ink notes -->
+          <path d="M164 42V22L179 18V36" stroke="#22201d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <ellipse cx="160.5" cy="43" rx="4" ry="3" fill="#22201d" transform="rotate(-15 160.5 43)"/>
+          <ellipse cx="175.5" cy="37" rx="4" ry="3" fill="#22201d" transform="rotate(-15 175.5 37)"/>
+
+          <path d="M45 55V40L55 37" stroke="#c25134" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <ellipse cx="42" cy="56" rx="3.5" ry="2.6" fill="#c25134" transform="rotate(-15 42 56)"/>
+
+          <!-- Tiny hand-drawn sparkles -->
+          <path d="M188 70L190 76L196 78L190 80L188 86L186 80L180 78L186 76Z" fill="#c25134" opacity="0.75"/>
+          <circle cx="28" cy="86" r="2.2" fill="#22201d" opacity="0.4"/>
+        </svg>
+      </div>
+      </div>
+
+      <div class="frame"><video id="demo" src="../media/demo.en.mp4" poster="../media/demo.en.webp" width="1280" height="720" muted loop playsinline preload="metadata" aria-label="Demo video: lyrics appear when a song plays and light up word by word, typing is not interrupted, lyrics wait during an MV intro, and the number of lines changes"></video></div>
+      <div class="under"><span>The lyrics bar is the real app. The song was made up for this demo. Not every song lights up word by word: only songs with word timing do.</span><button class="text-btn js-only" id="playBtn" data-play="Play demo" data-pause="Pause"></button></div>
+
+      <section id="light">
+        <h2>Small enough to leave running</h2>
+        <p class="lead">The app draws the lyrics itself instead of bringing a whole browser along, so it needs very little even when it runs all day.</p>
+        <ul class="facts win-only">
+          <li><b>About 2 MB</b><span>to download</span></li>
+          <li><b>Under 20 MB</b><span>of memory while playing</span></li>
+          <li><b>1–2%</b><span>of the processor while playing</span></li>
+        </ul>
+        <ul class="facts mac-only">
+          <li><b>About 3 MB</b><span>to download</span></li>
+          <li><b>About 40 MB</b><span>of memory while playing</span></li>
+          <li><b>About 3%</b><span>of the processor while playing</span></li>
+        </ul>
+        <p class="fine win-only">Measured on one Windows computer while a song played with five lines of lyrics. Processor use is of a single core. <a href="https://github.com/Peter11300/LyricsMarquee/blob/main/rust/README.md">How it was measured (in Chinese)</a></p>
+        <p class="fine mac-only">Measured on one Mac with an Apple chip while a song played with two lines of lyrics. Processor use is of a single core. <a href="https://github.com/Peter11300/LyricsMarquee/blob/main/rust/README.md">How it was measured (in Chinese)</a></p>
+      </section>
+
+      <section id="start">
+        <h2>Up and running in three steps</h2>
+        <p class="lead">It works as soon as it is installed. Nothing to set up first.</p>
+        <div class="os-tabs" role="group" aria-label="Windows / Mac">
+          <button data-os="win">Windows</button><button data-os="mac">Mac</button>
+        </div>
+        <ol class="steps">
+          <li class="win-only">
+            <span class="num" aria-hidden="true">1</span>
+            <h3>Download and double-click</h3>
+            <p>Click “Download for Windows” above, then double-click the file. It installs in seconds and needs no administrator rights.</p>
+            <div class="note"><strong>Seeing a blue “Windows protected your PC” screen?</strong><p>Click “More info”, then “Run anyway”. This is a free personal project without a paid certificate, so Windows warns you first. The code and the build process are public on GitHub.</p></div>
+          </li>
+          <li class="mac-only">
+            <span class="num" aria-hidden="true">1</span>
+            <h3>Download and drag to Applications</h3>
+            <p>Open the .dmg, drag LyricsMarquee into your Applications folder, then open it from there.</p>
+            <div class="note"><strong>macOS won’t let you open it?</strong><p>Go to System Settings → Privacy & Security, scroll to the bottom and click “Open Anyway”. This is a free personal project without a paid certificate, so macOS blocks it at first.</p></div>
+            <div class="note"><strong>Prefer Homebrew?</strong><div class="brew"><code>brew install --cask peter11300/tap/lyricsmarquee</code><button class="text-btn js-only" data-copy data-copied="Copied">Copy</button></div></div>
+          </li>
+          <li>
+            <span class="num" aria-hidden="true">2</span>
+            <h3>Click “Start using”</h3>
+            <p class="win-only">The first launch shows just this one window. Click the green button. The MV sync component installs itself in the background, so you don’t have to wait.</p>
+            <p class="mac-only">The first launch shows just one window. Click the green button. If macOS asks whether LyricsMarquee may control Spotify or Music, choose Allow, so it can tell which song is playing.</p>
+            <img class="shot win-only" src="../media/start.en.webp" width="575" height="340" loading="lazy" alt="First launch window with the “Start using” button">
+          </li>
+          <li>
+            <span class="num" aria-hidden="true">3</span>
+            <h3>Play a song</h3>
+            <p>Use Spotify, or open YouTube in your browser. Lyrics appear at the bottom of the screen. You can click straight through them, and typing is never interrupted.</p>
+            <div class="note mac-only"><strong>Watch a lot of music videos in a Mac browser?</strong><p>Install these two extras for more accurate browser timing and for videos with story scenes:</p><div class="brew"><code>brew install media-control yt-dlp</code><button class="text-btn js-only" data-copy data-copied="Copied">Copy</button></div></div>
+          </li>
+        </ol>
+      </section>
+
+      <section id="use">
+        <h2>Everyday use</h2>
+        <p class="key"><span>The one shortcut to remember:</span> <kbd class="win-only">Ctrl + Shift + L</kbd><kbd class="mac-only">⇧⌘L</kbd> <span>hides the lyrics. Press it again to bring them back.</span><br><kbd class="win-only">Ctrl + Alt + P</kbd><kbd class="mac-only">⌥⌘P</kbd> <span>plays or pauses the song without switching to the player.</span></p>
+        <div class="how">
+          <div class="stack">
+            <div>
+              <h3>Open settings</h3>
+              <p class="win-only">Double-click the LyricsMarquee icon on your desktop. Or click the music note at the bottom right (click <b>^</b> if it is hidden) and choose “Settings…”.</p>
+              <p class="mac-only">Click the music note at the top right of the screen and choose “Settings…”.</p>
+            </div>
+            <div>
+              <h3>Change lines, text size or style</h3>
+              <p>Click an option under “More settings” and the lyrics change right away. Choose 1 to 11 lines, or let the lyrics fill the screen.</p>
+            </div>
+            <div>
+              <h3>Lyrics too early or too late</h3>
+              <p>Click the music note → “Lyrics Timing Offset” to shift them by half a second at a time. Each song remembers its own setting.</p>
+            </div>
+            <div>
+              <h3>No lyrics, or the wrong song</h3>
+              <p>Click “Manual Search” in settings and type the title and artist. Automatic detection returns with the next song.</p>
+            </div>
+            <div>
+              <h3>Words light up as they are sung</h3>
+              <p><b>Not every song has it:</b> only songs someone has timed word by word, about a quarter of songs for now, more of the popular ones. For those, each word lights up as the singer reaches it, like karaoke, in one line, several lines or full screen. Other songs show whole lines as usual. To turn it off, click the music note → “Preferences” and untick “Color words as they are sung”.</p>
+            </div>
+          </div>
+          <div><img class="shot" src="../media/settings.en.webp" width="575" height="740" loading="lazy" alt="Settings window with lines, style, position and text size"></div>
+        </div>
+        <h3>Move it or change its width</h3>
+        <p class="lead">Click “Move / Resize” in settings. Drag the bar where you want it, pull the green handles on either side to change the width, then click “Lock Position”.</p>
+        <img class="shot" src="../media/move.en.webp" width="760" height="180" loading="lazy" alt="Unlocked lyrics bar with green handles on both sides and a “Lock Position” button">
+      </section>
+
+      <section id="faq">
+        <h2>FAQ</h2>
+        <div class="faq">
+          <details open><summary>Lyrics aren’t showing?</summary><div>The bar hides itself in these cases so it stays out of your way:<ul><li>The video doesn’t look like a song (tutorials, vlogs), or is longer than 12 minutes</li><li>You are watching a video or playing a game in full screen</li><li>No lyrics were found for this song</li></ul>If none of these apply, press the shortcut once in case the lyrics are hidden. You can turn off automatic hiding under “More settings”.</div></details>
+          <details><summary>Lyrics don’t match the music video?</summary><div>Music videos often have story scenes. The app works out where the singing starts, which takes a moment the first time. If it is still off, check in settings that the MV Sync Component is enabled (on a Mac you install it yourself, see step 3 above), then adjust with “Lyrics Timing Offset”. You can also <a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">tell us which video it was</a>.</div></details>
+          <details><summary>Why do some lyrics not follow the song?</summary><div>Lyrics come mainly from LRCLIB, and most have a time for each line. Songs with plain text only scroll slowly from top to bottom, because there is nothing to match them to. For a music video that LRCLIB does not have, the app uses the lyrics the label or artist wrote in the video description. Those are plain text too, and the bar says where they are from.</div></details>
+          <details><summary>Which players work?</summary><div>Spotify, Apple Music, and YouTube or YouTube Music in a browser. On Windows: Chrome, Edge and Firefox. On a Mac: Chrome, Edge, Safari, Arc and Brave.</div></details>
+          <details><summary>Does it collect my data?</summary><div>There is no account, and we run no server that collects data. To find lyrics, the app sends song details such as title and artist to LRCLIB, and for word-by-word lyrics also to Unison, or it downloads a lyrics file of AMLL from GitHub. To match music videos it queries YouTube and SponsorBlock. Update checks go to GitHub.</div></details>
+          <details><summary>How do I remove it?</summary><div><p class="win-only">Go to Windows Settings → Apps → Installed apps, find LyricsMarquee and choose Uninstall.</p><p class="mac-only">Choose “Quit LyricsMarquee” from the music note, then drag the app from Applications to the Trash.</p></div></details>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div>MIT License, free and open source · by <a href="https://loneworkman.com/">Lone Workman</a></div>
+      <nav>
+        <a href="https://github.com/Peter11300/LyricsMarquee/releases">All versions</a>
+        <a href="https://github.com/Peter11300/LyricsMarquee/issues/new/choose">Report a problem</a>
+      </nav>
+    </footer>
+  </div>
+
+  <script>
+    const root = document.documentElement;
+    const all = (s) => document.querySelectorAll(s);
+    const video = document.getElementById('demo');
+    const playBtn = document.getElementById('playBtn');
+    const updatePlayLabel = () => { playBtn.textContent = playBtn.dataset[video.paused ? 'play' : 'pause']; };
+    function setOs(os) {
+      root.classList.toggle('os-mac', os === 'mac');
+      root.classList.toggle('os-win', os !== 'mac');
+      all('.os-tabs button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.os === os));
+    }
+
+    setOs(root.classList.contains('os-mac') ? 'mac' : 'win');
+    updatePlayLabel();
+    // 瀏覽器擋自動播放時，留著封面與播放按鈕
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) video.play().catch(() => {});
+    all('.lang').forEach((a) => a.addEventListener('click', () => {
+      try { localStorage.setItem('lang', a.dataset.lang); } catch { /* 私密瀏覽不記住語言即可 */ }
+    }));
+    all('[data-os]').forEach((b) => b.addEventListener('click', () => setOs(b.dataset.os)));
+    ['play', 'pause'].forEach((e) => video.addEventListener(e, updatePlayLabel));
+    playBtn.addEventListener('click', () => { if (video.paused) video.play().catch(() => {}); else video.pause(); });
+    all('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+      const code = b.previousElementSibling;
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        const label = b.textContent;
+        if (label === b.dataset.copied) return;
+        b.textContent = b.dataset.copied;
+        setTimeout(() => { b.textContent = label; }, 1500);
+      } catch { getSelection().selectAllChildren(code); } // 不能寫剪貼簿時先幫忙選取
+    }));
+
+    // 有新版時自動換成最新的下載連結；連不上就用頁面寫好的版本
+    fetch('https://api.github.com/repos/Peter11300/LyricsMarquee/releases/latest')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.assets)) return;
+        const match = { winExe: /setup.*\.exe$/i, winZip: /-win\.zip$/i, macArm: /arm64\.dmg$/i, macX64: /x64\.dmg$/i };
+        all('[data-dl]').forEach((a) => {
+          const url = data.assets.find((x) => match[a.dataset.dl].test(x.name || ''))?.browser_download_url;
+          if (url) a.href = url;
+        });
+        if (data.tag_name) all('[data-ver]').forEach((el) => { el.textContent = data.tag_name; });
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>

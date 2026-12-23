@@ -9,9 +9,12 @@
 # LyricsMarquee ♫ — 免費跨平台桌面動態歌詞
 
 打開 **YouTube、Spotify、YouTube Music、Apple Music** 就能在桌面自動浮出同步歌詞！  
-**完全免費、免註冊登入、支援 Windows & macOS、內建繁中／簡中／英文／日文介面、1～11 行與全螢幕歌詞、看影片自動隱身不擋字幕，連有片頭劇情的 YouTube MV 也能自動對齊。**
+**完全免費、免註冊登入、支援 Windows & macOS、內建繁中／簡中／英文／日文介面、1～11 行與全螢幕歌詞、看影片自動隱身不擋字幕，連有片頭劇情的 YouTube MV 也能自動對齊。下載只有 2～3 MB，整天開著也不礙事。**
+
+👉 **[官方網站：看示範影片與圖文安裝教學](https://peter11300.github.io/LyricsMarquee/)**
 
 [![Download](https://img.shields.io/badge/下載最新版-Windows%20%26%20macOS-10b981?style=for-the-badge)](https://github.com/Peter11300/LyricsMarquee/releases/latest)
+[![Version](https://img.shields.io/github/v/release/Peter11300/LyricsMarquee?label=%E7%89%88%E6%9C%AC&color=10b981)](https://github.com/Peter11300/LyricsMarquee/releases/latest)
 [![CI](https://github.com/Peter11300/LyricsMarquee/actions/workflows/rust.yml/badge.svg)](https://github.com/Peter11300/LyricsMarquee/actions/workflows/rust.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -31,14 +34,14 @@
 3. **若 Windows 跳出藍色保護畫面**「Windows 已保護您的電腦」：這是個人免費開源軟體未購買商業憑證的正常現象，點 **「其他資訊」→「仍要執行」** 即可。
 4. 打開 Spotify、Chrome / Edge（YouTube / YouTube Music）或 Apple Music 播歌就會自動出現歌詞！
 
-### 🍎 macOS 13 以上（Apple Silicon M1–M4 / Intel）
+### 🍎 macOS 13 以上（Apple 晶片 / Intel）
 > macOS 11、12 請下載 [2.0.0](https://github.com/Peter11300/LyricsMarquee/releases/tag/v2.0.0)。
 
 1. 依 Mac 晶片下載對應映像檔（或用 Homebrew 一行安裝：`brew install --cask peter11300/tap/lyricsmarquee`）：
-   - **M1 / M2 / M3 / M4 晶片**：下載 **`LyricsMarquee-2.3.0-arm64.dmg`**
+   - **Apple 晶片（M1 以後）**：下載 **`LyricsMarquee-2.3.0-arm64.dmg`**
    - **舊款 Intel Mac**：下載 **`LyricsMarquee-2.3.0-x64.dmg`**
 2. 雙擊 `.dmg`，將 **LyricsMarquee** 拖進 **Applications（應用程式）** 資料夾。
-3. **首次開啟若遇未簽章提示**：打開「系統設定 → 隱私權與安全性」滑到底按 **「仍要打開」**（或對 App 按右鍵 → 打開）。
+3. **首次開啟若遇未簽章提示**：打開「系統設定 → 隱私權與安全性」滑到底按 **「仍要打開」**（macOS 13、14 也可以對 App 按右鍵 → 打開）。
 4. 首次讀取 Spotify / Apple Music 時 macOS 會詢問自動化權限，請按 **「允許」**。
    - *（選配進階：若常在 Chrome / Safari 看 YouTube，安裝 `brew install media-control` 可啟用瀏覽器精準時間軸同步。）*
 
@@ -46,6 +49,7 @@
 
 ## ✨ 為什麼好用？
 
+- **很輕**：用 Rust 寫成，歌詞自己畫，不附帶一整個瀏覽器。在 Windows 上播歌、顯示 5 行歌詞時，記憶體不到 20 MB、處理器約 1～2%（單核心）；[量測方式與 Mac 的數字](rust/README.md)。
 - **多語言介面（自動偵測系統語言）**：內建 **繁體中文、简体中文、English、日本語**，在設定中心可隨時一鍵切換。
 - **想看幾行就看幾行**：自由切換 **1 / 2 / 3 / 5 / 7 / 11 行** 與 **全螢幕滿版滾動歌詞**，點兩下桌面圖示（Windows）或右上角選單列音符（macOS）隨時調整。
 - **不干擾打字與工作**：預設**滑鼠穿透**，不影響點網頁、玩遊戲，也不搶中文輸入法選字焦點。
@@ -66,6 +70,9 @@
 
 **Q：某些冷門歌找不到歌詞怎麼辦？**  
 在設定中心點 **「手動搜尋歌詞」** 直接輸入歌名或歌手即可。
+
+**Q：為什麼有的歌詞不會跟著唱？**
+只有純文字、沒有每句時間的歌詞，會整首慢慢往上捲。LRCLIB 沒有的 MV，會改用唱片公司或歌手寫在影片說明欄的歌詞，那也是純文字，歌詞列會寫明來源。
 
 **Q：不想用了怎麼移除？**  
 - **Windows**：到「設定 → 應用程式 → 已安裝的應用程式」找到 LyricsMarquee 解除安裝。
