@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [Unreleased]
+## [2.2.0] - 2026-12-23
 ### Changed
 - **MV sync no longer needs ffmpeg**: the program reads the sound of a video itself. On Windows that is 119 MB less to download, and the ffmpeg that older versions put into the settings folder is removed; one you have installed yourself stays. On macOS `brew install yt-dlp` is enough.
 - The parts of the settings window look pressed while the mouse button is held on them.
