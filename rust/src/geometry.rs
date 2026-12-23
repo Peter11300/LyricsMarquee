@@ -80,8 +80,8 @@ fn overlay_height(shape: &Shape, lines: u32, area: Rect) -> f64 {
     }
 }
 
-/// `area` is the primary work area, `area_at` finds the one nearest to a point.
-pub fn overlay_bounds(shape: &Shape, place: Place, area: Rect, area_at: impl Fn(f64, f64) -> Rect) -> Rect {
+/// `area` is the primary work area, `screen_at` finds the screen nearest to a point: all of it, and its work area.
+pub fn overlay_bounds(shape: &Shape, place: Place, area: Rect, screen_at: impl Fn(f64, f64) -> (Rect, Rect)) -> Rect {
     let Some(lines) = shape.lines else { return area };
     let size_in = |room: Rect| {
         let width = match shape.custom_width {
@@ -94,10 +94,12 @@ pub fn overlay_bounds(shape: &Shape, place: Place, area: Rect, area_at: impl Fn(
     };
     let (width, height) = size_in(area);
     if let Place::Custom { x, y } = place {
-        let near = area_at(x + width / 2.0, y + height / 2.0);
-        let (width, height) = size_in(near);
+        let (all, near) = screen_at(x + width / 2.0, y + height / 2.0);
+        let (narrower, height) = size_in(near);
         // Nobody puts more than half of it beyond the edge: the screen it was on is gone
-        let x = if near.contains(x + width / 2.0, y + height / 2.0) { x } else { x.min(near.right() - width).max(near.x) };
+        let is_here = all.contains(x + width / 2.0, y + height / 2.0) && narrower == width;
+        let width = narrower;
+        let x = if is_here { x } else { x.min(near.right() - width).max(near.x) };
         return Rect { x: x.round(), y: y.round().min(near.bottom() - height).max(near.y), width, height };
     }
     let x = (area.x + (area.width - width) / 2.0).round();
@@ -157,7 +159,7 @@ impl Screens {
     /// Place and size of the bar in pixels, and the scale to draw it with.
     pub fn place_bar(&self, shape: &Shape, place: Place) -> (Rect, f64) {
         let at = |x, y| self.nearest(x, y, |s| self.units(s, s.all));
-        let bounds = overlay_bounds(shape, place, self.units(&self.0[0], self.0[0].work), |x, y| { let s = at(x, y); self.units(s, s.work) });
+        let bounds = overlay_bounds(shape, place, self.units(&self.0[0], self.0[0].work), |x, y| { let s = at(x, y); (self.units(s, s.all), self.units(s, s.work)) });
         let screen = if let Place::Custom { .. } = place { at(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0) } else { &self.0[0] };
         let (left, top) = self.origin(screen);
         let s = screen.scale;
@@ -185,7 +187,7 @@ mod tests {
     const SHAPE: Shape = Shape { full_width: false, lines: Some(5), font_size: 21.0, show_badge: true, custom_width: None };
 
     fn bounds(shape: Shape, place: Place) -> Rect {
-        overlay_bounds(&shape, place, AREA, |_, _| AREA)
+        overlay_bounds(&shape, place, AREA, |_, _| (Rect { height: 1080.0, ..AREA }, AREA))
     }
 
     #[test]
@@ -206,7 +208,11 @@ mod tests {
         }
         assert_eq!(bounds(SHAPE, Place::Custom { x: 300.0, y: 200.0 }).x, 300.0);
         // Partly beyond the edge, as somebody may want it
-        assert_eq!((bounds(SHAPE, Place::Custom { x: -500.0, y: 200.0 }).x, bounds(SHAPE, Place::Custom { x: 1300.0, y: 200.0 }).x), (-500.0, 1300.0));
+        let one = Shape { lines: Some(1), ..SHAPE };
+        // Also when it was let go over the taskbar
+        for (shape, y) in [(SHAPE, 200.0), (one, 1015.0), (one, 1040.0)] {
+            assert_eq!([-480.0, 1300.0].map(|x| bounds(shape, Place::Custom { x, y }).x), [-480.0, 1300.0]);
+        }
     }
 
     #[test]
@@ -240,6 +246,11 @@ mod tests {
         let shape = Shape { lines: Some(11), font_size: 40.0, custom_width: Some(3000.0), ..SHAPE };
         let (bar, _) = screens.place_bar(&shape, Place::Custom { x: 3840.0, y: 100.0 });
         assert!(bar.x >= 3840.0 && bar.right() <= small.all.right() && bar.y >= 0.0 && bar.bottom() <= small.work.bottom(), "{bar:?}");
+        // On the left: it becomes narrower, and nothing of it is left outside
+        let small = screen(-1366.0, 0.0, 1366.0, 768.0, 1.0);
+        let screens = Screens(vec![screen(0.0, 0.0, 3840.0, 2160.0, 1.0), small]);
+        let (bar, _) = screens.place_bar(&shape, Place::Custom { x: -2000.0, y: 100.0 });
+        assert!(bar.x >= -1366.0 && bar.right() <= 0.0, "{bar:?}");
     }
 
     #[test]

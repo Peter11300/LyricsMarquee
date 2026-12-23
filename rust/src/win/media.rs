@@ -75,7 +75,8 @@ pub enum Wake {
 struct Ears {
     manager: Manager,
     players_changed: Option<i64>,
-    players: Vec<(Session, Option<i64>, Option<i64>)>,
+    /// Each with what takes the ears away again: for the song, playing or not, and the position with the length.
+    players: Vec<(Session, [Option<i64>; 3])>,
 }
 
 impl Ears {
@@ -89,7 +90,9 @@ impl Ears {
         let players = manager.GetSessions().into_iter().flatten().map(|player| {
             let song = { let tell = tell(Wake::Look); player.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| { tell(); Ok(()) })).ok() };
             let state = { let tell = tell(Wake::Look); player.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| { tell(); Ok(()) })).ok() };
-            (player, song, state)
+            // Some players tell this a moment after the others
+            let line = { let tell = tell(Wake::Look); player.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| { tell(); Ok(()) })).ok() };
+            (player, [song, state, line])
         }).collect();
         Self { manager: manager.clone(), players_changed, players }
     }
@@ -101,19 +104,26 @@ impl Drop for Ears {
         if let Some(token) = self.players_changed {
             let _ = self.manager.RemoveSessionsChanged(token);
         }
-        for (player, song, state) in &self.players {
+        for (player, [song, state, line]) in &self.players {
             if let Some(token) = song {
                 let _ = player.RemoveMediaPropertiesChanged(*token);
             }
             if let Some(token) = state {
                 let _ = player.RemovePlaybackInfoChanged(*token);
             }
+            if let Some(token) = line {
+                let _ = player.RemoveTimelinePropertiesChanged(*token);
+            }
         }
     }
 }
 
-/// Waits for the next reason to look. What comes shortly after belongs to it, except the shortcut, which is not to wait.
-fn next_wake(wakes: &Receiver<Wake>, longest: Duration) -> std::result::Result<Wake, RecvTimeoutError> {
+/// Waits for the next reason to look. What comes shortly after belongs to it, except the shortcut, which is not to wait;
+/// `is_missed` then remembers that players came or went.
+fn next_wake(wakes: &Receiver<Wake>, longest: Duration, is_missed: &mut bool) -> std::result::Result<Wake, RecvTimeoutError> {
+    if std::mem::take(is_missed) {
+        return Ok(Wake::Players);
+    }
     let mut wake = match wakes.recv_timeout(longest) {
         Err(RecvTimeoutError::Timeout) => return Ok(Wake::Look),
         Err(gone) => return Err(gone),
@@ -123,7 +133,10 @@ fn next_wake(wakes: &Receiver<Wake>, longest: Duration) -> std::result::Result<W
     let start = Instant::now();
     while let Ok(more) = wakes.recv_timeout(SETTLE.saturating_sub(start.elapsed())) {
         match more {
-            Wake::PlayPause => return Ok(Wake::PlayPause),
+            Wake::PlayPause => {
+                *is_missed = wake == Wake::Players;
+                return Ok(Wake::PlayPause);
+            }
             Wake::Players => wake = Wake::Players,
             Wake::Look => {}
         }
@@ -231,6 +244,7 @@ pub fn watch(wakes: &(Sender<Wake>, Receiver<Wake>), send: impl Fn(Event)) {
     let mut manager: Option<Manager> = None;
     let mut ears: Option<Ears> = None;
     let mut half_told = HalfTold::default();
+    let mut is_missed = false;
     let mut paused_by_us = None;
     let mut failures = 0;
     let mut was_fullscreen = false;
@@ -260,7 +274,7 @@ pub fn watch(wakes: &(Sender<Wake>, Receiver<Wake>), send: impl Fn(Event)) {
             send(Event::Track(track.flatten()));
         }
 
-        match next_wake(&wakes.1, if is_half_told { LOOK_AGAIN } else { LOOK_EVERY }) {
+        match next_wake(&wakes.1, if is_half_told { LOOK_AGAIN } else { LOOK_EVERY }, &mut is_missed) {
             Err(_) => return,
             Ok(Wake::Look) => {}
             Ok(Wake::Players) => ears = None,
@@ -304,14 +318,16 @@ mod tests {
     #[test]
     fn what_changes_together_is_looked_at_once_and_the_shortcut_does_not_wait() {
         let (tell, wakes) = channel();
+        let mut is_missed = false;
         [Wake::Look, Wake::Players, Wake::Look].into_iter().for_each(|w| tell.send(w).unwrap());
-        assert_eq!(next_wake(&wakes, LOOK_EVERY), Ok(Wake::Players));
-        assert_eq!(next_wake(&wakes, Duration::from_millis(20)), Ok(Wake::Look), "time is up");
-        [Wake::Look, Wake::PlayPause, Wake::Look].into_iter().for_each(|w| tell.send(w).unwrap());
-        assert_eq!(next_wake(&wakes, LOOK_EVERY), Ok(Wake::PlayPause));
-        assert_eq!(next_wake(&wakes, LOOK_EVERY), Ok(Wake::Look));
+        assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(Wake::Players));
+        assert_eq!(next_wake(&wakes, Duration::from_millis(20), &mut is_missed), Ok(Wake::Look), "time is up");
+        [Wake::Look, Wake::Players, Wake::PlayPause, Wake::Look].into_iter().for_each(|w| tell.send(w).unwrap());
+        assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(Wake::PlayPause));
+        assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(Wake::Players), "not forgotten");
+        assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(Wake::Look));
         drop(tell);
-        assert!(next_wake(&wakes, LOOK_EVERY).is_err());
+        assert!(next_wake(&wakes, LOOK_EVERY, &mut is_missed).is_err());
     }
 
     /// Not a check: when a song is noticed. Together with `cargo run --example fake_player`, see there.

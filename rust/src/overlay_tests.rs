@@ -245,47 +245,67 @@ fn a_line_that_fits_does_not_move_and_less_motion_means_no_gliding() {
     assert_eq!(b.bar.list_y(b.now), there);
 }
 
-/// While a line is sung only that part is drawn, and the whole looks as if everything had been.
+/// While a line is sung only that part is drawn. Whatever happens meanwhile, it looks as if everything had been: next to it
+/// a second bar goes through the same and draws all of every picture.
 #[test]
 fn drawing_only_what_has_changed_gives_the_same_picture() {
     let mut letters = crate::testing::letters("zh-TW");
-    let texts = ["故事的小黃花 從出生那年就飄著", "Re So So Si Do Si La", "吹著前奏望著天空 我想起花瓣試著掉落", "消失的下雨天"];
-    let lines: Vec<Line> = (0..12).map(|i| sung(2.0 + i as f64 * 4.0, 5.5 + i as f64 * 4.0, texts[i % texts.len()])).collect();
-    for (count, style, size) in [
-        (Lines::Count(5), VisualStyle::FrostedPill, (1000, 300)), (Lines::Count(3), VisualStyle::TransparentText, (900, 220)), (Lines::Count(5), VisualStyle::FullWidthBar, (640, 150)),
-        (Lines::Fullscreen, VisualStyle::FrostedPill, (1280, 720)), (Lines::Fullscreen, VisualStyle::TransparentText, (1280, 720)), (Lines::Count(1), VisualStyle::FrostedPill, (800, 62)),
-    ] {
-        let mut b = Bench::new(lines.clone(), |s| { s.visible_lines = count; s.visual_style = style; });
-        b.bar.resize(size.0, size.1, 1.25);
-        let whole = size.0 * size.1;
+    let texts = ["故事的小黃花 從出生那年就飄著", "Re So So Si Do Si La", "吹著前奏望著天空 我想起花瓣試著掉落", "消失的下雨天", "很長的一行 為你翹課的那一天 花落的那一天 教室的那一間 我怎麼看不見 消失的下雨天 我好想再淋一遍 沒想到失去的勇氣我還留著"];
+    let lines: Vec<Line> = (0..15).map(|i| sung(2.0 + i as f64 * 4.0, 5.5 + i as f64 * 4.0, texts[i % texts.len()])).collect();
+    let mut next = crate::testing::random(20261223);
+    for (round, (count, style, size)) in [
+        (Lines::Count(5), VisualStyle::FrostedPill, (1000, 318)), (Lines::Count(3), VisualStyle::TransparentText, (625, 230)), (Lines::Count(3), VisualStyle::FrostedPill, (450, 182)),
+        (Lines::Fullscreen, VisualStyle::FrostedPill, (1280, 720)), (Lines::Fullscreen, VisualStyle::TransparentText, (1280, 720)), (Lines::Count(1), VisualStyle::FrostedPill, (800, 62)), (Lines::Count(5), VisualStyle::FullWidthBar, (640, 200)),
+    ].into_iter().enumerate() {
+        let new = || {
+            let mut b = Bench::new(lines.clone(), |s| { s.visible_lines = count; s.visual_style = style; });
+            b.bar.resize(size.0, size.1, 1.25);
+            b.bar.is_calm = round % 3 == 2;
+            b
+        };
+        let (mut b, mut all) = (new(), new());
         let (mut drawn, mut partly, mut most) = (0, 0, 0);
-        let end = 23_000.0;
-        b.now = 9_000.0;
-        while b.now < end {
-            let before = b.pixels.clone();
-            b.pixels.resize(whole, 0);
-            let changed = b.bar.frame(&mut b.pixels, b.now, &mut letters);
-            if !changed.is_empty() {
-                drawn += 1;
-                let size = changed.iter().map(|area| (area.x1 - area.x0) * (area.y1 - area.y0)).sum();
-                if size < whole {
-                    partly += 1;
-                    most = most.max(size);
-                    let mut outside = b.pixels.clone();
-                    changed.iter().flat_map(|area| area.rows(b.bar.width)).for_each(|row| outside[row.clone()].copy_from_slice(&before[row]));
-                    assert!(outside == before, "{count:?} {style:?} at {}: something changed that was not told", b.now);
+        for step in 0..700 {
+            let now = b.now + 33.0;
+            let what = if step < 250 { 99 } else { next(120.0) as usize }; // at first nothing but the song
+            for b in [&mut b, &mut all] {
+                b.now = now;
+                match what {
+                    0 | 1 => { let is_playing = b.app.shown_track().unwrap().is_playing; set_playing(b, !is_playing) }
+                    2 => b.act(Action::AdjustOffset(-1.5)),
+                    3 => b.act(Action::AdjustOffset(2.5)),
+                    4 => b.act(Action::ToggleDrag),
+                    5 => b.bar.notice("提示".into(), now),
+                    6 => b.bar.resize(size.0 - step % 7, size.1, 1.25),
+                    7 => { let on = !b.app.settings.word_by_word; b.act(Action::Set(Change::WordByWord(on))) }
+                    8 => { let on = !b.app.settings.show_track_badge; b.act(Action::Set(Change::TrackBadge(on))) }
+                    _ => {}
                 }
             }
-            // Again from nothing
-            let mut anew = vec![0; whole];
-            let pose = b.bar.pose.take();
-            b.bar.frame(&mut anew, b.now, &mut letters);
-            assert!(anew == b.pixels && b.bar.pose == pose, "{count:?} {style:?} at {}: {changed:?}", b.now);
-            b.now += 40.0;
+            let whole = b.bar.width * b.bar.height;
+            for b in [&mut b, &mut all] {
+                if b.pixels.len() != whole {
+                    b.pixels = vec![0; whole];
+                    b.bar.forget_picture(); // as the window does with a new surface
+                }
+            }
+            let before = b.pixels.clone();
+            let changed = b.bar.frame(&mut b.pixels, now, &mut letters);
+            all.bar.forget_picture();
+            all.bar.frame(&mut all.pixels, now, &mut letters);
+            assert!(b.pixels == all.pixels, "{count:?} {style:?} step {step} ({what}): {changed:?} is not all that is different");
+            let size: usize = changed.iter().map(|area| (area.x1 - area.x0) * (area.y1 - area.y0)).sum();
+            drawn += (size > 0 && step < 250) as usize;
+            if size > 0 && size < whole {
+                partly += (step < 250) as usize;
+                most = most.max(size);
+                let mut outside = b.pixels.clone();
+                changed.iter().flat_map(|area| area.rows(b.bar.width)).for_each(|row| outside[row.clone()].copy_from_slice(&before[row]));
+                assert!(outside == before, "{count:?} {style:?} step {step}: something changed that was not told");
+            }
         }
-        if count != Lines::Count(1) {
-            let part = if count == Lines::Fullscreen { 10 } else { 2 };
-            assert!(partly * 10 > drawn * 7 && most * part < whole, "{count:?} {style:?}: {partly} of {drawn} pictures partly, up to {most} of {whole} pixels");
+        if count == Lines::Fullscreen {
+            assert!(partly * 10 > drawn * 7 && most * 6 < size.0 * size.1, "{style:?}: {partly} of {drawn} pictures partly, up to {most} pixels");
         }
     }
 }

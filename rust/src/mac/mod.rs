@@ -98,10 +98,13 @@ fn run_tasks() {
         let Some(program) = program.as_mut() else { return false };
         while let Some(task) = TASKS.with_borrow_mut(|tasks| tasks.pop_front()) {
             // One song that breaks this must not take the program away with it; what went wrong is in the log by now
-            let _ = catch_unwind(AssertUnwindSafe(|| {
+            let result = catch_unwind(AssertUnwindSafe(|| {
                 task(program);
                 program.settle();
             }));
+            if result.is_err() {
+                program.bar.start_over();
+            }
         }
         true
     });
@@ -115,7 +118,9 @@ fn quietly(task: impl FnOnce(&mut Program)) {
     PROGRAM.with(|program| {
         if let Ok(mut program) = program.try_borrow_mut() {
             if let Some(program) = program.as_mut() {
-                let _ = catch_unwind(AssertUnwindSafe(|| task(program)));
+                if catch_unwind(AssertUnwindSafe(|| task(program))).is_err() {
+                    program.bar.start_over();
+                }
             }
         }
     });
@@ -167,7 +172,6 @@ impl Program {
             // Chinese and Japanese share characters that look different
             self.letters = Letters::new(self.letters_for);
         }
-        self.bar.update(&self.app, &mut self.letters);
         if let Some(settings) = &mut self.settings {
             settings.update(&self.app, &mut self.letters);
         }
@@ -179,6 +183,8 @@ impl Program {
         if next != self.deadline.as_ref().map(|(at, _)| *at) {
             self.deadline = next.map(|at| (at, Timer::after((at - now_ms()).clamp(10.0, 1e9), tick)));
         }
+        // Last, as it has the most to do: if something breaks down here, everything else is up to date
+        self.bar.update(&self.app, &mut self.letters);
     }
 
     fn run(&mut self, effect: Effect) {

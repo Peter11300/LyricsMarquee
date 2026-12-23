@@ -84,10 +84,13 @@ fn with(task: impl FnOnce(&mut Program) + 'static) {
         let Some(program) = program.as_mut() else { return false };
         while let Some(task) = TASKS.with_borrow_mut(|tasks| tasks.pop_front()) {
             // One song that breaks this must not take the program away with it; what went wrong is in the log by now
-            let _ = catch_unwind(AssertUnwindSafe(|| {
+            let result = catch_unwind(AssertUnwindSafe(|| {
                 task(program);
                 program.settle();
             }));
+            if result.is_err() {
+                program.bar.start_over();
+            }
         }
         true
     });
@@ -101,7 +104,9 @@ fn quietly(task: impl FnOnce(&mut Program)) {
     PROGRAM.with(|program| {
         if let Ok(mut program) = program.try_borrow_mut() {
             if let Some(program) = program.as_mut() {
-                let _ = catch_unwind(AssertUnwindSafe(|| task(program)));
+                if catch_unwind(AssertUnwindSafe(|| task(program))).is_err() {
+                    program.bar.start_over();
+                }
             }
         }
     });
@@ -171,7 +176,6 @@ impl Program {
                 self.letters = letters;
             }
         }
-        self.bar.update(&self.app, &mut self.letters);
         if let Some(settings) = &mut self.settings {
             settings.update(&self.app, &mut self.letters);
         }
@@ -190,6 +194,8 @@ impl Program {
                 }
             }
         }
+        // Last, as it has the most to do: if something breaks down here, everything else is up to date
+        self.bar.update(&self.app, &mut self.letters);
     }
 
     fn run(&mut self, effect: Effect) {
@@ -278,7 +284,10 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
         }
         WM_HOTKEY => with(move |p| p.act(if w.0 as i32 == HOTKEY_PLAY { Action::PlayPause } else { Action::ToggleVisible })),
         WM_SHOW_SETTINGS => with(|p| p.act(Action::OpenSettings)),
-        WM_DISPLAYCHANGE => with(|p| p.tray.show()),
+        WM_DISPLAYCHANGE => with(|p| {
+            p.bar.forget_picture();
+            p.tray.show();
+        }),
         WM_SETTINGCHANGE => with(|p| {
             p.bar.set_calm(shell::wants_no_animations());
             p.tray.show();
@@ -409,8 +418,15 @@ mod tests {
         with_program(&dir.0, || {
             with(|_| panic!("on purpose"));
             quietly(|_| panic!("on purpose"));
+            // In the middle of showing the bar for the first time
+            super::bar::BREAK_DOWN.set(true);
             with(|p| p.act(Action::ToggleDrag));
             assert_eq!(read(|p| p.app.is_unlocked()), Some(true));
+            assert!(!read(|p| p.bar.is_seen()).unwrap(), "it broke down before it was there");
+            super::bar::BREAK_DOWN.set(false);
+            with(|_| {});
+            assert!(read(|p| p.bar.is_seen()).unwrap(), "the next picture brings it back");
+            with(|p| p.act(Action::ToggleDrag));
         });
     }
 

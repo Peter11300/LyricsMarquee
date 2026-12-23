@@ -174,6 +174,12 @@ impl Bar {
         self.content.is_calm = is_calm;
     }
 
+    /// Something went wrong while it was drawn, perhaps before it was on the screen.
+    pub fn start_over(&mut self) {
+        self.content.start_over();
+        self.is_visible &= self.window.isVisible();
+    }
+
     pub fn notice(&mut self, text: String) {
         self.content.notice(text, now_ms());
     }

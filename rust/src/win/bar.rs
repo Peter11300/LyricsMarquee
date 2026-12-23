@@ -83,7 +83,19 @@ fn extended_style(is_clickable: bool) -> WINDOW_EX_STYLE {
     if is_clickable { always } else { always | WS_EX_TRANSPARENT }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// For a test: the next picture goes wrong.
+    pub static BREAK_DOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Bar {
+    #[cfg(test)]
+    pub fn is_seen(&self) -> bool {
+        // SAFETY: plain call for our own window
+        self.is_visible && unsafe { IsWindowVisible(self.window) }.as_bool()
+    }
+
     pub fn new() -> Result<Self> {
         super::register_class(CLASS, handle, CS_DBLCLKS)?;
         // SAFETY: the class was registered above
@@ -107,6 +119,18 @@ impl Bar {
         self.content.is_calm = is_calm;
     }
 
+    /// Windows may have lost it: the next one is sent as a whole.
+    pub fn forget_picture(&mut self) {
+        self.content.forget_picture();
+    }
+
+    /// Something went wrong while it was drawn, perhaps before it was on the screen.
+    pub fn start_over(&mut self) {
+        self.content.start_over();
+        // SAFETY: plain call for our own window
+        self.is_visible &= unsafe { IsWindowVisible(self.window) }.as_bool();
+    }
+
     pub fn notice(&mut self, text: String) {
         self.content.notice(text, now_ms());
     }
@@ -118,6 +142,7 @@ impl Bar {
             self.rect = rect;
             // SAFETY: plain call for our own window
             let _ = unsafe { SetWindowPos(self.window, Some(HWND_TOPMOST), rect.x as i32, rect.y as i32, rect.width as i32, rect.height as i32, SWP_NOACTIVATE) };
+            self.forget_picture();
         }
         self.content.resize(rect.width as usize, rect.height as usize, scale);
     }
@@ -156,6 +181,8 @@ impl Bar {
         if !self.is_visible {
             return;
         }
+        #[cfg(test)]
+        assert!(!BREAK_DOWN.get(), "on purpose");
         let (width, height) = (self.rect.width as usize, self.rect.height as usize);
         let is_new = self.surface.as_ref().is_none_or(|s| (s.width, s.height) != (width, height));
         if is_new {

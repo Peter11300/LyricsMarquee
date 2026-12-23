@@ -4,7 +4,7 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 
 ## [Unreleased]
 ### Changed
-- **Far less CPU while a line is sung**: only that line is drawn again, not the whole picture. Measured on one Windows computer: 6% of one core instead of 16% with whole-screen lyrics (2560 x 1440), 2% instead of 4% with five lines.
+- **Far less CPU while a line is sung**: only that line is drawn again, not the whole picture. Measured on one Windows computer: 2% of one core instead of 13% with whole-screen lyrics (2560 x 1440), 0.8% instead of 3.3% with five lines.
 - Windows: a new song is noticed after about 0.2 seconds instead of 0.5.
 - The Electron version (up to 2.0.0) is gone from the source code; it stays in the tag `electron-final` and in the old releases.
 
@@ -19,6 +19,7 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 - "Look up again" says when nothing was found; switching between Traditional and Simplified no longer looks up podcasts; MV sync switched on in the moment a player leaves out the length starts all the same.
 - Line breaks and readings above Kanji in word-by-word files were shown as letters.
 - A settings folder that is not there at the start (on a network drive) is no longer replaced by the defaults when it comes back.
+- With "reduce motion" switched on, the bars beside the title did not turn pale in a pause.
 - Windows: a word over many lines emptied its line; a click on a side handle fixed the width of the bar; the settings window says when another program uses the Play / Pause shortcut.
 - macOS: the button for the Homebrew command says that it was copied.
 

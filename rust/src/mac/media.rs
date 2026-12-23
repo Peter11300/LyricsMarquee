@@ -24,8 +24,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const LOOK_EVERY: Duration = Duration::from_secs(1);
-/// Pressing play / pause a second time soon after brings back what the first press paused, even when another player is
-/// still running and has taken its place on the lyrics bar.
 const RETRY: Duration = Duration::from_secs(3);
 /// media-control that ran this long did not stumble over how it was called.
 const RAN_WELL: Duration = Duration::from_secs(10);

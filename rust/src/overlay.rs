@@ -370,6 +370,7 @@ struct Pose {
     sung: i32,
     turn: i32,
     notice: i32,
+    is_playing: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -431,6 +432,12 @@ impl Overlay {
 
     /// The next frame draws into an empty picture.
     pub fn forget_picture(&mut self) {
+        self.pose = None;
+    }
+
+    /// Something went wrong in the middle of a picture: the next one is made from the beginning.
+    pub fn start_over(&mut self) {
+        self.is_stale = true;
         self.pose = None;
     }
 
@@ -504,7 +511,7 @@ impl Overlay {
             self.pose = None;
         }
         let mode = self.view.mode();
-        let mut pose = Pose { eq: self.eq_heights(now), ..Pose::default() };
+        let mut pose = Pose { eq: self.eq_heights(now), is_playing: self.view.is_playing(), ..Pose::default() };
         match mode {
             Mode::Compact => self.pose_compact(&mut pose, &theme, dt, now, shaper),
             Mode::Ticker => self.pose_ticker(&mut pose, &theme, dt, shaper),
@@ -542,11 +549,11 @@ impl Overlay {
     /// The bars of the badge and the words of the current line, when nothing else is different. `None`: more is.
     fn draw_changes(&self, canvas: &mut Canvas, theme: &Theme, last: &Pose, pose: &Pose, now: f64) -> Option<Vec<Area>> {
         let is_covered = self.view.is_unlocked || pose.notice != 0; // by something that is drawn on top
-        if is_covered || *last != (Pose { eq: last.eq, sung: last.sung, ..pose.clone() }) {
+        if is_covered || *last != (Pose { eq: last.eq, is_playing: last.is_playing, sung: last.sung, ..pose.clone() }) {
             return None;
         }
         let words = if last.sung == pose.sung { None } else { Some(self.unsung.as_ref()?) };
-        let bars = self.eq_area().filter(|_| last.eq != pose.eq);
+        let bars = self.eq_area().filter(|_| (last.eq, last.is_playing) != (pose.eq, pose.is_playing)); // they are paler in a pause
         if let Some(area) = bars {
             area.rows(self.width).for_each(|row| canvas.pixels[row.clone()].copy_from_slice(&self.base[row]));
             self.draw_eq(canvas, theme, pose);
@@ -1123,8 +1130,10 @@ impl Overlay {
     fn sung_area(&self, now: f64) -> Option<Area> {
         let (_, sprite, x, y, look) = self.sung_line(now)?;
         let r = scaled_area(&sprite.text.letters, x, y, look.scale, sprite.middle());
-        // Letters in their normal size may stand between two pixels
-        Some(Area::around(Rect { x: r.x - 1.0, y: r.y - 1.0, width: r.width + 2.0, height: r.height + 2.0 }, self.width, self.height))
+        // Letters in their normal size may stand between two pixels. Nothing is drawn beyond the stage, where the badge is
+        let (left, top) = ((r.x - 1.0).max(self.stage.x), (r.y - 1.0).max(self.stage.y));
+        let (right, bottom) = ((r.right() + 1.0).min(self.stage.right()), (r.bottom() + 1.0).min(self.stage.bottom()));
+        Some(Area::around(Rect { x: left, y: top, width: (right - left).max(0.0), height: (bottom - top).max(0.0) }, self.width, self.height))
     }
 
     /// The words that were sung again on top, in the full colour, the current one up to where the singer is.
