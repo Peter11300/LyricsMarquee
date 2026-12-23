@@ -250,7 +250,7 @@ fn a_line_that_fits_does_not_move_and_less_motion_means_no_gliding() {
 #[test]
 fn drawing_only_what_has_changed_gives_the_same_picture() {
     let mut letters = crate::testing::letters("zh-TW");
-    let texts = ["故事的小黃花 從出生那年就飄著", "Re So So Si Do Si La", "吹著前奏望著天空 我想起花瓣試著掉落", "消失的下雨天", "很長的一行 為你翹課的那一天 花落的那一天 教室的那一間 我怎麼看不見 消失的下雨天 我好想再淋一遍 沒想到失去的勇氣我還留著"];
+    let texts = ["故事的小黃花 從出生那年就飄著", "很長的一行 為你翹課的那一天 花落的那一天 教室的那一間 我怎麼看不見 消失的下雨天 我好想再淋一遍 沒想到失去的勇氣我還留著", "Re So So Si Do Si La", "吹著前奏望著天空 我想起花瓣試著掉落", "消失的下雨天"];
     let lines: Vec<Line> = (0..15).map(|i| sung(2.0 + i as f64 * 4.0, 5.5 + i as f64 * 4.0, texts[i % texts.len()])).collect();
     let mut next = crate::testing::random(20261223);
     for (round, (count, style, size)) in [
@@ -260,11 +260,11 @@ fn drawing_only_what_has_changed_gives_the_same_picture() {
         let new = || {
             let mut b = Bench::new(lines.clone(), |s| { s.visible_lines = count; s.visual_style = style; });
             b.bar.resize(size.0, size.1, 1.25);
-            b.bar.is_calm = round % 3 == 2;
+            b.bar.is_calm = round == 4;
             b
         };
         let (mut b, mut all) = (new(), new());
-        let (mut drawn, mut partly, mut most) = (0, 0, 0);
+        let (mut drawn, mut partly, mut most, mut tall) = (0, 0, 0, 0);
         for step in 0..700 {
             let now = b.now + 33.0;
             let what = if step < 250 { 99 } else { next(120.0) as usize }; // at first nothing but the song
@@ -289,6 +289,11 @@ fn drawing_only_what_has_changed_gives_the_same_picture() {
                     b.bar.forget_picture(); // as the window does with a new surface
                 }
             }
+            // A line that breaks into so many that its letters reach the bars of the badge, where they are cut off
+            tall += b.bar.sung_line(now).zip(b.bar.eq_area()).is_some_and(|((_, sprite, x, y, look), bars)| {
+                let letters = Area::around(scaled_area(&sprite.text.letters, x, y, look.scale, sprite.middle()), whole, whole);
+                step < 250 && letters.x0 <= bars.x0 && letters.x1 >= bars.x1 && letters.y0 <= bars.y0 && letters.y1 >= bars.y1
+            }) as usize;
             let before = b.pixels.clone();
             let changed = b.bar.frame(&mut b.pixels, now, &mut letters);
             all.bar.forget_picture();
@@ -304,10 +309,66 @@ fn drawing_only_what_has_changed_gives_the_same_picture() {
                 assert!(outside == before, "{count:?} {style:?} step {step}: something changed that was not told");
             }
         }
+        assert!(size != (450, 182) || tall > 20, "only {tall} pictures with a line that is too tall");
         if count == Lines::Fullscreen {
             assert!(partly * 10 > drawn * 7 && most * 6 < size.0 * size.1, "{style:?}: {partly} of {drawn} pictures partly, up to {most} pixels");
         }
     }
+}
+
+#[test]
+fn the_bars_turn_pale_in_a_pause_also_when_they_do_not_move() {
+    for is_calm in [false, true] {
+        let mut b = Bench::new(vec![line(1.0, "一二三"), line(50.0, "四")], |s| s.visible_lines = Lines::Count(5));
+        b.bar.is_calm = is_calm;
+        b.run(3.0);
+        let bars = b.bar.eq_area().unwrap();
+        let strongest = |b: &Bench| bars.rows(b.bar.width).flat_map(|row| &b.pixels[row]).map(|p| p >> 8 & 255).max().unwrap();
+        let playing = strongest(&b);
+        set_playing(&mut b, false);
+        b.run(3.2);
+        let paused = strongest(&b);
+        assert!(paused < playing * 3 / 4, "calm {is_calm}: {playing} -> {paused}");
+        set_playing(&mut b, true);
+        b.run(4.5); // in a pause it only looks every half second
+        assert!(paused < strongest(&b) * 3 / 4, "calm {is_calm}: it goes on");
+    }
+}
+
+/// Whichever piece of text it is that goes wrong.
+#[test]
+fn a_picture_that_broke_down_is_made_again_from_the_beginning() {
+    struct Fragile(usize);
+    impl Shaper for Fragile {
+        fn size(&mut self, text: &str, font: &Font, fit: Fit) -> (f64, f64) {
+            Squares.size(text, font, fit)
+        }
+        fn shape(&mut self, text: &str, font: &Font, fit: Fit, parts: &[usize]) -> Shaped {
+            self.0 = self.0.wrapping_sub(1);
+            assert!(self.0 != 0, "on purpose");
+            Squares.shape(text, font, fit, parts)
+        }
+    }
+    let new = || {
+        let mut b = Bench::new((0..9).map(|i| sung(i as f64 * 4.0, i as f64 * 4.0 + 3.0, "一二三四")).collect(), |s| s.visible_lines = Lines::Count(5));
+        b.now = 9000.0;
+        b.pixels = vec![0; b.bar.width * b.bar.height];
+        b
+    };
+    let mut whole = new();
+    whole.frame_with(&mut Squares);
+    let mut broken = 0;
+    for at in 1..30 {
+        let mut b = new();
+        let mut fragile = Fragile(at);
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| b.frame_with(&mut fragile))).is_err() {
+            broken += 1;
+            b.bar.start_over();
+            b.frame_with(&mut Squares);
+        }
+        assert!(b.pixels == whole.pixels, "text number {at}");
+    }
+    assert!((5..29).contains(&broken), "{broken}");
 }
 
 #[test]

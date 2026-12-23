@@ -96,6 +96,14 @@ mod tests {
         b.players[0].plays.set(true); // in the player itself
         b.press();
         assert_eq!(b.plays(), [false, true]);
+
+        // Brought back by the second press, then paused by the user: that is not ours to undo
+        let mut b = Bench::new([true, true]);
+        b.press();
+        b.press();
+        b.players[0].plays.set(false);
+        b.press();
+        assert_eq!(b.plays(), [false, false]);
     }
 
     #[test]

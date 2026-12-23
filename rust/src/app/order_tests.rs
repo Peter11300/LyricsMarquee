@@ -452,6 +452,14 @@ fn a_player_that_cannot_be_controlled_is_told_about_even_when_the_bar_is_out_of_
     assert!(b.app.shown, "no lyrics");
     b.wait(3000.0);
     assert!(!b.app.shown);
+    // Pressed again before that: as long as after the first time
+    press(&mut b);
+    b.wait(1500.0);
+    press(&mut b);
+    b.wait(1500.0);
+    assert!(b.app.shown);
+    b.wait(1500.0);
+    assert!(!b.app.shown);
     // A lookup that starts meanwhile does not keep it there
     press(&mut b);
     b.play(Some(video("歌手 - B", "B", Some(200.0))));
