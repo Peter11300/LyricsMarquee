@@ -254,7 +254,7 @@ impl MvSync {
         Ok(segments)
     }
 
-    fn metadata(&self, id: &str, cancel: &Cancel) -> Result<Value, Error> {
+    pub(super) fn metadata(&self, id: &str, cancel: &Cancel) -> Result<Value, Error> {
         let url = format!("https://www.youtube.com/watch?v={id}");
         let args = ["--skip-download", "--dump-single-json", "--no-warnings", &url];
         for run in self.yt_dlp_runs(&args, Duration::from_secs(20)) {
@@ -272,9 +272,8 @@ impl MvSync {
     }
 
     /// Subtitles somebody wrote for the video (not the automatic ones).
-    pub(super) fn manual_captions(&self, id: &str, cancel: &Cancel) -> Result<Option<Captions>, Error> {
-        let info = self.metadata(id, cancel)?;
-        let Some(url) = json3_address(&info) else { return Ok(None) };
+    pub(super) fn manual_captions(&self, info: &Value, cancel: &Cancel) -> Result<Option<Captions>, Error> {
+        let Some(url) = json3_address(info) else { return Ok(None) };
         let captions = self.fetch_ok(Request::get(url), cancel, "Captions")?.json()?;
         let lines = caption_lines(&captions)?;
         Ok((lines.len() >= 3).then_some(Captions { lines }))

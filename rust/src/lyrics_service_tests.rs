@@ -139,6 +139,66 @@ fn a_dead_lrclib_is_given_up_after_two_failures() {
     assert_eq!(http.count(""), 2);
 }
 
+/// Finds like LRCLIB does: every word of the question is a word of the record, in any order. 華語 has no spaces, so a whole name is one word.
+fn database(records: &'static [(&'static str, &'static str, f64)]) -> Arc<FakeHttp> {
+    let words = |text: &str| text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+    FakeHttp::new(move |url| {
+        let Some((_, question)) = url.split_once("/search?q=") else { return answer(404, "") };
+        let question = words(&percent_encoding::percent_decode_str(&question.replace('+', " ")).decode_utf8_lossy());
+        let fits = |(artist, title, _): &&(&str, &str, f64)| question.iter().all(|w| words(&format!("{artist} {title}")).contains(w));
+        let found: Vec<Value> = records.iter().filter(fits).map(|(artist, title, duration)| json!({ "trackName": title, "artistName": artist, "duration": duration, "syncedLyrics": LRC })).collect();
+        answer(200, Value::from(found).to_string())
+    })
+}
+
+#[test]
+fn a_title_with_more_than_the_name_of_the_song_still_finds_it() {
+    let http = database(&[
+        ("曾沛慈", "多年後", 262.0), ("魚丁糸", "Sorry 青春", 259.0), ("吴青峰", "起风了", 312.0), ("Jody Chiang", "無情人請你離開", 290.0),
+        ("TroutFresh", "保持帥哥", 180.0), ("五月天", "最好的", 200.0), ("別人", "跳上月球", 100.0), ("Eve", "多年", 262.0),
+    ]);
+    let found = |title: &str, channel: &str, duration: f64| {
+        service(&http, None).fetch(&parsed(title, channel, duration), false, false, &Cancel::new()).unwrap().map(|l| l.track_name)
+    };
+    assert_eq!(found("曾沛慈 Pets Tseng - 多年後 Years Later (官方版MV) - 緯來戲劇台韓劇「沒關係，是愛情啊」片頭曲", "福茂唱片", 264.0).as_deref(), Some("多年後"));
+    assert_eq!(found("魚丁糸 oaeen【Sorry 青春 Sorry for Youth】 Official Music Video", "sodagreen_aka_oaeen", 259.0).as_deref(), Some("Sorry 青春"));
+    assert_eq!(found("吳青峰 - 起風了【高音質動態歌詞 Lyrics】♪ 以愛之名 你還願意嗎", "夢夢", 314.0).as_deref(), Some("起风了"));
+    assert_eq!(found("江蕙 Jody Chiang - 無情人 請你離開 (official官方完整版MV)", "Timeless Music", 291.0).as_deref(), Some("無情人請你離開"));
+    assert_eq!(found("SｍashRegz - Trout Fresh/呂士軒 - 保持帥哥 (Official Music Video)", "SmashRegz", 180.0).as_deref(), Some("保持帥哥"));
+    // Only a part of the name, or somebody else's song of that name
+    assert_eq!(found("康姆士COM'Z - 跳上月球 Jump to the Moon (Official Video)", "康姆士樂團", 284.0), None);
+    assert_eq!(found("曾沛慈 - 多年 以後的我們", "福茂唱片", 264.0), None);
+}
+
+#[test]
+fn short_names_leave_room_for_the_other_questions() {
+    let asks = |title: &str, channel: &str, question: &str| {
+        let http = database(&[]);
+        assert_eq!(service(&http, None).fetch(&parsed(title, channel, 200.0), false, false, &Cancel::new()), Ok(None));
+        let calls = http.calls.lock().unwrap();
+        let asked: Vec<String> = calls.iter().map(|url| percent_encoding::percent_decode_str(&url.replace('+', " ")).decode_utf8_lossy().into_owned()).collect();
+        assert!(asked.iter().any(|url| url.ends_with(&format!("search?q={question}"))), "{question} in {asked:#?}");
+    };
+    asks("米津玄師 Kenshi Yonezu - 夢 花火 Dream Fireworks", "米津玄師", "Kenshi Yonezu Dream Fireworks");
+    asks("周華健 Emil Chau - 朋友 今晚 別走 Friends", "滾石唱片", "Emil Chau Friends");
+    asks("江蕙 Jody Chiang - 無情人 請你離開", "Timeless Music", "無情人 請你離開");
+    asks("Eve - 君と時々 雨のち晴れ", "Eve", "君と時々");
+}
+
+#[test]
+fn the_same_words_are_asked_once() {
+    let http = database(&[]);
+    let track = parsed("陳粒 - 果實", "Music in the Air", 262.0);
+    assert!(track.alternates.contains(&reading("果實", "陳粒")), "read both ways");
+    assert_eq!(service(&http, None).fetch(&track, false, false, &Cancel::new()), Ok(None));
+    let asked: Vec<Vec<char>> = http.calls.lock().unwrap().iter().filter_map(|url| url.split_once("search?q=")).map(|(_, q)| {
+        let mut letters: Vec<char> = percent_encoding::percent_decode_str(q).decode_utf8_lossy().chars().filter(|c| c.is_alphanumeric()).collect();
+        letters.sort();
+        letters
+    }).collect();
+    assert_eq!(asked.len(), asked.iter().collect::<HashSet<_>>().len(), "{asked:?}");
+}
+
 #[test]
 fn a_song_nobody_has_is_given_up_politely() {
     static OPEN: AtomicUsize = AtomicUsize::new(0);

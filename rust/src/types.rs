@@ -68,6 +68,8 @@ pub struct Lyrics {
     pub reading: Option<Reading>,
     /// These are the captions of the video itself, so they are already on its timeline.
     pub from_youtube_cc: bool,
+    /// These were written in the description of the video, so there are no times.
+    pub from_description: bool,
     /// Replaced by word-by-word lyrics (which may still have single lines without words).
     pub has_word_timing: bool,
     pub word_credit: Option<Credit>,

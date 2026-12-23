@@ -21,11 +21,13 @@ const MAX_LRCLIB_FAILURES: u32 = 2; // then it is treated as down for this song
 const LRCLIB_AT_ONCE: usize = 4; // for the last resort, when the song is probably nowhere
 const MAX_LRCLIB_SEARCHES: usize = 12;
 const QUICK_PAIRS: usize = 2; // readings of the title asked for one after the other; the rest goes out LRCLIB_AT_ONCE
+const MAX_SHORT_SEARCHES: usize = 4; // the other readings need their turn
+const COMMON_NAME: usize = 3; // letters
 const CONFIDENT_SCORE: f64 = 95.0;
 const GOOD_SCORE: f64 = 70.0;
 const MIN_SCORE: f64 = 30.0;
 /// Far more than any song has. Anybody can send lyrics to LRCLIB.
-const MAX_LINES: usize = 2000;
+pub(crate) const MAX_LINES: usize = 2000;
 const MAX_LINE_CHARS: usize = 500;
 
 macro_rules! regex {
@@ -433,12 +435,43 @@ fn ask_all(lrclib: &Lrclib, texts: &[String], cancel: &Cancel) -> Vec<Result<Opt
     })
 }
 
+/// LRCLIB looks for records with all the words, so their order and the signs between them make no other question.
+fn words_of(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let mut words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    words.sort_unstable();
+    words.join(" ")
+}
+
 /// One search per reading of the title, in both scripts (LRCLIB does not match 簡體 with 繁體).
 fn search_texts(pairs: &[Reading], seen: &mut HashSet<String>) -> Vec<String> {
     pairs.iter().filter(|p| !p.title.is_empty()).flat_map(|p| {
         let text = js_trim(&format!("{} {}", p.artist, p.title)).to_string();
         [to_simplified(&text), to_traditional_chars(&text)].into_iter().fold(vec![text], |mut all, t| { all.push(t); all })
-    }).filter(|q| !q.is_empty() && seen.insert(q.clone())).collect()
+    }).filter(|q| !q.is_empty() && seen.insert(words_of(q))).collect()
+}
+
+/// "多年後 Years Later - 緯來戲劇台": a record has only one of the names, and LRCLIB does not find it when asked for more
+/// words than it has. So the Chinese or Japanese name alone, as far as the first space ("起風了 以愛之名"), and without
+/// spaces ("無情人 請你離開"). What comes back is judged against the whole title.
+fn short_titles(title: &str) -> Vec<String> {
+    let name = regex!(r"[\x{3005}\x{3400}-\x{9fff}\x{3040}-\x{30ff}]+(?:\s+[\x{3005}\x{3400}-\x{9fff}\x{3040}-\x{30ff}]+)*");
+    let parts = regex!(r"\s+[-–—]\s+").split(title).filter_map(|part| name.find(part));
+    let names = parts.flat_map(|found| {
+        let words: Vec<&str> = found.as_str().split_whitespace().collect();
+        [words[0].to_string(), words.concat()]
+    });
+    names.filter(|n| js_len(n) >= 2 && n != title).collect()
+}
+
+/// The questions for the short names. Many songs are called "朋友" and LRCLIB answers with twenty, so those need the
+/// singer; the record of a longer name may write the singer in another way.
+fn short_pairs(pairs: &[Reading]) -> Vec<Reading> {
+    let ask = |singer: &str, title: String| {
+        let is_common = js_len(&title) <= COMMON_NAME;
+        Reading { artist: artist_variants(singer).into_iter().next().filter(|_| is_common).unwrap_or_default(), title }
+    };
+    pairs.iter().flat_map(|p| short_titles(&p.title).into_iter().map(move |title| ask(&p.artist, title))).collect()
 }
 
 fn distinct(pairs: Vec<Reading>) -> Vec<Reading> {
@@ -536,9 +569,12 @@ impl Lookup<'_> {
             return Ok(self.best.take());
         }
 
+        let mut texts = search_texts(&short_pairs(&pairs), &mut seen);
+        texts.truncate(MAX_SHORT_SEARCHES);
         let mut others = pairs[pairs.len().min(QUICK_PAIRS)..].to_vec();
         others.extend([&self.query.title, &self.query.search_text].map(|title| Reading { artist: String::new(), title: title.clone() }));
-        self.search(&search_texts(&others, &mut seen), GOOD_SCORE, LRCLIB_AT_ONCE)?;
+        texts.extend(search_texts(&others, &mut seen));
+        self.search(&texts, GOOD_SCORE, LRCLIB_AT_ONCE)?;
         Ok(if self.best_score >= MIN_SCORE { self.best.take() } else { None })
     }
 

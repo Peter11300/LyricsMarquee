@@ -561,7 +561,10 @@ impl App {
                 }
             }
             Change::HidePaused(_) | Change::HideFullscreen(_) => self.update_visibility(),
-            Change::AutoMvSync(true) => self.sync_again(false),
+            Change::AutoMvSync(true) => {
+                self.sync_again(false);
+                self.ask_video_again();
+            }
             Change::AutoMvSync(false) => self.cancel_sync(),
             Change::AutoUpdates(_) => self.schedule_update_checks(),
             Change::Language(_) | Change::Opacity(_) | Change::Look(..) | Change::Speed(_) | Change::NextLine(_) => {}
@@ -941,8 +944,12 @@ impl App {
         }
         let run = self.new_run(bypass_cache);
         let (id, cancel) = (run.id, run.cancel.clone());
+        let mut track = track.clone();
+        if let Some(found) = base.reading.as_ref().filter(|_| MvSync::is_without_singer(&track)) {
+            track = Track { artist: found.artist.clone(), title: found.title.clone(), ..track };
+        }
         self.words = Some((run, track.clone()));
-        self.begin(Job::Words { id, cancel, track: track.clone(), base: (!is_plain).then_some(base), convert: self.settings.convert_traditional, bypass_cache });
+        self.begin(Job::Words { id, cancel, track, base: (!is_plain).then_some(base), convert: self.settings.convert_traditional, bypass_cache });
     }
 
     fn upgrade_shown_to_words(&mut self) {
@@ -1006,6 +1013,18 @@ impl App {
         }
     }
 
+    /// The subtitles and the description of the video can be read only now. A lookup that is still going on may have
+    /// tried it already.
+    fn ask_video_again(&mut self) {
+        let is_missing = matches!(self.status, LyricsStatus::NotFound | LyricsStatus::Searching);
+        if !is_missing || !self.settings.auto_mv_sync || !self.settings.is_visible || self.manual.is_some() {
+            return;
+        }
+        if let Some(track) = self.current.clone() {
+            self.load_lyrics(&track, false);
+        }
+    }
+
     fn on_sync(&mut self, id: u64, result: Result<Option<SyncMap>, Error>) {
         if self.sync.take_if(|run| run.id == id).is_none() {
             return;
@@ -1046,6 +1065,7 @@ impl App {
             Ok(()) => {
                 self.engine_ready = Some(true);
                 self.sync_again(true);
+                self.ask_video_again();
             }
             Err(message) => self.engine_error = if message.is_empty() { self.t("dlgNetworkErrDetail") } else { message },
         }

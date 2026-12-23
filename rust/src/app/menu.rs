@@ -84,6 +84,7 @@ impl App {
             LyricsStatus::Idle => None,
             LyricsStatus::Searching => Some("statusSearching"),
             LyricsStatus::Synced => Some("statusSynced"),
+            LyricsStatus::Plain if self.lyrics.as_ref().is_some_and(|l| l.from_description) => Some("statusDescription"),
             LyricsStatus::Plain => Some("statusPlain"),
             LyricsStatus::Instrumental => Some("statusInstrumental"),
             LyricsStatus::NotFound => Some("statusNotFound"),

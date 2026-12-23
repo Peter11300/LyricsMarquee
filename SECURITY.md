@@ -16,6 +16,6 @@ If you discover a security issue in LyricsMarquee, please open a private securit
   - `raw.githubusercontent.com` (word-by-word lyrics from the AMLL TTML database; its song list is downloaded and searched on your computer, then only the matching file is fetched)
   - `unison.betterlyrics.org` (word-by-word lyrics when the sources above have none; the song title and artist are sent)
   - `sponsor.ajay.app` (fetching public MV `music_offtopic` timestamps)
-  - `youtube.com` / `music.youtube.com` (identifying MV video IDs & optional audio alignment)
+  - `youtube.com` / `music.youtube.com` (identifying MV video IDs, reading the subtitles and the description of the video when no lyrics were found, & optional audio alignment)
   - `api.github.com` / `github.com` (checking for app updates, downloading updates and yt-dlp)
 - All releases are built transparently from source via GitHub Actions.

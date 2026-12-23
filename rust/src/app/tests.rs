@@ -1,6 +1,6 @@
 use super::menu::{Item, Mark};
 use super::*;
-use crate::types::{Line, Word};
+use crate::types::{Line, Reading, Word};
 
 fn track(title: &str, duration: Option<f64>) -> Track {
     Track {
@@ -389,6 +389,55 @@ fn captions_of_the_video_are_neither_matched_nor_replaced() {
     b.play(song("A"));
     b.answer(|t| Ok(Some(Lyrics { from_youtube_cc: true, ..lyrics_for(t) })));
     assert_eq!((b.app.status, b.words.len(), b.syncs.len()), (LyricsStatus::Synced, 0, 0));
+}
+
+#[test]
+fn lyrics_from_the_description_say_so_and_are_replaced_by_timed_ones() {
+    let mut b = Bench::new();
+    b.play(song("A"));
+    b.answer(|_| Ok(Some(Lyrics { plain_lines: vec!["甲".into()], from_description: true, ..Lyrics::default() })));
+    assert_eq!((b.app.status, b.words.len()), (LyricsStatus::Plain, 1), "words bring the times that are missing");
+    let label = |b: &Bench| b.app.menu().iter().any(|item| matches!(item, Item::Label(text) if text.contains(&b.app.t("statusDescription"))));
+    assert!(label(&b));
+    b.play(song("B"));
+    b.answer(|_| Ok(Some(Lyrics { plain_lines: vec!["甲".into()], ..Lyrics::default() })));
+    assert!(b.app.status == LyricsStatus::Plain && !label(&b));
+}
+
+#[test]
+fn a_song_without_lyrics_is_looked_up_again_when_the_programs_arrive() {
+    let mut b = Bench::new();
+    b.play(song("A"));
+    b.answer(|_| Ok(None));
+    b.act(Action::InstallEngine);
+    b.handle(Event::EngineInstalled(Ok(())));
+    assert_eq!(b.app.status, LyricsStatus::Searching);
+    // The lookup that is going on may have asked the video already
+    let going_on = b.lookups.len();
+    b.handle(Event::EngineInstalled(Ok(())));
+    assert_eq!(b.lookups.len(), going_on + 1);
+    b.answer(|_| Ok(None));
+    b.answer(|_| Ok(None));
+
+    b.act(Action::Set(Change::AutoMvSync(false)));
+    b.handle(Event::EngineInstalled(Ok(())));
+    assert_eq!(b.app.status, LyricsStatus::NotFound, "the video is not asked");
+    b.act(Action::Set(Change::AutoMvSync(true)));
+    assert_eq!(b.app.status, LyricsStatus::Searching, "now it is");
+    b.answer(|_| Ok(None));
+    b.act(Action::ToggleVisible);
+    let before = b.lookups.len();
+    b.handle(Event::EngineInstalled(Ok(())));
+    assert_eq!(b.lookups.len(), before, "nothing is looked up while the bar is hidden");
+}
+
+#[test]
+fn words_are_looked_up_for_the_singer_that_was_found() {
+    let mut b = Bench::new();
+    let record = Track { raw_artist: "Release - Topic".into(), artist: "Release".into(), ..track("A", Some(200.0)) };
+    b.play(Some(record));
+    b.answer(|_| Ok(Some(Lyrics { plain_lines: vec!["甲".into()], reading: Some(Reading { artist: "陳粒".into(), title: "A".into() }), ..Lyrics::default() })));
+    assert_eq!(b.app.words.as_ref().map(|(_, track)| track.artist.as_str()), Some("陳粒"));
 }
 
 #[test]

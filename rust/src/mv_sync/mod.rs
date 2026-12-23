@@ -3,6 +3,7 @@
 
 mod audio;
 mod decode;
+mod description;
 mod engine;
 mod programs;
 mod text;
@@ -15,7 +16,7 @@ pub use programs::{Programs, Run, RunError, SystemPrograms};
 pub use text::compute_title_overlap;
 
 use crate::http::Http;
-use crate::types::{Cancel, Error, Line, Lyrics, Region, SyncMap, Track};
+use crate::types::{Cancel, Error, Line, Lyrics, Reading, Region, SyncMap, Track};
 use crate::util::{js_len, js_round, round_to, sha1_hex};
 use regex::Regex;
 use serde_json::Value;
@@ -23,6 +24,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
+use description::{is_chinese, lyrics_in, names_in};
 use text::normalize_for_match;
 
 static DEDICATED_AUDIO_SOURCES: LazyLock<Regex> =
@@ -118,6 +120,19 @@ fn caption_offset(captions: &[Line], lyrics: &[Line]) -> Option<f64> {
     let median = differences[differences.len() / 2];
     let agreeing: Vec<f64> = differences.into_iter().filter(|d| (d - median).abs() <= 1.2).collect();
     (agreeing.len() >= 3).then(|| round_to(agreeing.iter().sum::<f64>() / agreeing.len() as f64, 2))
+}
+
+/// Subtitles have times and are better, unless those of a Chinese song are in another language. The description may as
+/// well have the translation: then the subtitles, or their words in the description, are what is sung.
+fn are_translated(captions: &[Line], song: &[String], info: &Value, title: &str) -> bool {
+    // Japanese or Korean
+    let is_other_script = |text: &str| text.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{ac00}'..='\u{d7af}').contains(&c));
+    let written = normalize_for_match(info["description"].as_str().unwrap_or(""));
+    let is_sung = |line: &Line| {
+        let text = normalize_for_match(&line.text);
+        is_chinese(&line.text) || is_other_script(&line.text) || (js_len(&text) >= 6 && written.contains(&text))
+    };
+    is_chinese(title) && !song.iter().any(|row| is_other_script(row)) && !captions.iter().any(is_sung)
 }
 
 /// Remembers whether every step really answered.
@@ -284,7 +299,7 @@ impl MvSync {
         if synced.len() < 3 {
             return Ok(None);
         }
-        let Some(captions) = self.manual_captions(id, cancel)? else { return Ok(None) };
+        let Some(captions) = self.manual_captions(&self.metadata(id, cancel)?, cancel)? else { return Ok(None) };
         let offset = caption_offset(&captions.lines, synced);
         Ok(offset.map(|offset_sec| regions_map("youtube-cc", id, vec![Region { from_mv_sec: 0.0, offset_sec }])))
     }
@@ -342,33 +357,59 @@ impl MvSync {
         }))
     }
 
-    fn captions_as_lyrics(&self, track: &Track, cancel: &Cancel, convert: &dyn Fn(&str) -> String) -> Result<Option<Lyrics>, Error> {
+    /// Records of singers without a channel of their own are on "Release - Topic", which says nothing about the singer.
+    pub fn is_without_singer(track: &Track) -> bool {
+        matches!(track.raw_artist.trim(), "Release - Topic" | "Various Artists - Topic")
+    }
+
+    /// The same track with the singer that YouTube names below such a video.
+    pub fn with_singer(&self, track: &Track, cancel: &Cancel) -> Result<Option<Track>, Error> {
+        // Many songs have the same name, and only the length tells them apart
+        if number(track.duration) == 0.0 || DEDICATED_AUDIO_SOURCES.is_match(&track.source) {
+            return Ok(None);
+        }
+        let Some(video) = self.find_video(&track.raw_title, &track.raw_artist, number(track.duration), cancel)? else { return Ok(None) };
+        let info = self.metadata(&video.id, cancel)?;
+        let is_same = |r: &Reading| normalize_for_match(&r.title) == normalize_for_match(&track.raw_title);
+        let names = names_in(info["description"].as_str().unwrap_or("")).filter(is_same);
+        Ok(names.map(|r| Track { title: r.title, raw_artist: format!("{} - Topic", r.artist), artist: r.artist, alternates: vec![], ..track.clone() }))
+    }
+
+    fn lyrics_of_video(&self, track: &Track, cancel: &Cancel, convert: &dyn Fn(&str) -> String) -> Result<Option<Lyrics>, Error> {
         let duration = number(track.duration);
         let title = first_non_empty(&track.raw_title, &track.title);
         let artist = first_non_empty(&track.raw_artist, &track.artist);
         let Some(video) = self.find_video(title, artist, duration, cancel)? else { return Ok(None) };
-        let Some(captions) = self.manual_captions(&video.id, cancel)? else { return Ok(None) };
-        if captions.lines.len() < 5 {
-            return Ok(None);
+        let info = self.metadata(&video.id, cancel)?;
+        let description = lyrics_in(info["description"].as_str().unwrap_or(""));
+        let captions = match self.manual_captions(&info, cancel) {
+            Ok(captions) => captions.map_or(vec![], |c| c.lines),
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(_) if !description.is_empty() => vec![],
+            Err(err) => return Err(err),
+        };
+        let names = Lyrics { track_name: first_non_empty(&track.title, &video.title).to_string(), artist_name: track.artist.clone(), ..Lyrics::default() };
+        let is_translation = !description.is_empty() && are_translated(&captions, &description, &info, &track.title);
+        if captions.len() < 5 || is_translation {
+            let plain_lines: Vec<String> = description.iter().map(|l| convert(l)).collect();
+            return Ok((!plain_lines.is_empty()).then_some(Lyrics { plain_lines, from_description: true, ..names }));
         }
-        let lines: Vec<Line> = captions.lines.into_iter().map(|l| Line { text: convert(&l.text), ..l }).collect();
+        let lines: Vec<Line> = captions.into_iter().map(|l| Line { text: convert(&l.text), ..l }).collect();
         Ok(Some(Lyrics {
-            track_name: first_non_empty(&track.title, &video.title).to_string(),
-            artist_name: track.artist.clone(),
             duration: Some(video.duration.filter(|d| *d != 0.0).unwrap_or(duration)),
             plain_lines: lines.iter().map(|l| l.text.clone()).collect(),
             synced_lines: lines,
             from_youtube_cc: true,
-            ..Lyrics::default()
+            ..names
         }))
     }
 
-    /// When the lyrics database has nothing for a music video, its own subtitles serve as lyrics.
+    /// When the lyrics database has nothing for a music video, its own subtitles serve as lyrics, or those in its description.
     pub fn captions_fallback(&self, track: &Track, cancel: &Cancel, convert: &dyn Fn(&str) -> String) -> Result<Option<Lyrics>, Error> {
         if number(track.duration) == 0.0 || DEDICATED_AUDIO_SOURCES.is_match(&track.source) {
             return Ok(None);
         }
-        match self.captions_as_lyrics(track, cancel, convert) {
+        match self.lyrics_of_video(track, cancel, convert) {
             Err(Error::Cancelled) => Err(Error::Cancelled),
             result => {
                 cancel.check()?;

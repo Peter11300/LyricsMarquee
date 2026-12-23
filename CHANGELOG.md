@@ -2,6 +2,16 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [Unreleased]
+### Added
+- **Lyrics from the description of the video**: when LRCLIB has nothing for a music video and it has no subtitles in Chinese, the lyrics that the label or the singer wrote below it are shown. They have no times, and the bar says where they are from. Nothing more is downloaded for it. Works together with "Auto-sync YouTube MVs".
+
+### Fixed
+- **Songs that LRCLIB has were not found when the title of the video says more than the name of the song**, such as "多年後 Years Later - 緯來戲劇台" or "無情人 請你離開". Of 46 Mandarin, Cantonese and Taiwanese videos without lyrics, 10 have them now.
+- Records on the YouTube channel "Release - Topic" (such as 陳粒's "果实") were looked up as songs of a singer called "Release". The singer is now taken from what YouTube writes below the video.
+- A song without lyrics is looked up again once the MV sync programs have been installed.
+- The same words were asked several times in another order. A song that is nowhere is given up sooner.
+
 ## [2.2.0] - 2026-12-23
 ### Changed
 - **MV sync no longer needs ffmpeg**: the program reads the sound of a video itself. On Windows that is 119 MB less to download, and the ffmpeg that older versions put into the settings folder is removed; one you have installed yourself stays. On macOS `brew install yt-dlp` is enough.

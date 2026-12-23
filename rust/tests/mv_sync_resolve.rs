@@ -21,6 +21,7 @@ struct World {
     audio_matches: bool,
     segments: Vec<[f64; 2]>,
     captions: Vec<(u64, &'static str)>,
+    description: String,
     video_id: Option<&'static str>,
 }
 
@@ -78,7 +79,7 @@ impl World {
                 } else {
                     json!({ "live_chat": [], "ja": [], "zh-TW": [{ "ext": "vtt", "url": "https://captions.test/vtt" }, { "ext": "json3", "url": "https://captions.test/json3" }] })
                 };
-                if world.yt_dlp_down { failed } else { Ok(json!({ "subtitles": subtitles }).to_string().into_bytes()) }
+                if world.yt_dlp_down { failed } else { Ok(json!({ "subtitles": subtitles, "description": world.description }).to_string().into_bytes()) }
             } else {
                 assert_eq!(run.args[run.args.len() - 2..], ["https://www.youtube.com/watch?v=studio", "https://www.youtube.com/watch?v=mv"]);
                 match world.audio_matches {
@@ -351,6 +352,45 @@ fn subtitles_used_as_lyrics_are_converted_like_any_other_lyrics() {
     assert_eq!(service.captions_fallback(&dedicated, &Cancel::new(), &convert).unwrap(), None);
     let down = World { youtube_down: true, ..world }.service(&TempDir::new());
     assert_eq!(down.captions_fallback(&track(), &Cancel::new(), &convert).unwrap(), None);
+}
+
+#[test]
+fn lyrics_in_the_description_are_used_when_the_video_has_no_subtitles_in_that_language() {
+    let song: Vec<String> = ["清晨", "黃昏", "夜裡"].iter().flat_map(|when| ["窗外的风", "路上的人", "海边的船", "远方的灯"].map(|what| format!("{when} {what}"))).collect();
+    let description = format!("Listen: https://example.com\n\n{}\n\n導演：某某", song.join("\n"));
+    let world = World { description, ..World::default() };
+    let look = |world: &World| world.service(&TempDir::new()).captions_fallback(&track(), &Cancel::new(), &|text| text.replace('风', "風")).unwrap();
+    let found = look(&world).unwrap();
+    assert_eq!(found.plain_lines, song.iter().map(|l| l.replace('风', "風")).collect::<Vec<_>>());
+    assert!(found.from_description && !found.from_youtube_cc && !found.has_synced());
+    assert_eq!((found.track_name.as_str(), found.artist_name.as_str(), found.duration), ("T", "A", None), "the length of the video is not that of the song");
+
+    let subtitles = |text: &'static str| World { captions: (0..6).map(|i| (i * 5_000, text)).collect(), ..world.clone() };
+    assert!(look(&subtitles("字幕有時間")).unwrap().from_youtube_cc);
+    let chinese = |world: &World| world.service(&TempDir::new()).captions_fallback(&Track { title: "海邊".into(), ..track() }, &Cancel::new(), &|text| text.into()).unwrap().unwrap();
+    assert!(chinese(&subtitles("a translation")).from_description);
+    assert!(look(&subtitles("the real words")).unwrap().from_youtube_cc, "an English song: the description has the translation");
+    let both = World { description: song.iter().map(|l| format!("this is how it goes\n{l}\n")).collect(), ..subtitles("This is how it goes!") };
+    assert!(chinese(&both).from_youtube_cc, "the description has the subtitles and their translation");
+    let japanese = World { description: song.iter().map(|l| format!("{l}のうた\n")).collect(), ..subtitles("a translation") };
+    assert!(chinese(&japanese).from_youtube_cc);
+    assert!(look(&World { description: String::new(), ..subtitles("english song") }).unwrap().from_youtube_cc);
+    assert_eq!(look(&World::default()), None);
+}
+
+#[test]
+fn a_record_on_a_channel_without_a_name_gets_the_singer_from_youtube() {
+    let description = "Provided to YouTube by Label\n\nT · 陳粒\n\nAlbum".to_string();
+    let service = World { description, ..World::default() }.service(&TempDir::new());
+    let record = Track { raw_title: "T".into(), raw_artist: "Release - Topic".into(), artist: "Release".into(), ..track() };
+    assert!(MvSync::is_without_singer(&record) && !MvSync::is_without_singer(&track()));
+    let named = service.with_singer(&record, &Cancel::new()).unwrap().unwrap();
+    assert_eq!((named.artist.as_str(), named.title.as_str(), named.raw_artist.as_str(), named.duration), ("陳粒", "T", "陳粒 - Topic", record.duration));
+    assert_eq!(World::default().service(&TempDir::new()).with_singer(&record, &Cancel::new()), Ok(None));
+    let refused = |record: Track, why: &str| assert_eq!(service.with_singer(&record, &Cancel::new()), Ok(None), "{why}");
+    refused(Track { raw_title: "A - T and more".into(), ..record.clone() }, "another song that was found instead");
+    refused(Track { duration: None, ..record.clone() }, "songs of one name cannot be told apart");
+    refused(Track { source: "Spotify".into(), ..record.clone() }, "no video");
 }
 
 #[test]

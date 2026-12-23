@@ -98,7 +98,7 @@ impl View {
                 let title = if track.title.is_empty() { app.t("unknownSong") } else { track.title.clone() };
                 // Say why the lyrics are not following the music instead of leaving the user guessing
                 let sub = if status == LyricsStatus::Plain {
-                    app.t("notePlainLyrics")
+                    app.t(if app.lyrics().is_some_and(|l| l.from_description) { "noteDescriptionLyrics" } else { "notePlainLyrics" })
                 } else if status == LyricsStatus::Synced && !track.has_accurate_timestamp {
                     app.t("noteNoTimeline")
                 } else {
