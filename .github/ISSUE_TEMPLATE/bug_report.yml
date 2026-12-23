@@ -17,7 +17,7 @@ body:
     id: version
     attributes:
       label: LyricsMarquee 版本 / App Version
-      placeholder: v2.1.0
+      placeholder: v2.2.0
     validations:
       required: true
   - type: textarea

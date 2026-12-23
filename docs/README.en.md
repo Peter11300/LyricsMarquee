@@ -26,7 +26,7 @@ Play music on **YouTube, Spotify, YouTube Music, or Apple Music** and enjoy sync
 Go to the **[Releases Page](https://github.com/Peter11300/LyricsMarquee/releases/latest)** and pick your platform:
 
 ### 🪟 Windows 10 / 11
-1. Download **`LyricsMarquee-Setup-2.1.0.exe`** (1-click installer, recommended; or grab `LyricsMarquee-2.1.0-win.zip` for portable use).
+1. Download **`LyricsMarquee-Setup-2.2.0.exe`** (1-click installer, recommended; or grab `LyricsMarquee-2.2.0-win.zip` for portable use).
 2. Double-click the installer (no admin prompt required). It creates a Desktop shortcut and opens the **Quick Control Center** automatically.
 3. **If Windows SmartScreen shows "Windows protected your PC"**: This is normal for unsigned open-source apps. Click **More info → Run anyway**.
 4. Play any song on Spotify, Chrome / Edge (YouTube / YouTube Music), or Apple Music — lyrics appear immediately!
@@ -35,8 +35,8 @@ Go to the **[Releases Page](https://github.com/Peter11300/LyricsMarquee/releases
 > On macOS 11 or 12, download [2.0.0](https://github.com/Peter11300/LyricsMarquee/releases/tag/v2.0.0).
 
 1. Download the `.dmg` for your Mac (or install via Homebrew: `brew install --cask peter11300/tap/lyricsmarquee`):
-   - **Apple Silicon (M1 / M2 / M3 / M4)**: **`LyricsMarquee-2.1.0-arm64.dmg`**
-   - **Intel Mac**: **`LyricsMarquee-2.1.0-x64.dmg`**
+   - **Apple Silicon (M1 / M2 / M3 / M4)**: **`LyricsMarquee-2.2.0-arm64.dmg`**
+   - **Intel Mac**: **`LyricsMarquee-2.2.0-x64.dmg`**
 2. Open the `.dmg` and drag **LyricsMarquee** into your **Applications** folder.
 3. **First launch warning (unsigned app)**: Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** (or Right-click the app → Open).
 4. Allow Automation permission when prompted so LyricsMarquee can detect Spotify / Apple Music.
