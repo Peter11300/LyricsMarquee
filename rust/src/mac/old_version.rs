@@ -1,5 +1,8 @@
 //! The Electron version (up to 2.0.0), which may still be open. It knows nothing of our lock: there would be two bars, and
 //! both would write the settings.
+//!
+//! Often it cannot end by itself: as soon as there is a newer version it says so in a window, and while that is open it
+//! hears nothing, neither from macOS nor directly.
 
 use crate::storage::log_error;
 use objc2_app_kit::NSRunningApplication;
@@ -9,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// How long it gets after macOS was asked to end it, after it was asked itself, and after it was stopped.
-const PATIENCE: [Duration; 3] = [Duration::from_secs(4), Duration::from_secs(6), Duration::from_secs(5)];
+const PATIENCE: [Duration; 3] = [Duration::from_secs(4), Duration::from_secs(3), Duration::from_secs(5)];
 
 #[derive(Debug, PartialEq, Eq)]
 enum End {
@@ -25,8 +28,8 @@ fn signal(process: i32, what: &str) -> bool {
     process > 1 && Command::new("/bin/kill").args([what, &process.to_string()]).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
-/// They were asked to end already. That goes through a service of macOS, which now and then passes nothing on, not even
-/// that a program is to be stopped at once.
+/// They were asked to end already, through macOS. It is not asked to stop them: that did nothing to one with an open
+/// question.
 fn wait_for_end(processes: &[i32], patience: [Duration; 3], wait: impl Fn()) -> End {
     let tell = |what: &str| processes.iter().filter(|p| signal(**p, what)).count();
     let have_ended = |within: Duration| {
@@ -46,7 +49,7 @@ fn wait_for_end(processes: &[i32], patience: [Duration; 3], wait: impl Fn()) -> 
     if have_ended(patience[1]) {
         return End::Asked;
     }
-    // It hangs or is very busy. Its settings are safe: it swaps whole files in
+    // It waits for an answer, hangs or is very busy. Its settings are safe: it swaps whole files in
     tell("-KILL");
     if have_ended(patience[2]) { End::Stopped } else { End::Failed }
 }
@@ -86,7 +89,7 @@ mod tests {
     }
 
     #[test]
-    fn what_macos_does_not_pass_on_is_told_directly() {
+    fn what_does_not_end_when_it_is_asked_is_stopped() {
         let polite = start("exec sleep 60");
         assert!(signal(polite, "-0"));
         assert_eq!(end_of(&[polite]), End::Asked);

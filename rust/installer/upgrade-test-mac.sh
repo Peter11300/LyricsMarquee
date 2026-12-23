@@ -64,7 +64,8 @@ check 'the old disk image is the released one' is "$(shasum -a 256 "$work/old.dm
 put "$work/old.dmg" LyricsMarquee.app /Applications
 check 'the Electron version is installed' test -e "$app/Contents/Resources/app.asar"
 mkdir -p "$data"
-echo '{"fontSize":32,"language":"en"}' > "$data/settings.json"
+# Without looking for updates: it would find one and ask, and then it cannot end by itself (see below)
+echo '{"fontSize":32,"language":"en","autoCheckUpdates":false}' > "$data/settings.json"
 echo '{"some song":1.5}' > "$data/track-offsets.json"
 open "$app"
 wait_until 'the Electron version is running' 60 runs "$app" 1
@@ -78,6 +79,21 @@ sleep 5
 check 'the new version keeps running' runs "$work/arm64/LyricsMarquee.app" 1
 check 'the settings and the timing of songs are kept' has_kept_settings
 check 'it ended when it was asked to' bash -c '! grep -q "another version\|panic" "$1" 2>/dev/null' _ "$data/app-error.log"
+pkill -f "^$work/arm64/LyricsMarquee.app/Contents/MacOS/LyricsMarquee"
+wait_until 'it has ended' 10 runs "$work/arm64/LyricsMarquee.app" 0
+
+echo '--- the same while the old one hears nothing, as when it asks whether to install the new version'
+open "$app"
+wait_until 'the Electron version is running' 60 runs "$app" 1
+sleep 10
+pkill -STOP -f "^$app/Contents/MacOS/LyricsMarquee"
+open "$work/arm64/LyricsMarquee.app"
+wait_until 'the new version is running' 30 runs "$work/arm64/LyricsMarquee.app" 1
+wait_until 'the Electron version was stopped for it' 20 runs "$app" 0
+sleep 5
+check 'the new version keeps running' runs "$work/arm64/LyricsMarquee.app" 1
+check 'the settings and the timing of songs are kept' has_kept_settings
+check 'it is in the log' grep -q 'another version had to be stopped' "$data/app-error.log"
 pkill -f "^$work/arm64/LyricsMarquee.app/Contents/MacOS/LyricsMarquee"
 wait_until 'it has ended' 10 runs "$work/arm64/LyricsMarquee.app" 0
 
