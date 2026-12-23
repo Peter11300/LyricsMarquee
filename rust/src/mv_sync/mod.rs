@@ -2,13 +2,15 @@
 //! SponsorBlock segments, the video's own subtitles, and finally comparing the sound with the studio track.
 
 mod audio;
+mod decode;
 mod engine;
 mod programs;
 mod text;
 mod youtube;
 
 pub use audio::{align_chunk, build_regions_from_chunks, extract_spectral_flux, Chunk, Features, SAMPLE_RATE};
-pub use engine::{CAN_INSTALL_ENGINE, EngineStatus, InstallStep};
+pub use decode::decode_sound;
+pub use engine::CAN_INSTALL_ENGINE;
 pub use programs::{Programs, Run, RunError, SystemPrograms};
 pub use text::compute_title_overlap;
 
@@ -19,7 +21,6 @@ use regex::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 use text::normalize_for_match;
@@ -30,6 +31,16 @@ static MV_HINT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:(?-u:\b)official\s*(?:music\s*)?video(?-u:\b)|(?-u:\b)official\s*m/?v(?-u:\b)|(?-u:\b)m/?v(?-u:\b)|(?-u:\b)music\s*video(?-u:\b))")
         .expect("fixed pattern")
 });
+
+/// The kind that [`decode_sound`] reads; every video has it.
+const SOUND_FORMAT: &str = "bestaudio[acodec=mp4a.40.2]";
+/// Of the song and the video together, about 16 minutes. More of a long video is not needed.
+const SOUND_BYTES: usize = 16 * 1024 * 1024;
+/// YouTube refuses about every fourth visit, and the next one is as good as any.
+const SOUND_TRIES: usize = 3;
+
+/// What ffmpeg left in the folder of the programs: versions up to 2.1.1 downloaded it.
+const OLD_PROGRAMS: [&str; 4] = ["ffmpeg.exe", "ffmpeg.exe.tmp", "ffmpeg-tmp.zip", "ffmpeg-tmp.zip.tmp"];
 
 pub struct MvSync {
     http: Arc<dyn Http>,
@@ -142,6 +153,10 @@ impl MvSync {
         for dir in [&cache_dir, &bin_dir].into_iter().flatten() {
             // Without the folder nothing is kept, which shows where it matters
             let _ = std::fs::create_dir_all(dir);
+        }
+        for dir in bin_dir.iter().filter(|_| CAN_INSTALL_ENGINE) {
+            // Mostly not there. One that cannot be removed only takes up space
+            OLD_PROGRAMS.iter().for_each(|name| drop(std::fs::remove_file(dir.join(name))));
         }
         Self { http, programs, cache_dir, bin_dir, more_dirs: vec![], memory_cache: Mutex::default() }
     }
@@ -274,62 +289,42 @@ impl MvSync {
         Ok(offset.map(|offset_sec| regions_map("youtube-cc", id, vec![Region { from_mv_sec: 0.0, offset_sec }])))
     }
 
-    fn audio_addresses(&self, video_id: &str, studio_id: &str, cancel: &Cancel) -> Result<(String, String), Error> {
-        let video = format!("https://www.youtube.com/watch?v={video_id}");
-        let studio = format!("https://www.youtube.com/watch?v={studio_id}");
-        let args = ["-f", "bestaudio[ext=m4a]/bestaudio", "-g", "--no-warnings", &video, &studio];
-        for run in self.yt_dlp_runs(&args, Duration::from_secs(20)) {
-            match self.run_text(&run, cancel) {
-                Ok(out) => {
-                    let mut lines = out.lines().map(str::trim).filter(|line| !line.is_empty());
-                    if let (Some(first), Some(second)) = (lines.next(), lines.next()) {
-                        return Ok((first.to_string(), second.to_string()));
+    /// The sound files of the song and of the video, which may break off. yt-dlp fetches them itself, as it knows best how YouTube wants to be asked.
+    fn sound_files(&self, studio_id: &str, video_id: &str, cancel: &Cancel) -> Result<[Vec<u8>; 2], Error> {
+        let [studio, video] = [studio_id, video_id].map(|id| format!("https://www.youtube.com/watch?v={id}"));
+        // The settings of the user for yt-dlp may ask for another kind of file
+        let args = ["--ignore-config", "--quiet", "--no-warnings", "--abort-on-error", "-f", SOUND_FORMAT, "-o", "-", &studio, &video];
+        for _ in 0..SOUND_TRIES {
+            for run in self.yt_dlp_runs(&args, Duration::from_secs(60)) {
+                let run = Run { limit: SOUND_BYTES, ..run };
+                match self.programs.run(&run, &|| cancel.is_cancelled()) {
+                    Ok(both) | Err(RunError::TooMuchOutput(both)) => {
+                        if let Some(files) = decode::two_files(both) {
+                            return Ok(files);
+                        }
                     }
+                    Err(RunError::Failed(_)) => {}
+                    Err(RunError::Cancelled) => return Err(Error::Cancelled),
+                    // Again would take as long
+                    Err(RunError::TimedOut) => return Err(Error::Failed("yt-dlp took too long".into())),
                 }
-                Err(RunError::Cancelled) => return Err(Error::Cancelled),
-                Err(_) => {}
             }
         }
-        Err(Error::Failed("yt-dlp returned no audio address".into()))
-    }
-
-    /// Both sounds at once, as raw samples. When one fails the other is stopped.
-    fn decode_both(&self, sources: [(&str, i64); 2], cancel: &Cancel) -> Result<[Vec<u8>; 2], Error> {
-        let program = self.ffmpeg_program();
-        let gave_up = AtomicBool::new(false);
-        let decode = |(address, seconds): (&str, i64)| {
-            let (seconds, rate) = (seconds.to_string(), SAMPLE_RATE.to_string());
-            let args = ["-nostdin", "-loglevel", "error", "-t", &seconds, "-i", address, "-ac", "1", "-ar", &rate, "-f", "f32le", "pipe:1"];
-            let run = Run::new(program.clone(), args, Duration::from_secs(25));
-            let result = self.programs.run(&run, &|| cancel.is_cancelled() || gave_up.load(Ordering::SeqCst));
-            if result.is_err() {
-                gave_up.store(true, Ordering::SeqCst);
-            }
-            result
-        };
-        let (first, second) = std::thread::scope(|scope| {
-            let first = scope.spawn(|| decode(sources[0]));
-            let second = decode(sources[1]);
-            (first.join().unwrap_or_else(|_| Err(RunError::Failed("decoder stopped".into()))), second)
-        });
-        cancel.check()?;
-        match (first, second) {
-            (Ok(first), Ok(second)) => Ok([first, second]),
-            (first, second) => Err(Error::Failed(format!("ffmpeg: {:?}", [first.err(), second.err()]))),
-        }
+        Err(Error::Failed("yt-dlp gave no sound".into()))
     }
 
     fn align_by_audio(&self, video_id: &str, studio_id: &str, video_sec: f64, studio_sec: f64, cancel: &Cancel) -> Result<Option<SyncMap>, Error> {
-        let (video_url, studio_url) = self.audio_addresses(video_id, studio_id, cancel)?;
+        let [studio, video] = self.sound_files(studio_id, video_id, cancel)?;
         let max_intro = js_round(video_sec - studio_sec + 35.0).clamp(45.0, 110.0);
         let studio_decode = js_round(if studio_sec != 0.0 { studio_sec } else { 180.0 }).min(155.0);
         let video_decode = js_round(if video_sec != 0.0 { video_sec } else { 240.0 }).min(studio_decode + max_intro);
 
-        let [video_pcm, studio_pcm] = self.decode_both([(&video_url, video_decode as i64), (&studio_url, studio_decode as i64)], cancel)?;
-        let video = extract_spectral_flux(&video_pcm);
-        let studio = extract_spectral_flux(&studio_pcm);
+        let video = extract_spectral_flux(&decode_sound(video, video_decode)?);
+        cancel.check()?;
+        let studio = extract_spectral_flux(&decode_sound(studio, studio_decode)?);
+        // Less than 10 seconds: a broken file, which says nothing about the video
         if video.frames < 250 || studio.frames < 250 {
-            return Ok(None);
+            return Err(Error::Failed("too little sound".into()));
         }
 
         // 25-second pieces of the song, so both intro scenes and cuts in the middle are found

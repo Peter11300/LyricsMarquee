@@ -418,9 +418,9 @@ fn missing_programs_are_installed_by_themselves_three_times_at_most() {
     for _ in 0..5 {
         let mut b = Bench::with(Storage::new(dir.0.clone()));
         b.app.start();
-        b.handle(Event::EngineStatus(EngineStatus::default()));
+        b.handle(Event::EngineReady(false));
         b.handle(Event::EngineInstalled(Err("offline".into())));
-        b.handle(Event::EngineStatus(EngineStatus::default())); // asked again by the settings window
+        b.handle(Event::EngineReady(false)); // asked again by the settings window
         installs += b.seen.iter().filter(|e| matches!(e, Effect::Start(Job::EngineInstall))).count();
         assert!(!b.app.engine_installing);
     }
@@ -432,7 +432,7 @@ fn missing_programs_are_installed_by_themselves_three_times_at_most() {
 fn missing_programs_are_left_to_the_user_who_gets_the_command() {
     let mut b = Bench::new();
     b.app.start();
-    b.handle(Event::EngineStatus(EngineStatus::default()));
+    b.handle(Event::EngineReady(false));
     assert!(!b.app.engine_installing && !b.seen.iter().any(|e| matches!(e, Effect::Start(Job::EngineInstall))));
     b.act(Action::CopyBrewCommand);
     assert!(b.seen.iter().any(|e| matches!(e, Effect::Copy(text) if text.starts_with("brew install"))));

@@ -4,7 +4,7 @@ mod mv_sync_support;
 
 use lyrics_marquee::mv_sync::*;
 use lyrics_marquee::types::{Cancel, Lyrics, Region, Track};
-use mv_sync_support::{pcm, song, FakeHttp, TempDir};
+use mv_sync_support::{song, FakeHttp, TempDir};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -60,8 +60,8 @@ fn audio_alignment_matches_javascript() {
     for spec in data["audio"].as_array().unwrap() {
         let label = format!("seed {}", spec["seed"]);
         let count = num(spec, "count") as usize;
-        let st = extract_spectral_flux(&pcm(&song(num(spec, "seed") as u32, count)));
-        let mv = extract_spectral_flux(&pcm(&video(spec)));
+        let st = extract_spectral_flux(&song(num(spec, "seed") as u32, count));
+        let mv = extract_spectral_flux(&video(spec));
         assert_features(&st, &spec["st"], &label);
         assert_features(&mv, &spec["mv"], &label);
 

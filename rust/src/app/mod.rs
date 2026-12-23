@@ -14,7 +14,7 @@ pub use updates::{CheckFeedback, UpdateProgress};
 
 use crate::appearance::Appearance;
 use crate::i18n;
-use crate::mv_sync::{EngineStatus, InstallStep, MvSync};
+use crate::mv_sync::MvSync;
 use crate::offsets::{get_offset, with_offset};
 use crate::settings::{DisplayMode, Lines, Position, Settings, Speed, VisualStyle};
 use crate::storage::{Storage, SETTINGS, TRACK_OFFSETS};
@@ -44,7 +44,7 @@ const PLAY_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌥⌘P" } els
 const SETTINGS_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘," } else { "" };
 const QUIT_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘Q" } else { "" };
 /// What brings the helper programs on macOS, where the user has to do it.
-pub const BREW_COMMAND: &str = "brew install yt-dlp ffmpeg media-control";
+pub const BREW_COMMAND: &str = "brew install yt-dlp media-control";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LyricsStatus {
@@ -98,8 +98,8 @@ pub enum Event {
     Downloading(u32),
     Downloaded(Result<PathBuf, Error>),
     InstallerStarted(Result<(), String>),
-    EngineStatus(EngineStatus),
-    EngineStep(InstallStep),
+    EngineReady(bool),
+    EngineProgress(u32),
     EngineInstalled(Result<(), String>),
     PlayPause(bool),
 }
@@ -242,8 +242,10 @@ pub struct App {
     /// macOS: whether media-control was found. `None` where it is not needed.
     pub media_control: Option<bool>,
 
-    pub engine: Option<EngineStatus>,
-    pub engine_step: Option<InstallStep>,
+    /// `None` until it was looked for.
+    pub engine_ready: Option<bool>,
+    /// How many percent are downloaded.
+    pub engine_progress: Option<u32>,
     pub engine_installing: bool,
     pub engine_error: String,
     engine_was_checked: bool,
@@ -295,8 +297,8 @@ impl App {
             play_shortcut_ok: true,
             auto_launch: false,
             media_control: None,
-            engine: None,
-            engine_step: None,
+            engine_ready: None,
+            engine_progress: None,
             engine_installing: false,
             engine_error: String::new(),
             engine_was_checked: false,
@@ -438,8 +440,8 @@ impl App {
                     self.notice(self.t("playPauseFailed"));
                 }
             }
-            Event::EngineStatus(status) => self.on_engine_status(status),
-            Event::EngineStep(step) => self.engine_step = Some(step),
+            Event::EngineReady(is_ready) => self.on_engine_ready(is_ready),
+            Event::EngineProgress(percent) => self.engine_progress = Some(percent),
             Event::EngineInstalled(result) => self.on_engine_installed(result),
             Event::UpdateCheck { by, result } => self.on_update_check(by, result),
             Event::UpdateAnswer { id, choice } => self.on_update_answer(id, choice),
@@ -1012,14 +1014,14 @@ impl App {
         self.sync_status = if self.sync_map.is_some() { SyncStatus::Active } else { SyncStatus::None };
     }
 
-    // ---- The programs that listen to a music video ----
+    // ---- The program that fetches the sound of a music video ----
 
-    fn on_engine_status(&mut self, status: EngineStatus) {
-        self.engine = Some(status);
-        if std::mem::replace(&mut self.engine_was_checked, true) || status.ready() || !crate::mv_sync::CAN_INSTALL_ENGINE {
+    fn on_engine_ready(&mut self, is_ready: bool) {
+        self.engine_ready = Some(is_ready);
+        if std::mem::replace(&mut self.engine_was_checked, true) || is_ready || !crate::mv_sync::CAN_INSTALL_ENGINE {
             return;
         }
-        // Not optional, so they are fetched without asking. A failed download (offline, blocked network) is repeated
+        // Not optional, so it is fetched without asking. A failed download (offline, blocked network) is repeated
         // at the next starts, a few times at most.
         if self.settings.engine_auto_install_tries < ENGINE_AUTO_INSTALL_MAX_TRIES {
             self.settings.engine_auto_install_tries += 1;
@@ -1031,7 +1033,7 @@ impl App {
     fn install_engine(&mut self) {
         if !self.engine_installing {
             self.engine_installing = true;
-            self.engine_step = None;
+            self.engine_progress = None;
             self.engine_error.clear();
             self.begin(Job::EngineInstall);
         }
@@ -1039,10 +1041,10 @@ impl App {
 
     fn on_engine_installed(&mut self, result: Result<(), String>) {
         self.engine_installing = false;
-        self.engine_step = None;
+        self.engine_progress = None;
         match result {
             Ok(()) => {
-                self.engine = Some(EngineStatus { has_ffmpeg: true, has_yt_dlp: true });
+                self.engine_ready = Some(true);
                 self.sync_again(true);
             }
             Err(message) => self.engine_error = if message.is_empty() { self.t("dlgNetworkErrDetail") } else { message },

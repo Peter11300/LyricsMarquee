@@ -4,10 +4,12 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 
 ## [Unreleased]
 ### Changed
+- **MV sync no longer needs ffmpeg**: the program reads the sound of a video itself. On Windows that is 119 MB less to download, and the ffmpeg that older versions put into the settings folder is removed; one you have installed yourself stays. On macOS `brew install yt-dlp` is enough.
 - The parts of the settings window look pressed while the mouse button is held on them.
 - macOS: closer to other Mac programs. The menu shows its shortcuts at the right end and has no pictures in front of some entries only, Cmd+comma opens the settings, the hand is for links only, and shortcuts are written as ⇧⌘L and ⌥⌘P.
 
 ### Fixed
+- **MV sync by sound failed now and then** because YouTube refuses some visits. The download is tried up to three times.
 - macOS: some texts told about the lower right corner, a desktop icon, starting the computer or an installer, which is how it is on Windows.
 - The English label "Background strength" was cut off.
 

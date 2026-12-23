@@ -20,8 +20,8 @@ pub fn start(job: Job, sources: Arc<Sources>, send: fn(Event)) {
                 let folder = std::env::temp_dir();
                 Event::Downloaded(guarded(|| update::download(&Internet::default(), &installer, &folder, &mut |percent| send(Event::Downloading(percent)))))
             }
-            Job::EngineStatus => Event::EngineStatus(sources.mv.engine_status()),
-            Job::EngineInstall => Event::EngineInstalled(guarded(|| sources.mv.install_engine(&mut |step| send(Event::EngineStep(step))).map_err(Error::Failed)).map_err(|err| err.to_string())),
+            Job::EngineStatus => Event::EngineReady(sources.mv.engine_ready()),
+            Job::EngineInstall => Event::EngineInstalled(guarded(|| sources.mv.install_engine(&mut |percent| send(Event::EngineProgress(percent))).map_err(Error::Failed)).map_err(|err| err.to_string())),
             Job::PlayPause => return,
         });
     });

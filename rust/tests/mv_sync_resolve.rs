@@ -5,11 +5,10 @@ mod mv_sync_support;
 use lyrics_marquee::mv_sync::*;
 use lyrics_marquee::timeline::map_mv_to_song;
 use lyrics_marquee::types::{Cancel, Error, Line, Lyrics, Region, SyncMap, Track};
-use mv_sync_support::{pcm, song, FakeHttp, FakePrograms, Rng, TempDir};
+use mv_sync_support::{sound_files, FakeHttp, FakePrograms, Rng, TempDir};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 /// What the internet and the helper programs answer. The default: everything answers, nothing matches.
 #[derive(Clone, Default)]
@@ -18,7 +17,7 @@ struct World {
     sponsorblock_down: bool,
     yt_dlp_down: bool,
     ytm_down: bool,
-    ffmpeg_down: bool,
+    sound_down: bool,
     audio_matches: bool,
     segments: Vec<[f64; 2]>,
     captions: Vec<(u64, &'static str)>,
@@ -80,21 +79,15 @@ impl World {
                     json!({ "live_chat": [], "ja": [], "zh-TW": [{ "ext": "vtt", "url": "https://captions.test/vtt" }, { "ext": "json3", "url": "https://captions.test/json3" }] })
                 };
                 if world.yt_dlp_down { failed } else { Ok(json!({ "subtitles": subtitles }).to_string().into_bytes()) }
-            } else if has("-g") {
-                if world.yt_dlp_down { failed } else { Ok(b"https://audio.test/video\r\nhttps://audio.test/studio\r\n".to_vec()) }
-            } else if world.ffmpeg_down {
-                failed
-            } else if !world.audio_matches {
-                Ok(Vec::new())
             } else {
-                let studio = song(7, 4000 * 100);
-                if has("https://audio.test/studio") {
-                    return Ok(pcm(&studio));
+                assert_eq!(run.args[run.args.len() - 2..], ["https://www.youtube.com/watch?v=studio", "https://www.youtube.com/watch?v=mv"]);
+                match world.audio_matches {
+                    _ if world.yt_dlp_down || world.sound_down => failed,
+                    // 10 seconds of something else before the song starts
+                    true => Ok(sound_files(10, 0)),
+                    // The end of the song only, too far from where it could begin
+                    false => Ok(sound_files(10, 36)),
                 }
-                // 20 seconds of something else before the song starts
-                let mut video = song(8, 4000 * 20);
-                video.extend(studio);
-                Ok(pcm(&video))
             }
         })
     }
@@ -141,8 +134,8 @@ fn assert_found_by_sound(map: Option<SyncMap>) {
     let map = map.expect("the sound should match");
     assert_eq!((map.kind.as_str(), map.method.as_str(), map.video_id.as_str()), ("regions", "audio-spectral", "mv"));
     assert_eq!(map.studio_video_id.as_deref(), Some("studio"));
-    assert_eq!(map.regions, [Region { from_mv_sec: 0.0, offset_sec: 20.0 }]);
-    assert_eq!((map.summary_offset_sec, map.has_mid_cut), (20.0, false));
+    assert_eq!(map.regions, [Region { from_mv_sec: 0.0, offset_sec: 10.0 }]);
+    assert_eq!((map.summary_offset_sec, map.has_mid_cut), (10.0, false));
 }
 
 // --- should_analyze and titles ---
@@ -271,7 +264,7 @@ fn a_temporary_failure_of_any_step_does_not_switch_off_sync_for_good() {
         World { sponsorblock_down: true, ..World::default() },
         World { yt_dlp_down: true, ..World::default() },
         World { ytm_down: true, ..World::default() },
-        World { ffmpeg_down: true, ..World::default() },
+        World { sound_down: true, ..World::default() },
     ];
     for (i, world) in broken.iter().enumerate() {
         let cache = TempDir::new();
@@ -387,11 +380,11 @@ fn changing_the_song_while_a_helper_program_runs_is_reported_as_cancelled() {
     let cache = TempDir::new();
     let cancel = Cancel::new();
     let world = working();
-    // ffmpeg "runs" until it is told to stop
+    // The download "runs" until it is told to stop
     let inner = world.programs();
     let other = cancel.clone();
     let programs = FakePrograms::new(move |run, stop| {
-        if !run.args.iter().any(|a| a == "-i") {
+        if !run.args.iter().any(|a| a == "-o") {
             return inner.run(run, stop);
         }
         other.cancel();
@@ -416,29 +409,47 @@ fn a_request_cut_off_by_a_change_of_song_is_cancelled_not_failed() {
     assert_eq!(service.captions_fallback(&track(), &cancel, &|t| t.into()), Err(Error::Cancelled));
 }
 
-#[test]
-fn both_sounds_are_decoded_at_once_and_one_failing_stops_the_other() {
-    let cancel = Cancel::new();
-    let world = working();
-    let inner = world.programs();
-    let studio_stopped = Arc::new(AtomicBool::new(false));
-    let seen = studio_stopped.clone();
-    let programs = FakePrograms::new(move |run, stop| {
-        if !run.args.iter().any(|a| a == "-i") {
-            return inner.run(run, stop);
-        }
-        if run.args.iter().any(|a| a == "https://audio.test/video") {
-            return Err(RunError::Failed("refused".into()));
-        }
-        // Only returns early when the failure of the other one reaches it while both are running
-        let started = Instant::now();
-        while !stop() && started.elapsed() < Duration::from_secs(2) {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        seen.store(stop(), Ordering::SeqCst);
-        Err(RunError::Cancelled)
+/// Answers to everything but the sound, and for that `answer` with how often it was asked before.
+fn with_sound(answer: impl Fn(usize) -> Result<Vec<u8>, RunError> + Send + Sync + 'static) -> (MvSync, TempDir, Arc<AtomicUsize>) {
+    let (world, cache, asked) = (working(), TempDir::new(), Arc::new(AtomicUsize::new(0)));
+    let (inner, count) = (world.programs(), asked.clone());
+    let programs = FakePrograms::new(move |run, stop| match run.args.iter().any(|a| a == "-o") {
+        true => answer(count.fetch_add(1, Ordering::SeqCst)),
+        false => inner.run(run, stop),
     });
-    let service = MvSync::with_programs(Arc::new(world.http()), None, None, Arc::new(programs));
-    assert_eq!(service.resolve(&track(), &lyrics(), &cancel, false), Ok(None));
-    assert!(studio_stopped.load(Ordering::SeqCst));
+    (MvSync::with_programs(Arc::new(world.http()), Some(cache.0.clone()), None, Arc::new(programs)), cache, asked)
+}
+
+/// Every way to start yt-dlp is one question.
+const WAYS: usize = if cfg!(windows) { 2 } else { 1 };
+
+#[test]
+fn a_download_that_youtube_refuses_is_tried_three_times() {
+    let refused = || Err(RunError::Failed("HTTP Error 403: Forbidden".into()));
+    let (service, _cache, asked) = with_sound(move |before| if before < 2 * WAYS { refused() } else { Ok(sound_files(10, 0)) });
+    assert_found_by_sound(service.resolve(&track(), &lyrics(), &Cancel::new(), false).unwrap());
+    assert_eq!(asked.load(Ordering::SeqCst), 2 * WAYS + 1);
+
+    for answer in [None, Some(vec![]), Some(sound_files(10, 0)[..100_000].to_vec())] {
+        let (service, cache, asked) = with_sound(move |_| answer.clone().ok_or(RunError::Failed("403".into())));
+        assert_eq!(service.resolve(&track(), &lyrics(), &Cancel::new(), false), Ok(None));
+        assert_eq!((asked.load(Ordering::SeqCst), cache.files().len()), (3 * WAYS, 0), "tried again when the song plays next time");
+    }
+}
+
+#[test]
+fn a_download_that_takes_too_long_or_has_no_sound_in_it_is_neither_repeated_nor_remembered() {
+    for answer in [Err(RunError::TimedOut), Ok(sound_files(10, 45)), Ok(sound_files(45, 0))] {
+        let (service, cache, asked) = with_sound(move |_| answer.clone());
+        assert_eq!(service.resolve(&track(), &lyrics(), &Cancel::new(), false), Ok(None));
+        assert_eq!((asked.load(Ordering::SeqCst), cache.files().len()), (1, 0));
+    }
+}
+
+#[test]
+fn of_a_long_video_the_beginning_is_enough() {
+    let both = sound_files(10, 0);
+    let part = both[..both.len() - 30_000].to_vec();
+    let (service, _cache, _) = with_sound(move |_| Err(RunError::TooMuchOutput(part.clone())));
+    assert_found_by_sound(service.resolve(&track(), &lyrics(), &Cancel::new(), false).unwrap());
 }

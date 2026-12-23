@@ -1,6 +1,5 @@
 use super::*;
 use crate::app::{Effect, Event};
-use crate::mv_sync::EngineStatus;
 use crate::storage::Storage;
 use crate::text::tests::Squares;
 use crate::types::Track;
@@ -63,7 +62,7 @@ fn nothing_overlaps_or_sticks_out_in_any_language() {
             app.settings.visual_style = VisualStyle::TransparentText;
             with_update(&mut app);
             app.shortcut_ok = false;
-            app.engine = Some(EngineStatus::default());
+            app.engine_ready = Some(false);
             app.engine_error = "HTTP 503 ".repeat(8);
             app.handle(Event::Track(Some(Track { title: "很長的歌名".repeat(20), artist: "Somebody".into(), is_playing: true, ..Track::default() })), 0.0);
             let mut panel = Panel { scale, ..everything_open() };
@@ -94,7 +93,7 @@ fn no_label_is_cut_off_in_any_language() {
 fn what_is_held_down_looks_pressed_until_the_mouse_leaves() {
     let mut app = app("zh-TW");
     with_update(&mut app);
-    app.engine = Some(EngineStatus::default());
+    app.engine_ready = Some(false);
     let mut panel = everything_open();
     panel.update(&app, &mut Squares);
     let all: Vec<(Msg, Rect)> = panel.elements.iter().filter(|e| e.is_enabled).filter_map(|e| Some((e.msg.clone()?, e.rect))).collect();
@@ -127,7 +126,7 @@ fn what_is_held_down_looks_pressed_until_the_mouse_leaves() {
 fn every_part_does_something_and_can_be_reached_with_the_keyboard() {
     let mut app = app("zh-TW");
     with_update(&mut app);
-    app.engine = Some(EngineStatus::default());
+    app.engine_ready = Some(false);
     let mut panel = everything_open();
     panel.update(&app, &mut Squares);
     let all: Vec<Msg> = panel.elements.iter().filter_map(|e| e.msg.clone()).collect();
@@ -244,7 +243,7 @@ fn shots() {
             panel.focus = Some(Msg::Toggle(Toggle::SmartHide));
             panel.shows_focus = true;
         }
-        app.engine = Some(EngineStatus::default());
+        app.engine_ready = Some(false);
         panel.hover = Some(match name { "panel-first" => Msg::Close, "panel-all" => Msg::Toggle(Toggle::MvSync), _ => Msg::PickFont });
         panel.pressed = panel.hover.clone();
         panel.update(&app, &mut letters);

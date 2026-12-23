@@ -4,7 +4,6 @@ use crate::app::{Action, App, AskedBy, Change, CheckFeedback, UpdateProgress};
 use crate::appearance::{Appearance, Rgb, MAX_RADIUS, PRESETS, WEIGHTS};
 use crate::geometry::Rect;
 use crate::i18n::LANGUAGES;
-use crate::mv_sync::InstallStep;
 use crate::paint::{paint, Canvas, Paint, Stage};
 use crate::settings::{Lines, Position, Settings, VisualStyle};
 use crate::text::{Fit, Font, Shaped, Shaper};
@@ -367,19 +366,15 @@ impl Builder<'_> {
 
     fn engine(&mut self) {
         let app = self.app;
-        let is_ready = app.engine.as_ref().is_some_and(|e| e.ready());
         let (title, sub, button, badge) = if app.engine_installing {
-            let step = |key: &str, pct: &u32| app.tr(key, &[("pct", &pct.to_string())]);
-            let title = match &app.engine_step {
+            let title = match app.engine_progress {
                 None => app.t("engineInstallingTitle"),
-                Some(InstallStep::YtDlp(percent)) => step("engineDlStep1", percent),
-                Some(InstallStep::Ffmpeg(percent)) => step("engineDlStep2", percent),
-                Some(InstallStep::Finishing) => app.t("engineFinishing"),
+                Some(percent) => app.tr("engineDownloading", &[("pct", &percent.to_string())]),
             };
             (title, app.t("engineInstallingSub"), None, None)
-        } else if app.engine.is_none() {
+        } else if app.engine_ready.is_none() {
             ("…".to_string(), String::new(), None, None)
-        } else if is_ready {
+        } else if app.engine_ready == Some(true) {
             (app.t("engineReadyTitle"), app.t("engineReadyDesc"), None, Some(app.t("engineReadyBadge")))
         } else if !crate::mv_sync::CAN_INSTALL_ENGINE {
             (app.t("engineMissingTitle"), app.t("engineMissingDescMac"), Some((app.t(if app.has_copied() { "btnCopied" } else { "btnCopyBrew" }), true, Msg::Act(Action::CopyBrewCommand))), None)

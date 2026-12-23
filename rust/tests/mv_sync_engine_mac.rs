@@ -32,23 +32,35 @@ fn a_program_that_takes_too_long_or_is_not_wanted_any_more_is_ended() {
 }
 
 #[test]
+fn what_an_ended_program_has_started_cannot_go_on_sending() {
+    let dir = TempDir::new();
+    let file = dir.0.join("lines.txt");
+    let script = format!("/bin/sh -c 'for i in 1 2 3 4 5 6 7 8; do echo x || exit; echo $i >> \"{}\"; sleep 0.5; done'; true", file.display());
+    let written = || std::fs::read_to_string(&file).unwrap_or_default().lines().count();
+    let started = Instant::now();
+    let stop = || written() > 0 || started.elapsed() > Duration::from_secs(20);
+    assert_eq!(SystemPrograms.run(&sh(&script, 60_000), &stop), Err(RunError::Cancelled));
+    std::thread::sleep(Duration::from_secs(6));
+    assert!((1..8).contains(&written()), "it wrote all {} lines", written());
+}
+
+#[test]
 fn much_output_does_not_block_and_is_limited() {
     let megabytes = |n: u32, to: &str| sh(&format!("head -c {} /dev/zero {to}", n * 1024 * 1024), 20_000);
     assert_eq!(SystemPrograms.run(&megabytes(4, ""), &NEVER).unwrap().len(), 4 * 1024 * 1024);
     assert_eq!(SystemPrograms.run(&megabytes(4, "1>&2"), &NEVER).unwrap().len(), 0);
-    assert_eq!(SystemPrograms.run(&megabytes(31, ""), &NEVER), Err(RunError::TooMuchOutput));
+    assert!(matches!(SystemPrograms.run(&megabytes(31, ""), &NEVER), Err(RunError::TooMuchOutput(_))));
 }
 
 #[test]
-fn without_the_programs_every_way_is_tried_and_nothing_is_installed() {
+fn without_the_program_every_way_is_tried_and_nothing_is_installed() {
     let programs = Arc::new(FakePrograms::none());
     let bin = TempDir::new();
     let service = MvSync::with_programs(Arc::new(FakeHttp::new(|_| panic!("offline"))), None, Some(bin.0.clone()), programs.clone());
-    assert!(!service.engine_status().ready());
+    assert!(!service.engine_ready());
     let tried: Vec<String> = programs.runs.lock().unwrap().iter().map(|r| format!("{} {}", r.program.display(), r.args.join(" "))).collect();
-    assert_eq!(tried, ["ffmpeg -version", "yt-dlp --version"]);
+    assert_eq!(tried, ["yt-dlp --version"]);
     assert!(service.install_engine(&mut |_| {}).is_err());
-    std::fs::write(bin.0.join("ffmpeg"), "").unwrap();
     std::fs::write(bin.0.join("yt-dlp"), "").unwrap();
-    assert!(service.engine_status().ready(), "in the folder of the program, without .exe");
+    assert!(service.engine_ready(), "in the folder of the program, without .exe");
 }

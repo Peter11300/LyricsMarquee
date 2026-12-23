@@ -128,6 +128,14 @@ pub fn song(seed: u32, count: usize) -> Vec<f32> {
         .collect()
 }
 
-pub fn pcm(samples: &[f32]) -> Vec<u8> {
-    samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+/// What yt-dlp answers: the sound file of the song, then that of the video. Both are fixtures/mv_sound.m4a, which has 10
+/// seconds of one noise and 40 of another, and begin at these seconds of it.
+pub fn sound_files(song: i32, video: i32) -> Vec<u8> {
+    let from = |second: i32| {
+        let mut file = include_bytes!("../fixtures/mv_sound.m4a").to_vec();
+        let list = file.windows(4).position(|w| w == b"elst").unwrap();
+        file[list + 16..list + 20].copy_from_slice(&(second * 44_100).to_be_bytes());
+        file
+    };
+    [from(song), from(video)].concat()
 }

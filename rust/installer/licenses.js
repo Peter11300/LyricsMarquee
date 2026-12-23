@@ -19,7 +19,7 @@ for (const p of packages) {
   const folder = path.dirname(p.manifest_path);
   const files = fs.readdirSync(folder).filter((f) => /^(licen[cs]e|copying|notice|unlicense)/i.test(f) && fs.statSync(path.join(folder, f)).isFile());
   if (!files.length) missing.push(`${name} (${p.license})`);
-  for (const f of files) add(fs.readFileSync(path.join(folder, f), 'utf8').replace(/\r\n/g, '\n').trim(), `${name} (${p.license})`);
+  for (const f of files) add(fs.readFileSync(path.join(folder, f), 'utf8').replace(/\r\n/g, '\n').trim(), `${name} (${p.license})${/MPL/.test(p.license) ? `, source code: ${p.repository}` : ''}`); // the MPL asks to say where
 }
 const opencc = path.join(root, 'assets', 'opencc', 'licenses');
 for (const f of ['LICENSE', 'THIRD_PARTY_LICENSES.md', 'Apache-2.0.txt']) {

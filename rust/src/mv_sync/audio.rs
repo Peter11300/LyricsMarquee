@@ -107,14 +107,13 @@ fn normalize_bands(flux: &mut [f32], frames: usize) {
     }
 }
 
-/// `pcm` is mono 32-bit float, little endian, at `SAMPLE_RATE`.
-pub fn extract_spectral_flux(pcm: &[u8]) -> Features {
-    let samples: Vec<f32> = pcm.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+/// `samples`: one channel at `SAMPLE_RATE`.
+pub fn extract_spectral_flux(samples: &[f32]) -> Features {
     if samples.len() < FFT_SIZE + HOP_SIZE * 10 {
         return Features { data: Vec::new(), frames: 0 };
     }
     let n_frames = (samples.len() - FFT_SIZE) / HOP_SIZE;
-    let raw = band_energies(&samples, n_frames);
+    let raw = band_energies(samples, n_frames);
     let frames = n_frames.saturating_sub(1);
     let mut data: Vec<f32> = (0..frames * NUM_BANDS).map(|i| raw[i + NUM_BANDS] - raw[i]).collect();
     normalize_bands(&mut data, frames);

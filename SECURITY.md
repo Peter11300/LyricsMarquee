@@ -18,5 +18,4 @@ If you discover a security issue in LyricsMarquee, please open a private securit
   - `sponsor.ajay.app` (fetching public MV `music_offtopic` timestamps)
   - `youtube.com` / `music.youtube.com` (identifying MV video IDs & optional audio alignment)
   - `api.github.com` / `github.com` (checking for app updates, downloading updates and yt-dlp)
-  - `www.gyan.dev` (downloading ffmpeg for MV sync on Windows)
 - All releases are built transparently from source via GitHub Actions.
