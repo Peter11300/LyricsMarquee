@@ -14,7 +14,7 @@ use crate::http::{Http, Request, Response};
 use crate::lyrics_service::{normalize_for_compare, regex, score_candidate, Candidate, Lrclib, Query};
 use crate::track_parser::name_variants;
 use crate::types::{Cancel, Credit, Error, Line, Lyrics, Reading, Track};
-use crate::util::{encode_component, js_round, now_ms, query_string, sha1_hex};
+use crate::util::{clock_ms, encode_component, is_fresh, js_round, now_ms, query_string, sha1_hex};
 use files::{parse_lyricsfile, parse_ttml};
 use fit::{convert_line, fit_lines, with_breaks};
 use serde::{Deserialize, Serialize};
@@ -149,13 +149,13 @@ impl WordLyricsService {
         let mut state = self.index.lock().unwrap_or_else(|e| e.into_inner());
         let failed_lately = now_ms() - state.failed_at < INDEX_RETRY_MS;
         match &state.index {
-            Some(index) if failed_lately || now_ms() - index.checked_at < INDEX_MAX_AGE_MS => return Ok(index.clone()),
+            Some(index) if failed_lately || is_fresh(index.checked_at, INDEX_MAX_AGE_MS) => return Ok(index.clone()),
             None if failed_lately => return Err(Error::Failed("The AMLL song list could not be downloaded".into())),
             _ => {}
         }
         let old = self.read_json::<StoredIndex>(INDEX_FILE).filter(|s| !s.songs.is_empty());
         let list = match old {
-            Some(old) if now_ms() - old.checked_at < INDEX_MAX_AGE_MS => old,
+            Some(old) if is_fresh(old.checked_at, INDEX_MAX_AGE_MS) => old,
             old => match self.download_index(old.as_ref()) {
                 Ok(fresh) => {
                     self.write_json(INDEX_FILE, &fresh);
@@ -185,14 +185,14 @@ impl WordLyricsService {
         }
         let answer = self.get(request, &Cancel::new())?;
         if let (304, Some(old)) = (answer.status, old) {
-            return Ok(StoredIndex { checked_at: now_ms(), etag: old.etag.clone(), songs: old.songs.clone() });
+            return Ok(StoredIndex { checked_at: clock_ms(), etag: old.etag.clone(), songs: old.songs.clone() });
         }
         let songs: Vec<Song> = if answer.ok() { answer.text().split('\n').filter_map(read_index_row).collect() } else { Vec::new() };
         // A login page, an error page or half a file
         if songs.is_empty() || old.is_some_and(|o| songs.len() * 2 < o.songs.len()) {
             return Err(Error::Failed("Not the AMLL song list".into()));
         }
-        Ok(StoredIndex { checked_at: now_ms(), etag: answer.header("etag").unwrap_or("").into(), songs })
+        Ok(StoredIndex { checked_at: clock_ms(), etag: answer.header("etag").unwrap_or("").into(), songs })
     }
 
     fn from_amll(&self, search: &Search) -> Result<Vec<Found>, Error> {
@@ -275,7 +275,7 @@ impl WordLyricsService {
         // "None" may only mean that nothing fits these line lyrics; with better ones it is worth asking again
         let checked_with = sha1_hex(&serde_json::to_string(base.map_or(&[][..], |b| &b.synced_lines))?);
         let cached = if bypass_cache { None } else { self.read_json::<Value>(&cache_name) };
-        if let Some(cached) = cached.filter(|c| c["savedAt"].as_f64().is_some_and(|at| now_ms() - at < CACHE_MAX_AGE_MS)) {
+        if let Some(cached) = cached.filter(|c| c["savedAt"].as_f64().is_some_and(|at| is_fresh(at, CACHE_MAX_AGE_MS))) {
             if cached["found"].is_null() && cached["checkedWith"] == checked_with.as_str() {
                 return Ok(None);
             }
@@ -296,7 +296,7 @@ impl WordLyricsService {
             };
             for found in candidates {
                 if let Some(shown) = present(&found) {
-                    self.write_json(&cache_name, &json!({ "savedAt": now_ms(), "found": found }));
+                    self.write_json(&cache_name, &json!({ "savedAt": clock_ms(), "found": found }));
                     return Ok(Some(shown));
                 }
             }
@@ -304,7 +304,7 @@ impl WordLyricsService {
         if !is_complete {
             return Err(Error::Unavailable);
         }
-        self.write_json(&cache_name, &json!({ "savedAt": now_ms(), "found": null, "checkedWith": checked_with }));
+        self.write_json(&cache_name, &json!({ "savedAt": clock_ms(), "found": null, "checkedWith": checked_with }));
         Ok(None)
     }
 }

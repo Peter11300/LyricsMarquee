@@ -79,7 +79,8 @@ pub fn parse_ttml(ttml: &str) -> Vec<Line> {
 }
 
 struct Span {
-    has_role: bool,
+    is_aside: bool,
+    is_base: bool,
     time: f64,
     end: f64,
 }
@@ -88,30 +89,46 @@ fn read_paragraph(inner: &str) -> (String, Vec<Word>) {
     let mut words: Vec<Word> = Vec::new();
     let mut plain = String::new();
     let mut open: Vec<Span> = Vec::new(); // spans we are inside of
-    let mut roles = 0; // how many of them are something else than the lyrics
-    for part in regex!(r"<(/?)span(?-u:\b)([^<>]*)>|([^<]+)").captures_iter(inner) {
-        let Some(chars) = part.get(3) else {
-            let attrs = &part[2];
+    let mut asides = 0; // how many of them are something else than the lyrics
+    let mut untimed = usize::MAX; // the word that takes its time from how it is read
+    for part in regex!(r"<(/?)span(?-u:\b)([^<>]*)>|<br(?-u:\b)[^<>]*(>)|</?[A-Za-z][^<>]*>|([^<]+)").captures_iter(inner) {
+        if let Some(attrs) = part.get(2).map(|a| a.as_str()) {
             if !part[1].is_empty() {
-                roles -= open.pop().is_some_and(|s| s.has_role) as usize;
+                asides -= open.pop().is_some_and(|s| s.is_aside) as usize;
             } else if !attrs.ends_with('/') {
                 let has_role = attribute(attrs, regex!(r#"\sttm:role="([^"]*)""#)).is_some_and(|r| !r.is_empty());
-                let (time, end) = begin_and_end(attrs);
-                roles += has_role as usize;
-                open.push(Span { has_role, time, end });
+                let ruby = attribute(attrs, regex!(r#"\stts:ruby="([^"]*)""#)).unwrap_or("container");
+                let is_reading = !matches!(ruby, "container" | "baseContainer" | "base");
+                let is_aside = has_role || is_reading;
+                let (mut time, mut end) = begin_and_end(attrs);
+                if let Some(word) = words.get_mut(untimed).filter(|_| is_reading && end >= time) {
+                    word.time = word.time.min(time); // that of the first reading, as it was unknown
+                    word.end = end;
+                }
+                if let Some(around) = open.last().filter(|_| ruby == "base" && !(end >= time)) {
+                    (time, end) = (around.time, around.end);
+                }
+                asides += is_aside as usize;
+                open.push(Span { is_aside, is_base: ruby == "base", time, end });
             }
             continue;
-        };
-        if roles > 0 {
-            continue;
         }
-        let text = decode(chars.as_str());
+        let text = match (part.get(3), part.get(4)) {
+            _ if asides > 0 => continue,
+            (Some(_), _) => " ".to_string(), // the line goes on below
+            (_, Some(chars)) => decode(chars.as_str()),
+            _ => continue, // a tag that says nothing about the words
+        };
         if js_trim(&text).is_empty() && text.contains('\n') {
             continue; // line breaks between the tags of a formatted file
         }
         plain += &text;
         match (open.last(), words.last_mut()) {
             (Some(span), _) if span.time.is_finite() && span.end.is_finite() => words.push(Word { time: span.time, end: span.end, text }),
+            (Some(Span { is_base: true, time, end, .. }), _) => {
+                untimed = words.len();
+                words.push(Word { time: *time, end: *end, text });
+            }
             (_, Some(last)) => last.text += &text,
             _ => {}
         }

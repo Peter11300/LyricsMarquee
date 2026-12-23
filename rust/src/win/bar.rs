@@ -74,8 +74,8 @@ pub struct Bar {
     is_clickable: bool,
     /// Where it was when the user took it in the hand; until it is let go it must not be put anywhere else.
     dragged_from: Option<Rect>,
-    /// With the way from the mouse to the edge, so the bar does not jump when a handle is taken.
-    pulled: Option<(Edge, f64)>,
+    /// With the way from the mouse to the edge, so the bar does not jump when a handle is taken, and its width then.
+    pulled: Option<(Edge, f64, f64)>,
 }
 
 fn extended_style(is_clickable: bool) -> WINDOW_EX_STYLE {
@@ -188,7 +188,7 @@ impl Bar {
 
     /// `x` of the screen, in pixels.
     fn pull(&mut self, x: f64, keep_centered: bool, letters: &mut Letters) {
-        let Some((edge, grip)) = self.pulled else { return };
+        let Some((edge, grip, _)) = self.pulled else { return };
         let s = self.scale;
         let unit = |v: f64| v / s;
         let area = shell::screens().around(self.rect).work.width / s;
@@ -200,8 +200,9 @@ impl Bar {
 }
 
 fn finish_pull(p: &mut Program, is_automatic: bool) {
-    if p.bar.pulled.take().is_none() && !is_automatic {
-        return;
+    let was_pulled = p.bar.pulled.take().is_some_and(|(.., width)| width != p.bar.rect.width);
+    if !was_pulled && !is_automatic {
+        return; // only a click
     }
     let (x, y) = shell::screens().corner(p.bar.rect);
     let width = (p.bar.rect.width / p.bar.scale).round();
@@ -255,7 +256,7 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
                 // SAFETY: plain call for our own window
                 unsafe { SetCapture(window) };
                 let x = point().0;
-                with(move |p| p.bar.pulled = Some(if zone == Zone::Left { (Edge::Left, -x) } else { (Edge::Right, p.bar.rect.width - x) }));
+                with(move |p| p.bar.pulled = Some(if zone == Zone::Left { (Edge::Left, -x, p.bar.rect.width) } else { (Edge::Right, p.bar.rect.width - x, p.bar.rect.width) }));
             }
             Zone::Bar => {}
         },
@@ -345,6 +346,25 @@ mod tests {
                     });
                 }
             }
+        });
+    }
+
+    #[test]
+    fn a_click_on_a_handle_leaves_the_automatic_width() {
+        let dir = crate::user_file::tests::TempDir::new();
+        super::super::tests::with_program(&dir.0, || {
+            with(|p| p.act(Action::ToggleDrag));
+            let (window, before) = read(|p| (p.bar.window, p.bar.rect)).unwrap();
+            let at = |x: f64| Some(LPARAM(((before.height / 2.0) as isize) << 16 | x as isize));
+            // SAFETY: messages to our own window
+            let press = |way: f64| unsafe {
+                SendMessageW(window, WM_LBUTTONDOWN, None, at(9.0));
+                SendMessageW(window, WM_MOUSEMOVE, None, at(9.0 + way));
+                SendMessageW(window, WM_LBUTTONUP, None, at(9.0));
+                read(|p| p.app.settings.custom_width).unwrap()
+            };
+            assert_eq!(press(0.0), None);
+            assert!(press(30.0).is_some_and(|width| width < before.width));
         });
     }
 

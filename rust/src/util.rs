@@ -1,10 +1,41 @@
 //! Small helpers that behave like their JavaScript counterparts, so numbers and cache names match the Electron version.
 
 use sha1::{Digest, Sha1};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::LazyLock;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-pub fn now_ms() -> f64 {
+/// What the clock of the computer says, in Unix milliseconds. It can be set at any time, also back: only for what is
+/// kept in files, and to understand the times other programs tell.
+pub fn clock_ms() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
+}
+
+/// For everything that waits or moves: Unix milliseconds as well, but once the program runs they only go on evenly.
+pub fn now_ms() -> f64 {
+    static START: LazyLock<(Instant, f64)> = LazyLock::new(|| (Instant::now(), clock_ms()));
+    START.1 + START.0.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Whether something was written down less than `max_age` ago. One from the future was written with a wrong clock.
+pub fn is_fresh(written_at: f64, max_age: f64) -> bool {
+    (0.0..max_age).contains(&(clock_ms() - written_at))
+}
+
+/// Turns the times a player tells, which are those of the clock, into ours. Each is only looked at once: when the clock
+/// is set while a song plays, its lyrics must not jump or stop.
+#[derive(Default)]
+pub struct Told(Option<(f64, f64)>);
+
+impl Told {
+    pub fn own_time(&mut self, told: f64) -> f64 {
+        self.convert(told, clock_ms(), now_ms())
+    }
+    fn convert(&mut self, told: f64, clock: f64, now: f64) -> f64 {
+        let known = self.0.filter(|(last, _)| *last == told).map(|(_, own)| own);
+        let own = known.unwrap_or_else(|| now - (clock - told).max(0.0));
+        self.0 = Some((told, own));
+        own
+    }
 }
 
 /// `Math.round`: halves go up, also below zero.
@@ -92,6 +123,44 @@ mod tests {
     fn writes_addresses_like_javascript() {
         assert_eq!(query_string(&[("q", "周杰倫 晴天 (Live) & more~*'")]), "q=%E5%91%A8%E6%9D%B0%E5%80%AB+%E6%99%B4%E5%A4%A9+%28Live%29+%26+more%7E*%27");
         assert_eq!(encode_component("a b/('!~*)晴"), "a%20b%2F('!~*)%E6%99%B4");
+    }
+
+    #[test]
+    fn a_clock_that_is_set_moves_no_lyrics() {
+        let mut told = Told::default();
+        let (clock, now) = (1e12, 1e12 + 5.0);
+        assert_eq!(told.convert(clock - 3000.0, clock, now), now - 3000.0, "reported three seconds ago");
+        for set in [-3600e3, 3600e3] {
+            assert_eq!(told.convert(clock - 3000.0, clock + 900.0 + set, now + 900.0), now - 3000.0, "the same report again");
+        }
+        let later = clock - 3600e3 + 10_000.0; // with the clock set back
+        assert_eq!(told.convert(later, later + 500.0, now + 10_500.0), now + 10_000.0);
+        assert_eq!(told.convert(later + 1e6, later, now), now, "from the future");
+    }
+
+    #[test]
+    fn our_own_time_agrees_with_the_clock_and_never_goes_back() {
+        assert!((now_ms() - clock_ms()).abs() < 1000.0);
+        let times: Vec<f64> = (0..1000).map(|_| now_ms()).collect();
+        assert!(times.windows(2).all(|t| t[0] <= t[1]));
+        assert!(is_fresh(clock_ms() - 50.0, 100.0) && !is_fresh(clock_ms() - 150.0, 100.0) && !is_fresh(clock_ms() + 5000.0, 100.0));
+    }
+
+    /// Deadlines and movements go wrong when the clock is set, which no other test would notice.
+    #[test]
+    fn nothing_else_looks_at_the_clock_of_the_computer() {
+        fn look(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                if entry.is_dir() {
+                    look(&entry, found);
+                } else if std::fs::read_to_string(&entry).is_ok_and(|code| code.contains(concat!("System", "Time"))) {
+                    found.push(entry.file_name().unwrap().to_string_lossy().into_owned());
+                }
+            }
+        }
+        let mut found = vec![];
+        look(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert_eq!(found, ["util.rs"]);
     }
 
     #[test]

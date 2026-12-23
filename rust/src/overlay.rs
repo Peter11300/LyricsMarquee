@@ -1,6 +1,6 @@
 //! The lyrics bar: what is on it at a given moment, drawn into memory. No window, no clock.
 
-use crate::app::{App, LyricsStatus, SYSTEM_SOURCE};
+use crate::app::{App, LyricsStatus, NOTICE_MS, SYSTEM_SOURCE};
 use crate::appearance::Rgb;
 use crate::geometry::Rect;
 use crate::paint::{mix_colors, paint, Canvas, Mask, Paint, Stage};
@@ -17,7 +17,6 @@ const RESTING_MS: f64 = 500.0;
 const EQ_STEP_MS: f64 = 125.0;
 const POP_MS: f64 = 280.0;
 const GLIDE_MS: f64 = 420.0;
-const NOTICE_MS: f64 = 1800.0;
 const NOTICE_FADE_MS: f64 = 150.0;
 const DRAG_GREEN: Rgb = Rgb(0x6e, 0xe7, 0xb7);
 const PILL: f64 = 999.0;

@@ -132,8 +132,8 @@ pub struct Bar {
     /// Where it was and where the mouse was when the user took it in the hand; until it is let go it must not be put
     /// anywhere else.
     dragged: Option<(Rect, (f64, f64))>,
-    /// With the way from the mouse to the edge, so the bar does not jump when a handle is taken.
-    pulled: Option<(Edge, f64)>,
+    /// With the way from the mouse to the edge, so the bar does not jump when a handle is taken, and its width then.
+    pulled: Option<(Edge, f64, f64)>,
 }
 
 impl Bar {
@@ -239,15 +239,15 @@ impl Bar {
             Zone::Lock => app.act(Action::ToggleDrag, now_ms()),
             // Twice on a handle: as wide as it wants to be
             Zone::Left | Zone::Right if clicks == 2 => self.finish_pull(app, true),
-            Zone::Left => self.pulled = Some((Edge::Left, self.rect.x - x)),
-            Zone::Right => self.pulled = Some((Edge::Right, self.rect.right() - x)),
+            Zone::Left => self.pulled = Some((Edge::Left, self.rect.x - x, self.rect.width)),
+            Zone::Right => self.pulled = Some((Edge::Right, self.rect.right() - x, self.rect.width)),
             Zone::Bar => self.dragged = Some((self.rect, (x, y))),
         }
     }
 
     /// `x` of the screen.
     fn pull(&mut self, x: f64, keep_centered: bool, letters: &mut Letters) {
-        let Some((edge, grip)) = self.pulled else { return };
+        let Some((edge, grip, _)) = self.pulled else { return };
         let area = shell::screens(self.window.mtm()).around(self.rect).work.width;
         let (left, width) = resize_from_edge(self.rect, edge, x + grip, keep_centered, area);
         self.move_to(Rect { x: left.round(), width: width.round(), ..self.rect });
@@ -255,8 +255,9 @@ impl Bar {
     }
 
     fn finish_pull(&mut self, app: &mut App, is_automatic: bool) {
-        if self.pulled.take().is_none() && !is_automatic {
-            return;
+        let was_pulled = self.pulled.take().is_some_and(|(.., width)| width != self.rect.width);
+        if !was_pulled && !is_automatic {
+            return; // only a click
         }
         let (x, y) = shell::screens(self.window.mtm()).corner(self.rect);
         app.resized((!is_automatic).then_some(self.rect.width.round()), x, y);

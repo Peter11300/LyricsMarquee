@@ -92,9 +92,10 @@ impl App {
         if works { text } else { text.replace(&format!("({shortcut})"), "").trim().to_string() }
     }
 
-    /// The shortcut another program has taken, for the settings window.
-    pub fn taken_shortcut(&self) -> Option<&'static str> {
-        (!self.shortcut_ok).then_some(SHORTCUT_LABEL)
+    /// What the settings window says about shortcuts another program has taken.
+    pub fn taken_shortcuts(&self) -> Vec<String> {
+        [(self.shortcut_ok, "shortcutTaken", SHORTCUT_LABEL), (self.play_shortcut_ok, "playShortcutTaken", PLAY_SHORTCUT_LABEL)]
+            .into_iter().filter(|(works, ..)| !works).map(|(_, key, shortcut)| self.tr(key, &[("shortcut", shortcut)])).collect()
     }
 
     /// One entry for each choice, the current one marked.

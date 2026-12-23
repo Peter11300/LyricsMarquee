@@ -476,6 +476,10 @@ fn the_menu_shows_shortcuts_only_when_they_work() {
     b.app.shortcut_ok = false;
     assert!(find(&b.app, |a| *a == Action::PlayPause).0.ends_with(&format!("({PLAY_SHORTCUT_LABEL})")));
     assert!(!find(&b.app, |a| *a == Action::ToggleVisible).0.contains(SHORTCUT_LABEL));
+    // The settings window names each one that does not
+    assert!(matches!(&b.app.taken_shortcuts()[..], [text] if text.contains(SHORTCUT_LABEL)));
+    b.app.play_shortcut_ok = false;
+    assert!(matches!(&b.app.taken_shortcuts()[..], [_, text] if text.contains(PLAY_SHORTCUT_LABEL)));
 }
 
 #[test]
@@ -566,15 +570,19 @@ fn there_is_one_update_question_at_most_and_none_while_downloading() {
 #[test]
 fn later_asks_again_after_three_days() {
     let mut b = Bench::new();
-    b.now = 1e12;
     b.checked(AskedBy::Timer);
     b.handle(Event::UpdateAnswer { id: b.questions()[0], choice: 2 });
-    b.now += 2.9 * 24.0 * 3600e3;
+    b.app.settings.dismissed_update_at -= 2.9 * 24.0 * 3600e3;
     b.checked(AskedBy::Timer);
     assert_eq!(b.questions().len(), 1);
-    b.now += 0.2 * 24.0 * 3600e3;
+    b.app.settings.dismissed_update_at -= 0.2 * 24.0 * 3600e3;
     b.checked(AskedBy::Timer);
     assert_eq!(b.questions().len(), 2);
+    // Answered while the clock was years ahead
+    b.handle(Event::UpdateAnswer { id: b.questions()[1], choice: 2 });
+    b.app.settings.dismissed_update_at += 1e11;
+    b.checked(AskedBy::Timer);
+    assert_eq!(b.questions().len(), 3);
 }
 
 #[test]

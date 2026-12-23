@@ -4,6 +4,7 @@
 mod bar;
 pub mod letters;
 mod media;
+mod old_version;
 mod reader;
 mod search_window;
 mod settings_window;
@@ -82,8 +83,11 @@ fn with(task: impl FnOnce(&mut Program) + 'static) {
         let Ok(mut program) = program.try_borrow_mut() else { return false };
         let Some(program) = program.as_mut() else { return false };
         while let Some(task) = TASKS.with_borrow_mut(|tasks| tasks.pop_front()) {
-            task(program);
-            program.settle();
+            // One song that breaks this must not take the program away with it; what went wrong is in the log by now
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                task(program);
+                program.settle();
+            }));
         }
         true
     });
@@ -97,7 +101,7 @@ fn quietly(task: impl FnOnce(&mut Program)) {
     PROGRAM.with(|program| {
         if let Ok(mut program) = program.try_borrow_mut() {
             if let Some(program) = program.as_mut() {
-                task(program);
+                let _ = catch_unwind(AssertUnwindSafe(|| task(program)));
             }
         }
     });
@@ -344,6 +348,9 @@ fn try_run(dir: PathBuf) -> Result<()> {
     if is_second(&title) {
         return Ok(());
     }
+    if let Err(err) = old_version::end(&title) {
+        log_error(&dir, "start", &format!("the Electron version did not end: {err}"));
+    }
     // SAFETY: plain calls; the window procedure is ready for messages before the program exists
     let window = unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -395,6 +402,17 @@ fn try_run(dir: PathBuf) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_breaks_down_does_not_take_the_program_away() {
+        let dir = crate::user_file::tests::TempDir::new();
+        with_program(&dir.0, || {
+            with(|_| panic!("on purpose"));
+            quietly(|_| panic!("on purpose"));
+            with(|p| p.act(Action::ToggleDrag));
+            assert_eq!(read(|p| p.app.is_unlocked()), Some(true));
+        });
+    }
 
     /// Runs `test` with a program whose files are in `dir`; nobody looks for players or runs its message loop.
     pub fn with_program(dir: &std::path::Path, test: impl FnOnce()) {

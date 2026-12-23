@@ -345,10 +345,9 @@ impl Builder<'_> {
             *s = strong;
         }
         let mut height = h;
-        if let Some(shortcut) = self.app.taken_shortcut() {
-            let text = self.app.tr("shortcutTaken", &[("shortcut", shortcut)]);
+        for text in self.app.taken_shortcuts() {
             height += self.k(6.0);
-            height += self.text(x + px, self.y + py + height, text, wide, Fit::Wrapped(width - 2.0 * px), WARNING).1;
+            height += self.text(x + px, self.y + py + height, text, wide.clone(), Fit::Wrapped(width - 2.0 * px), WARNING).1;
         }
         self.out[index].rect = Rect { x, y: self.y, width, height: height + 2.0 * py };
         self.y += height + 2.0 * py + self.k(12.0);
@@ -371,7 +370,7 @@ impl Builder<'_> {
         } else if is_ready {
             (app.t("engineReadyTitle"), app.t("engineReadyDesc"), None, Some(app.t("engineReadyBadge")))
         } else if !crate::mv_sync::CAN_INSTALL_ENGINE {
-            (app.t("engineMissingTitle"), app.t("engineMissingDescMac"), Some((app.t("btnCopyBrew"), true, Msg::Act(Action::CopyBrewCommand))), None)
+            (app.t("engineMissingTitle"), app.t("engineMissingDescMac"), Some((app.t(if app.has_copied() { "btnCopied" } else { "btnCopyBrew" }), true, Msg::Act(Action::CopyBrewCommand))), None)
         } else {
             let has_failed = !app.engine_error.is_empty();
             let sub = if has_failed { app.engine_error.clone() } else { app.t("engineMissingDescWin") };

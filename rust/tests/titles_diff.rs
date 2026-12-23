@@ -1,6 +1,6 @@
-//! The title functions against what the JavaScript version answers (tools/gen_title_fixtures.js).
+//! The title functions give the answers that were written down (see golden/mod.rs).
 
-use std::io::Read;
+mod golden;
 
 use lyrics_marquee::track_parser::*;
 use lyrics_marquee::title_cleaner::strip_noise;
@@ -16,69 +16,33 @@ fn parsed(title: &str, channel: &str, trust: bool) -> Value {
     json!([p.title, p.artist, p.alternates.iter().map(pair).collect::<Vec<_>>()])
 }
 
-/// The same answers in the same order as the generator writes them.
-fn answers(title: &str, channel: &str) -> [(&'static str, Value); 12] {
+/// In the order of the file.
+fn answers(title: &str, channel: &str) -> [Value; 12] {
     let non_music: String = SOURCES
         .iter()
         .flat_map(|source| DURATIONS.iter().map(move |&d| if is_likely_non_music(title, channel, d, source) { '1' } else { '0' }))
         .collect();
     [
-        ("parse", parsed(title, channel, false)),
-        ("parse, trusted", parsed(title, channel, true)),
-        ("name_variants(title)", json!(name_variants(title))),
-        ("artist_variants(channel)", json!(artist_variants(channel))),
-        ("artist_variants(title)", json!(artist_variants(title))),
-        ("name_variants(channel)", json!(name_variants(channel))),
-        ("strip_noise(title)", json!(strip_noise(title))),
-        ("strip_noise(channel)", json!(strip_noise(channel))),
-        ("is_cover_title", json!(is_cover_title(title))),
-        ("is_label_channel", json!(is_label_channel(channel))),
-        ("is_music_player", json!(is_music_player(channel))),
-        ("is_likely_non_music", json!(non_music)),
+        parsed(title, channel, false),
+        parsed(title, channel, true),
+        json!(name_variants(title)),
+        json!(artist_variants(channel)),
+        json!(artist_variants(title)),
+        json!(name_variants(channel)),
+        json!(strip_noise(title)),
+        json!(strip_noise(channel)),
+        json!(is_cover_title(title)),
+        json!(is_label_channel(channel)),
+        json!(is_music_player(channel)),
+        json!(non_music),
     ]
 }
 
-fn compare(packed: &[u8]) {
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(packed).read_to_string(&mut text).expect("gzip");
-    let cases: Vec<Vec<Value>> = serde_json::from_str(&text).expect("json");
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let differences: Vec<String> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|first| {
-                let cases = &cases;
-                scope.spawn(move || {
-                    let mut found = Vec::new();
-                    for case in cases.iter().skip(first).step_by(threads) {
-                        let (title, channel) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
-                        for ((name, ours), theirs) in answers(title, channel).into_iter().zip(&case[2..]) {
-                            if ours != *theirs {
-                                found.push(format!("{name} of {title:?} by {channel:?}\n  rust {ours}\n  js   {theirs}"));
-                            }
-                        }
-                    }
-                    found
-                })
-            })
-            .collect();
-        workers.into_iter().flat_map(|w| w.join().unwrap()).collect()
-    });
-    let shown = differences.iter().take(8).cloned().collect::<Vec<_>>().join("\n");
-    assert!(differences.is_empty(), "{} differences in {} cases:\n{shown}", differences.len(), cases.len());
-}
-
 #[test]
-fn gives_what_the_javascript_version_gives() {
-    compare(include_bytes!("fixtures/titles_cases.json.gz"));
-}
-
-#[test]
-fn gives_what_the_javascript_version_gives_for_many_more_titles() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/target/titles_big.json.gz");
-    match std::fs::read(path) {
-        Ok(packed) => compare(&packed),
-        Err(_) => eprintln!("SKIPPED: no {path}; write it with `node rust/tools/gen_title_fixtures.js 200000`"),
-    }
+fn titles_are_read_as_before() {
+    const FILE: &str = "titles_cases.json.gz";
+    let (cases, differences) = golden::compare(&golden::load(FILE), 2, |c| answers(c[0].as_str().unwrap(), c[1].as_str().unwrap()).into());
+    golden::settle(FILE, &cases, &differences);
 }
 
 #[test]

@@ -2,9 +2,11 @@
 
 use super::shell::class_name;
 use crate::app::{Event, SYSTEM_SOURCE};
+use crate::play_pause::{press, Player};
 use crate::track_parser::{is_music_player, parse_track_metadata};
 use crate::types::Track;
-use crate::util::now_ms;
+use crate::util::{now_ms, Told};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use windows::core::{Error, Result, RuntimeType};
@@ -19,9 +21,6 @@ use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, GWL_STYLE, WS_CAPTION};
 
 const LOOK_EVERY: Duration = Duration::from_millis(900);
-/// Pressing play / pause a second time soon after brings back what the first press paused, even when another player is
-/// still running and has taken its place on the lyrics bar.
-const UNDO_PAUSE: Duration = Duration::from_secs(10);
 /// A player that hangs must not take the lyrics of all others with it.
 const LONGEST_ANSWER: Duration = Duration::from_secs(3);
 const TICKS_1601_TO_1970: i64 = 116_444_736_000_000_000; // of 100 ns
@@ -55,13 +54,22 @@ fn is_status(session: &Session, status: Status) -> bool {
     session.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).is_ok_and(|s| s == status)
 }
 
+impl Player for Session {
+    fn is_paused(&self) -> bool {
+        is_status(self, Status::Paused)
+    }
+    fn toggle(&self) -> bool {
+        self.TryTogglePlayPauseAsync().and_then(wait_for).unwrap_or(false)
+    }
+}
+
 /// The first one that plays, else the one Windows thinks is current. An error: this manager is of no use any more.
 fn choose(manager: &Manager) -> Result<Option<Session>> {
     let playing = manager.GetSessions()?.into_iter().find(|s| is_status(s, Status::Playing));
     Ok(playing.or_else(|| manager.GetCurrentSession().ok()))
 }
 
-fn read(session: &Session) -> Result<Option<Track>> {
+fn read(session: &Session, told: &mut Told) -> Result<Option<Track>> {
     let properties = wait_for(session.TryGetMediaPropertiesAsync()?)?;
     let raw_title = properties.Title()?.to_string_lossy();
     if raw_title.is_empty() {
@@ -87,7 +95,7 @@ fn read(session: &Session) -> Result<Option<Track>> {
         is_playing,
         playback_rate: rate.unwrap_or(if is_playing { 1.0 } else { 0.0 }),
         source: source.into(),
-        captured_at: updated.map_or_else(now_ms, |t| t as f64 / 1e4),
+        captured_at: updated.map_or_else(now_ms, |t| told.own_time(t as f64 / 1e4)),
         has_accurate_timestamp: position.is_some() && duration.is_some(),
         raw_title, raw_artist,
         is_manual: false,
@@ -122,8 +130,10 @@ pub fn watch(requests: &Receiver<()>, send: impl Fn(Event)) {
     // SAFETY: this thread has no other use of COM
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut manager: Option<Manager> = None;
-    let mut paused_by_us: Option<(Session, Instant)> = None;
+    let mut paused_by_us = None;
+    let mut failures = 0;
     let mut was_fullscreen = false;
+    let mut told = Told::default();
     loop {
         // Asked for again when it failed: right after the start of Windows the service may not run yet, and it may be
         // started again later
@@ -138,21 +148,20 @@ pub fn watch(requests: &Receiver<()>, send: impl Fn(Event)) {
             was_fullscreen = is_fullscreen;
             send(Event::Fullscreen(is_fullscreen));
         }
-        send(Event::Track(chosen.as_ref().and_then(|s| read(s).ok().flatten())));
+        // Titles come from strangers: one that breaks this must not keep the shortcut from working
+        let track = chosen.as_ref().map_or(Some(None), |s| catch_unwind(AssertUnwindSafe(|| read(s, &mut told))).ok().and_then(Result::ok));
+        failures = if track.is_some() { 0 } else { failures + 1 };
+        // A player that does not answer once still plays: its lyrics stay
+        if track.is_some() || failures > 1 {
+            send(Event::Track(track.flatten()));
+        }
 
         match requests.recv_timeout(LOOK_EVERY) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
             Ok(()) => {
-                let undo = paused_by_us.take().filter(|(s, at)| at.elapsed() < UNDO_PAUSE && is_status(s, Status::Paused)).map(|(s, _)| s);
-                let is_undo = undo.is_some();
-                let worked = undo.or(chosen).is_some_and(|session| {
-                    if !is_undo && is_status(&session, Status::Playing) {
-                        paused_by_us = Some((session.clone(), Instant::now()));
-                    }
-                    session.TryTogglePlayPauseAsync().and_then(wait_for).unwrap_or(false)
-                });
-                send(Event::PlayPause(worked));
+                let is_playing = chosen.as_ref().is_some_and(|s| is_status(s, Status::Playing));
+                send(Event::PlayPause(press(chosen, is_playing, &mut paused_by_us, Instant::now())));
             }
         }
     }

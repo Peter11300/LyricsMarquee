@@ -307,7 +307,7 @@ unsafe extern "system" fn bring_to_front(window: HWND, note: u32, _: WPARAM, _: 
         // SAFETY: `slot` is 0 or the number inside the `Arc` that `Question` holds during the dialog
         unsafe {
             if let Some(slot) = (slot as *const AtomicIsize).as_ref() {
-                slot.store(window.0 as isize, Ordering::SeqCst);
+                opened(slot, window);
             }
             let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
             let _ = SetForegroundWindow(window);
@@ -316,10 +316,23 @@ unsafe extern "system" fn bring_to_front(window: HWND, note: u32, _: WPARAM, _: 
     S_OK
 }
 
-/// "Install the new version?" on its own thread, so the lyrics go on.
+/// "Install the new version?" on its own thread, so the lyrics go on. Inside is its window, 0 when there is none.
 pub struct Question(Arc<AtomicIsize>);
 
 const LATER: i32 = 102;
+/// Instead of the window: it is to be closed as soon as it opens.
+const UNWANTED: isize = -1;
+
+fn opened(slot: &AtomicIsize, window: HWND) {
+    if slot.swap(window.0 as isize, Ordering::SeqCst) == UNWANTED {
+        press_later(window);
+    }
+}
+
+fn press_later(window: HWND) {
+    // SAFETY: a message to a window that is gone does nothing
+    let _ = unsafe { PostMessageW(Some(window), TDM_CLICK_BUTTON.0 as u32, WPARAM(LATER as usize), LPARAM(0)) };
+}
 
 impl Question {
     pub fn ask(id: u64, title: String, message: String, detail: String, buttons: [String; 3]) -> Self {
@@ -353,10 +366,9 @@ impl Question {
     }
 
     pub fn close(&self) {
-        let window = self.0.load(Ordering::SeqCst);
-        if window != 0 {
-            // SAFETY: a message to a window that is gone does nothing
-            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), TDM_CLICK_BUTTON.0 as u32, WPARAM(LATER as usize), LPARAM(0)) };
+        let window = self.0.swap(UNWANTED, Ordering::SeqCst);
+        if window != 0 && window != UNWANTED {
+            press_later(HWND(window as *mut _));
         }
     }
 }
@@ -434,6 +446,31 @@ pub fn dark_control(message: u32, dc: WPARAM) -> LRESULT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_that_is_closed_before_it_opens_closes_as_soon_as_it_does() {
+        // SAFETY: plain calls for our own window, which is never shown
+        unsafe {
+            let window = CreateWindowExW(WS_EX_TOOLWINDOW, windows::core::w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            let is_pressed = || {
+                let mut message = MSG::default();
+                PeekMessageW(&mut message, Some(window), TDM_CLICK_BUTTON.0 as u32, TDM_CLICK_BUTTON.0 as u32, PM_REMOVE).as_bool() && message.wParam.0 == LATER as usize
+            };
+            let question = Question(Arc::default());
+            question.close();
+            question.close();
+            assert!(!is_pressed());
+            opened(&question.0, window);
+            assert!(is_pressed());
+
+            let question = Question(Arc::default());
+            opened(&question.0, window);
+            assert!(!is_pressed(), "nobody wants it to close");
+            question.close();
+            assert!(is_pressed());
+            let _ = DestroyWindow(window);
+        }
+    }
 
     #[test]
     fn switched_off_in_the_task_manager_can_be_switched_on_again_here() {

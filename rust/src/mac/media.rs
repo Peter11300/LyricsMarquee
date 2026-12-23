@@ -7,9 +7,10 @@ use super::scripts;
 use crate::app::{Event, SYSTEM_SOURCE};
 use crate::geometry::Rect;
 use crate::mv_sync::{Programs, Run, RunError, SystemPrograms};
+use crate::play_pause::{self, press};
 use crate::track_parser::{is_music_player, parse_track_metadata};
 use crate::types::Track;
-use crate::util::now_ms;
+use crate::util::{now_ms, Told};
 use objc2::rc::autoreleasepool;
 use objc2_core_foundation::{CFArray, CFDictionary, CFRetained, CFString, CGRect};
 use objc2_core_graphics::*;
@@ -25,7 +26,6 @@ use std::time::{Duration, Instant};
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// Pressing play / pause a second time soon after brings back what the first press paused, even when another player is
 /// still running and has taken its place on the lyrics bar.
-const UNDO_PAUSE: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_secs(3);
 /// media-control that ran this long did not stumble over how it was called.
 const RAN_WELL: Duration = Duration::from_secs(10);
@@ -81,7 +81,7 @@ fn heard(line: &str) -> Option<Option<Track>> {
         is_playing,
         playback_rate: rate.unwrap_or(if is_playing { 1.0 } else { 0.0 }),
         source: source.into(),
-        captured_at: payload["timestampEpochMicros"].as_f64().map_or_else(now_ms, |micros| micros / 1e3),
+        captured_at: payload["timestampEpochMicros"].as_f64().map_or_else(now_ms, |micros| Told::default().own_time(micros / 1e3)),
         has_accurate_timestamp: elapsed.is_some(),
         raw_title, raw_artist,
         is_manual: false,
@@ -296,6 +296,9 @@ impl Player {
             _ => Self::Current,
         }
     }
+}
+
+impl play_pause::Player for Player {
     fn toggle(&self) -> bool {
         match self {
             // "is running": telling a closed program anything would start it
@@ -303,7 +306,6 @@ impl Player {
             Self::Current => media_control().is_some_and(|program| run(program, &["toggle-play-pause"])),
         }
     }
-    /// Whether it still waits to go on. The user may have done that in the program itself.
     fn is_paused(&self) -> bool {
         match self {
             Self::App(name) => scripts::state_of(name).as_deref() == Some("paused"),
@@ -323,19 +325,6 @@ fn track_now(heard: &Shared) -> Option<Track> {
     }
 }
 
-type PausedByUs = Option<(Player, Instant)>;
-
-fn play_or_pause(track: Option<&Track>, paused_by_us: &mut PausedByUs) -> bool {
-    let undo = paused_by_us.take().filter(|(player, at)| at.elapsed() < UNDO_PAUSE && player.is_paused()).map(|(player, _)| player);
-    let is_undo = undo.is_some();
-    let player = undo.unwrap_or_else(|| Player::of(track));
-    let worked = player.toggle();
-    if worked && !is_undo && track.is_some_and(|t| t.is_playing) {
-        *paused_by_us = Some((player, Instant::now()));
-    }
-    worked
-}
-
 /// What was playing when [`watch`] looked last.
 pub type Last = Arc<Mutex<Option<Track>>>;
 
@@ -345,7 +334,8 @@ pub fn play_and_pause(presses: &Receiver<()>, last: &Last, wake: &Sender<()>, se
     let mut paused_by_us = None;
     while presses.recv().is_ok() {
         let track = locked(last).clone();
-        send(Event::PlayPause(autoreleasepool(|_| play_or_pause(track.as_ref(), &mut paused_by_us))));
+        let is_playing = track.as_ref().is_some_and(|t| t.is_playing);
+        send(Event::PlayPause(autoreleasepool(|_| press(Some(Player::of(track.as_ref())), is_playing, &mut paused_by_us, Instant::now()))));
         let _ = wake.send(());
     }
 }
@@ -371,6 +361,7 @@ pub fn watch(wakes: &Receiver<()>, heard: &Shared, last: &Last, send: impl Fn(Ev
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play_pause::Player as _;
 
     #[test]
     fn players_are_known_by_their_app_id() {
@@ -387,7 +378,8 @@ mod tests {
         let line = r#"{"type":"data","diff":false,"payload":{"title":"晴天","artist":"周杰倫","album":"葉惠美","bundleIdentifier":"com.spotify.client","playing":true,"playbackRate":1,"durationMicros":269000000,"elapsedTimeMicros":12500000,"timestampEpochMicros":1700000000500000}}"#;
         let track = heard(line).unwrap().unwrap();
         assert_eq!((track.title.as_str(), track.artist.as_str(), track.source.as_str()), ("晴天", "周杰倫", "Spotify"));
-        assert_eq!((track.duration, track.elapsed_time, track.captured_at), (Some(269.0), Some(12.5), 1700000000500.0));
+        assert_eq!((track.duration, track.elapsed_time), (Some(269.0), Some(12.5)));
+        assert!((track.captured_at - 1700000000500.0).abs() < 1000.0, "{}", track.captured_at);
         assert!(track.is_playing && track.has_accurate_timestamp);
         assert!(matches!(heard(r#"{"type":"data","diff":false,"payload":{}}"#), Some(None)), "nothing plays");
         assert!(heard("not json").is_none() && heard("{}").is_none());

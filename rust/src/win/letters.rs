@@ -235,10 +235,17 @@ impl Letters {
     fn part_boxes(l: &Layout, parts: &[usize]) -> Result<Vec<Vec<Rect>>> {
         let mut start = 0;
         parts.iter().map(|len| {
-            let mut found = [DWRITE_HIT_TEST_METRICS::default(); 8];
+            let mut found = vec![DWRITE_HIT_TEST_METRICS::default(); 8];
             let mut count = 0;
-            // SAFETY: plain call; more than eight boxes for one word is an error, not an overflow
-            unsafe { l.layout.HitTestTextRange(start, *len as u32, 0.0, 0.0, Some(&mut found), &mut count)? };
+            // SAFETY: plain call; when there are more boxes than room for them it only tells how many
+            let look = |found: &mut Vec<_>, count: &mut u32| unsafe { l.layout.HitTestTextRange(start, *len as u32, 0.0, 0.0, Some(found), count) };
+            if let Err(err) = look(&mut found, &mut count) {
+                if count as usize <= found.len() {
+                    return Err(err);
+                }
+                found.resize(count as usize, Default::default());
+                look(&mut found, &mut count)?;
+            }
             start += *len as u32;
             Ok(found[..count as usize].iter().map(|b| Rect { x: b.left as f64 - l.shift, y: b.top as f64, width: b.width as f64, height: b.height as f64 }).collect())
         }).collect()
@@ -246,7 +253,7 @@ impl Letters {
 
     fn try_shape(&mut self, text: &str, font: &Font, fit: Fit, parts: &[usize]) -> Result<Shaped> {
         let layout = self.layout(text, font, fit)?;
-        Ok(Shaped { letters: self.draw(&layout)?, width: layout.width, height: layout.height, parts: Self::part_boxes(&layout, parts)? })
+        Ok(Shaped { letters: self.draw(&layout)?, width: layout.width, height: layout.height, parts: Self::part_boxes(&layout, parts).unwrap_or_default() }) // without them it is only not coloured
     }
 }
 
@@ -257,5 +264,22 @@ impl Shaper for Letters {
     }
     fn shape(&mut self, text: &str, font: &Font, fit: Fit, parts: &[usize]) -> Shaped {
         self.try_shape(text, font, fit, parts).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_over_many_lines_is_shown_and_can_be_coloured() {
+        let mut letters = crate::testing::letters("zh-TW");
+        let font = Font { family: String::new(), size: 20.0, weight: 400, spacing: 0.0, line_height: 1.5 };
+        for text in ["字".repeat(60), "أنا I أنت you هو he هي she نحن we هم they أنتم all".into()] {
+            let len = text.encode_utf16().count();
+            let shaped = letters.shape(&text, &font, Fit::Wrapped(100.0), &[len]);
+            assert!(shaped.letters.data.iter().any(|a| *a > 0), "{text}");
+            assert!(shaped.parts.len() == 1 && shaped.parts[0].len() > 8, "{text}: {:?}", shaped.parts);
+        }
     }
 }

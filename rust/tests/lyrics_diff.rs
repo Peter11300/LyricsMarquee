@@ -1,4 +1,6 @@
-//! Judging, reading and fitting lyrics against what the JavaScript version answers (tools/gen_lyrics_fixtures.js).
+//! Judging, reading and fitting lyrics gives the answers that were written down (see golden/mod.rs).
+
+mod golden;
 
 use lyrics_marquee::chinese::{to_simplified, to_traditional};
 use lyrics_marquee::lyrics_service::{parse_lrc, score_candidate, Candidate, Query};
@@ -6,14 +8,6 @@ use lyrics_marquee::types::{Line, Reading, Track, Word};
 use lyrics_marquee::word_lyrics::files::{parse_lyricsfile, parse_ttml};
 use lyrics_marquee::word_lyrics::fit::{convert_line, find_offset, is_word_level};
 use serde_json::{json, Value};
-use std::io::Read;
-
-fn load(file: &str) -> Value {
-    let packed = std::fs::read(file).unwrap_or_else(|e| panic!("{file}: {e}"));
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(&packed[..]).read_to_string(&mut text).unwrap();
-    serde_json::from_str(&text).unwrap()
-}
 
 fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").into()
@@ -43,46 +37,35 @@ fn track(v: &Value) -> Track {
     }
 }
 
-/// Runs all cases of one kind and shows the first few that are different.
-fn compare(cases: &Value, kind: &str, answer: impl Fn(&Value) -> (Value, Value)) {
-    let cases = cases[kind].as_array().unwrap();
-    assert!(cases.len() >= 1000, "{kind}: only {} cases", cases.len());
-    let wrong: Vec<String> = cases.iter().filter_map(|case| {
-        let (ours, theirs) = answer(case);
-        (ours != theirs).then(|| format!("{case}\n   here: {ours}\n   JavaScript: {theirs}"))
-    }).collect();
-    assert!(wrong.is_empty(), "{kind}: {} of {} differ\n{}", wrong.len(), cases.len(), wrong[..wrong.len().min(3)].join("\n"));
-}
-
-/// Lines in a form that does not care whether a time was written 1 or 1.0.
 fn shown(lines: &[Line]) -> Value {
     json!(lines.iter().map(|l| json!([l.time, l.end, l.text, l.words.as_ref().map(|all| all.iter().map(|w| json!([w.time, w.end, w.text])).collect::<Vec<_>>())])).collect::<Vec<_>>())
 }
 
-fn check(file: &str) {
-    let cases = load(file);
-    compare(&cases, "scores", |c| (json!(score_candidate(&Candidate::from_record(&c[1]), &Query::new(&track(&c[0])))), json!(c[2].as_f64())));
-    compare(&cases, "lrc", |c| (shown(&parse_lrc(c[0].as_str().unwrap())), shown(&lines(&c[1]))));
-    // serde_json may read the last digit of a number differently: compare microseconds
-    let rounded = |sec: Option<f64>| json!(sec.map(|s| (s * 1e6).round() as i64));
-    compare(&cases, "offsets", |c| (rounded(find_offset(&lines(&c[0]), &lines(&c[1]))), rounded(c[2].as_f64())));
-    compare(&cases, "levels", |c| (json!(is_word_level(&lines(&c[0]))), c[1].clone()));
-    compare(&cases, "ttml", |c| (shown(&parse_ttml(c[0].as_str().unwrap())), shown(&lines(&c[1]))));
-    compare(&cases, "yaml", |c| (shown(&parse_lyricsfile(c[0].as_str().unwrap())), shown(&lines(&c[1]))));
-    compare(&cases, "convert", |c| {
+/// How many inputs each kind of case has, and the answer to them.
+type Kind = (&'static str, usize, fn(&[Value]) -> Value);
+
+const KINDS: [Kind; 7] = [
+    ("scores", 2, |c| json!(score_candidate(&Candidate::from_record(&c[1]), &Query::new(&track(&c[0]))))),
+    ("lrc", 1, |c| shown(&parse_lrc(c[0].as_str().unwrap()))),
+    ("offsets", 2, |c| json!(find_offset(&lines(&c[0]), &lines(&c[1])))),
+    ("levels", 1, |c| json!(is_word_level(&lines(&c[0])))),
+    ("ttml", 1, |c| shown(&parse_ttml(c[0].as_str().unwrap()))),
+    ("yaml", 1, |c| shown(&parse_lyricsfile(c[0].as_str().unwrap()))),
+    ("convert", 2, |c| {
         let convert: &dyn Fn(&str) -> String = if c[1] == true { &|t| to_simplified(t).into() } else { &|t| to_traditional(t).into() };
-        (shown(&[convert_line(&lines(&c[0])[0], convert)]), shown(&lines(&c[2])))
-    });
-}
+        shown(&[convert_line(&lines(&c[0])[0], convert)])
+    }),
+];
 
 #[test]
-fn lyrics_are_judged_like_in_javascript() {
-    check(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/lyrics_cases.json.gz"));
-}
-
-/// `node tools/gen_lyrics_fixtures.js 20000 && cargo test --test lyrics_diff -- --ignored`
-#[test]
-#[ignore]
-fn lyrics_are_judged_like_in_javascript_at_length() {
-    check(concat!(env!("CARGO_MANIFEST_DIR"), "/target/lyrics_big.json.gz"));
+fn lyrics_are_judged_as_before() {
+    const FILE: &str = "lyrics_cases.json.gz";
+    let mut cases = golden::load(FILE);
+    let mut differences = vec![];
+    for (kind, inputs, answer) in KINDS {
+        let (known, different) = golden::compare(&cases[kind], inputs, |c| vec![answer(c)]);
+        cases[kind] = known;
+        differences.extend(different.into_iter().map(|d| format!("{kind}: {d}")));
+    }
+    golden::settle(FILE, &cases, &differences);
 }

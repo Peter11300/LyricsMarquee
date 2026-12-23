@@ -94,6 +94,21 @@ fn ttml_words_spaces_and_entities_without_translations() {
 }
 
 #[test]
+fn ttml_breaks_and_readings_are_not_shown_as_letters() {
+    let lines = parse_ttml(r#"<tt><body><div>
+    <p begin="1" end="4"><span begin="1" end="2">Hello</span><br/><span begin="2" end="3">world</span><metadata/></p>
+    <p begin="5" end="8">one<br />two<set></set></p>
+    <p begin="9" end="12"><span tts:ruby="container" begin="9" end="10"><span tts:ruby="base">愛</span><span tts:ruby="textContainer"><span tts:ruby="text" begin="9" end="10">あい</span></span></span><span begin="10" end="11">を</span></p>
+    <p begin="13" end="16"><span begin="13" end="13.5">の</span><span tts:ruby="container"><span tts:ruby="base">時</span><span tts:ruby="textContainer"><span tts:ruby="text" begin="14" end="14.5">と</span><span tts:ruby="text" begin="14.5" end="15">き</span></span></span></p>
+    <p begin="17" end="20"><span tts:ruby="container"><span tts:ruby="base">空</span><span tts:ruby="text">そら</span></span><span begin="18" end="19">へ</span></p>
+  </div></body></tt>"#);
+    assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Hello world", "one two", "愛を", "の時", "空へ"]);
+    let words = |i: usize| lines[i].words.as_ref().map(|w| w.iter().map(|w| (w.time, w.text.as_str())).collect::<Vec<_>>());
+    assert_eq!((words(0), words(2)), (Some(vec![(1.0, "Hello "), (2.0, "world")]), Some(vec![(9.0, "愛"), (10.0, "を")])));
+    assert_eq!((words(3), words(4)), (Some(vec![(13.0, "の"), (14.0, "時")]), None), "without any time for a word the line is shown as a whole");
+}
+
+#[test]
 fn lyricsfile_words_end_where_the_next_one_starts() {
     let lines = parse_lyricsfile("version: '1.0'\nmetadata:\n  title: x\nlines:\r\n- text: It''s you\n  start_ms: 1000\n  end_ms: 2500\n  words:\n  - text: 'It''s '\n    start_ms: 1000\n  - text: you\n    start_ms: 1800\n- text: second\n  start_ms: 3000\nplain: |-\n  - text: not a line\n    start_ms: 1");
     assert_eq!(lines.len(), 2);

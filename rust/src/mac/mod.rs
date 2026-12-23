@@ -97,8 +97,11 @@ fn run_tasks() {
         let Ok(mut program) = program.try_borrow_mut() else { return false };
         let Some(program) = program.as_mut() else { return false };
         while let Some(task) = TASKS.with_borrow_mut(|tasks| tasks.pop_front()) {
-            task(program);
-            program.settle();
+            // One song that breaks this must not take the program away with it; what went wrong is in the log by now
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                task(program);
+                program.settle();
+            }));
         }
         true
     });
@@ -112,7 +115,7 @@ fn quietly(task: impl FnOnce(&mut Program)) {
     PROGRAM.with(|program| {
         if let Ok(mut program) = program.try_borrow_mut() {
             if let Some(program) = program.as_mut() {
-                task(program);
+                let _ = catch_unwind(AssertUnwindSafe(|| task(program)));
             }
         }
     });

@@ -3,6 +3,7 @@
 use super::{App, AskedBy, Effect, Job};
 use crate::types::Error;
 use crate::update::{UpdateInfo, CURRENT_VERSION};
+use crate::util::{clock_ms, is_fresh};
 use std::path::PathBuf;
 
 const SNOOZE_MS: f64 = 3.0 * 24.0 * 60.0 * 60.0 * 1000.0; // "Later": ask again after three days
@@ -98,7 +99,7 @@ impl App {
             Err(_) => {}
             Ok(info) => {
                 let has_update = info.has_update;
-                let is_snoozed = info.latest_version == self.settings.dismissed_update_version && self.now - self.settings.dismissed_update_at <= SNOOZE_MS;
+                let is_snoozed = info.latest_version == self.settings.dismissed_update_version && is_fresh(self.settings.dismissed_update_at, SNOOZE_MS);
                 self.updates.info = Some(info);
                 match by {
                     AskedBy::Menu if has_update => self.ask_update(),
@@ -144,7 +145,7 @@ impl App {
             1 => self.open_url(info.release_url),
             _ => {
                 self.settings.dismissed_update_version = info.latest_version;
-                self.settings.dismissed_update_at = self.now;
+                self.settings.dismissed_update_at = clock_ms(); // outlives the program
                 self.save_settings();
             }
         }

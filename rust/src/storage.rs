@@ -16,17 +16,19 @@ pub struct Storage {
     unsaved: BTreeMap<&'static str, Object>,
     /// Files that are there but could not be read: not to be replaced by the defaults.
     unreadable: HashSet<&'static str>,
+    /// Files that were not there. When one is by the time of the first save, the folder was only away for a moment.
+    missing: HashSet<&'static str>,
 }
 
 impl Storage {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, unsaved: BTreeMap::new(), unreadable: HashSet::new() }
+        Self { dir, unsaved: BTreeMap::new(), unreadable: HashSet::new(), missing: HashSet::new() }
     }
 
     /// Keeps nothing.
     #[cfg(test)]
     pub fn nowhere() -> Self {
-        Self { dir: if cfg!(windows) { "nul/nowhere" } else { "/dev/null/nowhere" }.into(), unsaved: BTreeMap::new(), unreadable: HashSet::from([SETTINGS, TRACK_OFFSETS]) }
+        Self { dir: if cfg!(windows) { "nul/nowhere" } else { "/dev/null/nowhere" }.into(), unsaved: BTreeMap::new(), unreadable: HashSet::from([SETTINGS, TRACK_OFFSETS]), missing: HashSet::new() }
     }
 
     pub fn dir(&self) -> &std::path::Path {
@@ -38,6 +40,11 @@ impl Storage {
     }
 
     pub fn read(&mut self, name: &'static str) -> Option<Object> {
+        if self.dir.join(name).exists() {
+            self.missing.remove(name);
+        } else {
+            self.missing.insert(name);
+        }
         match read_user_file(&self.dir.join(name), |err| self.log(name, err)) {
             Ok(object) => object,
             Err(err) => {
@@ -49,11 +56,17 @@ impl Storage {
     }
 
     pub fn save(&mut self, name: &'static str, object: Object) {
+        if self.missing.contains(name) && self.dir.join(name).exists() {
+            self.log(name, &"was not there at the start, so it is left as it is");
+            self.unreadable.insert(name);
+        }
         if self.unreadable.contains(name) {
+            self.unsaved.remove(name);
             return;
         }
         match write_user_file(&self.dir.join(name), &object) {
             Ok(()) => {
+                self.missing.remove(name);
                 self.unsaved.remove(name);
             }
             Err(err) => {
@@ -77,7 +90,7 @@ pub fn log_error(dir: &std::path::Path, tag: &str, err: &dyn std::fmt::Display) 
     let _ = std::fs::create_dir_all(dir);
     let opened = std::fs::OpenOptions::new().create(true).append(!is_full).write(true).truncate(is_full).open(file);
     if let Ok(mut out) = opened {
-        let _ = writeln!(out, "[{}] {tag}: {err}", crate::util::iso_time(crate::util::now_ms()));
+        let _ = writeln!(out, "[{}] {tag}: {err}", crate::util::iso_time(crate::util::clock_ms()));
     }
 }
 
@@ -105,6 +118,28 @@ mod tests {
         storage.save(SETTINGS, size(21));
         assert_eq!(Storage::new(dir.0.clone()).read(SETTINGS), Some(size(32)));
         assert!(std::fs::read_to_string(dir.0.join(ERROR_LOG)).unwrap().contains("settings.json: "));
+    }
+
+    #[test]
+    fn a_folder_that_comes_back_later_keeps_what_is_in_it() {
+        let dir = TempDir::new();
+        let (away, back) = (dir.0.join("away"), dir.0.join("data"));
+        Storage::new(away.clone()).save(SETTINGS, size(32));
+        let mut storage = Storage::new(back.clone()); // on a drive that is not connected yet
+        assert_eq!(storage.read(SETTINGS), None);
+        std::fs::rename(&away, &back).unwrap();
+        storage.save(SETTINGS, size(21));
+        storage.save(SETTINGS, size(22));
+        storage.save_what_is_left();
+        assert_eq!(Storage::new(back.clone()).read(SETTINGS), Some(size(32)));
+        assert!(std::fs::read_to_string(back.join(ERROR_LOG)).unwrap().contains("settings.json: "));
+
+        // The first start ever
+        let mut storage = Storage::new(dir.0.join("new"));
+        assert_eq!(storage.read(SETTINGS), None);
+        storage.save(SETTINGS, size(21));
+        storage.save(SETTINGS, size(22));
+        assert_eq!(storage.read(SETTINGS), Some(size(22)));
     }
 
     #[test]

@@ -6,6 +6,8 @@ pub mod lookup;
 pub mod menu;
 mod updates;
 #[cfg(test)]
+mod order_tests;
+#[cfg(test)]
 mod tests;
 
 pub use updates::{CheckFeedback, UpdateProgress};
@@ -16,6 +18,7 @@ use crate::mv_sync::{EngineStatus, InstallStep, MvSync};
 use crate::offsets::{get_offset, with_offset};
 use crate::settings::{DisplayMode, Lines, Position, Settings, Speed, VisualStyle};
 use crate::storage::{Storage, SETTINGS, TRACK_OFFSETS};
+use crate::title_cleaner::strip_platform_suffix;
 use crate::track_parser::{is_likely_non_music, manual_lock_released, parse_track_metadata};
 use crate::types::{Cancel, Error, Lyrics, SyncMap, Track};
 use crate::update::{Installer, UpdateInfo};
@@ -29,6 +32,9 @@ const MAX_LENGTH_CORRECTIONS: u32 = 2; // per song: the "length" of a live strea
 const SAME_LENGTH_SEC: f64 = 12.0; // lyrics found without knowing the length are kept when they differ by no more
 const NOT_FOUND_NOTICE_MS: f64 = 4000.0; // how long "lyrics not found" stays up before the bar hides itself
 const PAUSE_HIDE_MS: f64 = 1200.0; // avoids a flicker between two songs
+const COPIED_MS: f64 = 3000.0; // how long the button says so
+/// How long a [`Effect::Notice`] can be read.
+pub const NOTICE_MS: f64 = 1800.0;
 
 /// The name of every player that is not one of the well-known ones; also what the settings file calls them.
 pub const SYSTEM_SOURCE: &str = "系統播放";
@@ -191,6 +197,8 @@ pub struct App {
     /// Identity of the song that was playing when the user searched by hand.
     manual_locked_key: String,
     current_key: String,
+    /// The video `current_key` was looked up for. The next one can be the same song, with another intro and length.
+    current_video: (String, String),
     skipped: Option<Skipped>,
     /// Video the user looked up by hand although it was skipped as not being music.
     forced_key: Option<String>,
@@ -210,6 +218,8 @@ pub struct App {
     /// Looked up once the player says where it is in the song.
     words_need_timeline: bool,
     sync: Option<Running>,
+    /// Analysed once the player says how long the video is.
+    sync_needs_length: bool,
     sync_status: SyncStatus,
     sync_map: Option<SyncMap>,
 
@@ -218,6 +228,9 @@ pub struct App {
     is_fullscreen: bool,
     not_found_until: Option<f64>,
     pause_hide_at: Option<f64>,
+    /// The bar is only there to say something, until then.
+    notice_until: Option<f64>,
+    copied_until: Option<f64>,
 
     /// False when another program already owns the shortcut.
     pub shortcut_ok: bool,
@@ -251,6 +264,7 @@ impl App {
             manual: None,
             manual_locked_key: String::new(),
             current_key: String::new(),
+            current_video: Default::default(),
             skipped: None,
             forced_key: None,
             status: LyricsStatus::Idle,
@@ -264,6 +278,7 @@ impl App {
             words: None,
             words_need_timeline: false,
             sync: None,
+            sync_needs_length: false,
             sync_status: SyncStatus::None,
             sync_map: None,
             shown: false,
@@ -271,6 +286,8 @@ impl App {
             is_fullscreen: false,
             not_found_until: None,
             pause_hide_at: None,
+            notice_until: None,
+            copied_until: None,
             shortcut_ok: true,
             play_shortcut_ok: true,
             auto_launch: false,
@@ -328,6 +345,10 @@ impl App {
     pub fn sync_map(&self) -> Option<&SyncMap> {
         self.sync_map.as_ref()
     }
+    /// The command for Homebrew was copied a moment ago.
+    pub fn has_copied(&self) -> bool {
+        self.copied_until.is_some()
+    }
     pub fn is_shown(&self) -> bool {
         self.shown
     }
@@ -362,7 +383,7 @@ impl App {
     /// When `tick` has something to do next.
     pub fn next_deadline(&self) -> Option<f64> {
         let retry = self.retry_at.as_ref().map(|r| r.0);
-        [self.not_found_until, self.pause_hide_at, retry, self.updates.next_deadline()].into_iter().flatten().reduce(f64::min)
+        [self.not_found_until, self.pause_hide_at, self.notice_until, self.copied_until, retry, self.updates.next_deadline()].into_iter().flatten().reduce(f64::min)
     }
 
     pub fn tick(&mut self, now: f64) {
@@ -377,6 +398,14 @@ impl App {
         }
         if due(self.not_found_until) {
             self.not_found_until = None;
+            self.update_visibility();
+        }
+        if due(self.copied_until) {
+            self.copied_until = None;
+        }
+        if due(self.notice_until) {
+            self.notice_until = None;
+            self.shown = false; // as it was before, unless there is a reason by now
             self.update_visibility();
         }
         if due(self.retry_at.as_ref().map(|r| r.0)) {
@@ -403,8 +432,7 @@ impl App {
             Event::Sync { id, result } => self.on_sync(id, result),
             Event::PlayPause(worked) => {
                 if !worked {
-                    let text = self.t("playPauseFailed");
-                    self.effects.push(Effect::Notice(text));
+                    self.notice(self.t("playPauseFailed"));
                 }
             }
             Event::EngineStatus(status) => self.on_engine_status(status),
@@ -427,7 +455,7 @@ impl App {
             Action::ToggleVisible => self.toggle_visible(),
             Action::ToggleDrag => self.toggle_drag(),
             Action::ClearManual => self.clear_manual(),
-            Action::Refetch => self.refetch(true),
+            Action::Refetch => self.refetch(),
             Action::AdjustOffset(by) => self.set_offset(((self.manual_offset() + by) * 10.0).round() / 10.0),
             Action::ResetOffset => self.set_offset(0.0),
             Action::Set(change) => self.change(change),
@@ -449,8 +477,8 @@ impl App {
             }
             Action::InstallEngine => self.install_engine(),
             Action::CopyBrewCommand => {
-                let text = self.t("btnCopied");
-                self.effects.extend([Effect::Copy(BREW_COMMAND.into()), Effect::Notice(text)]);
+                self.effects.push(Effect::Copy(BREW_COMMAND.into()));
+                self.copied_until = Some(self.now + COPIED_MS);
             }
             Action::CheckUpdates(by) => self.check_updates(by),
             Action::AskUpdate => self.ask_update(),
@@ -521,7 +549,11 @@ impl App {
                 self.upgrade_shown_to_words();
             }
             Change::Mode(_) | Change::WordByWord(_) => self.upgrade_shown_to_words(),
-            Change::Traditional(_) => self.refetch(false),
+            Change::Traditional(_) => {
+                if let (None, Some(track)) = (self.skipped, self.track().cloned()) {
+                    self.load_lyrics(&track, false);
+                }
+            }
             Change::HidePaused(_) | Change::HideFullscreen(_) => self.update_visibility(),
             Change::AutoMvSync(true) => self.sync_again(false),
             Change::AutoMvSync(false) => self.cancel_sync(),
@@ -573,7 +605,7 @@ impl App {
         } else {
             self.tr(if sec > 0.0 { "offsetEarlier" } else { "offsetLater" }, &[("sec", &format!("{:.1}", sec.abs()))])
         };
-        self.effects.push(Effect::Notice(text));
+        self.notice(text);
     }
 
     fn toggle_drag(&mut self) {
@@ -588,6 +620,15 @@ impl App {
 
     // ---- Is the bar on the screen? ----
 
+    /// On the lyrics bar, which comes back for it when it was only out of the way.
+    fn notice(&mut self, text: String) {
+        if !self.shown || self.notice_until.is_some() {
+            self.notice_until = Some(self.now + NOTICE_MS);
+            self.update_visibility();
+        }
+        self.effects.push(Effect::Notice(text));
+    }
+
     fn update_visibility(&mut self) {
         let is_playing = self.track().is_some_and(|t| t.is_playing);
         let s = &self.settings;
@@ -597,6 +638,8 @@ impl App {
             true // it has to be there to be dragged
         } else if s.hide_when_fullscreen && self.is_fullscreen {
             false
+        } else if self.notice_until.is_some() {
+            true
         } else if self.manual.is_none() && matches!(self.skipped, Some(Skipped::IgnoredSource | Skipped::NonMusic)) {
             false
         } else if s.hide_when_paused && !is_playing {
@@ -625,8 +668,9 @@ impl App {
         self.save_settings();
         if self.manual.is_none() && self.current.is_some() {
             if !self.settings.is_visible {
+                let is_waiting = self.status == LyricsStatus::Searching || self.retry_at.is_some();
                 self.stop_lookup();
-                if self.status == LyricsStatus::Searching {
+                if is_waiting {
                     self.current_key.clear();
                     self.show_lyrics(LyricsStatus::Idle, None);
                     self.skipped = Some(Skipped::Hidden);
@@ -710,14 +754,24 @@ impl App {
         }
 
         let is_new = key != self.current_key || self.skipped.is_some();
+        let is_other_video = self.current_video != video_of(&track);
         self.skipped = None;
         let length = track.duration.filter(|d| *d > 0.0);
         let is_same_length = |other: Option<f64>| matches!((other, length), (Some(a), Some(b)) if (a - b).abs() <= SAME_LENGTH_SEC);
-        if is_new {
+        if is_new || is_other_video {
             self.current_key = key;
+            self.current_video = video_of(&track);
             self.lookup_retries = 0;
             self.length_corrections = 0;
-            self.load_lyrics(&track, false);
+            // The lyrics stay when they fit the next video as well. Its intro is another one in any case.
+            let fits = length.is_none() || self.lyrics.as_ref().is_some_and(|l| is_same_length(l.duration));
+            if !is_new && self.status == LyricsStatus::Synced && fits {
+                self.lookup_length = length.or(self.lookup_length);
+                self.resolve_sync(&track, false);
+                self.update_visibility();
+            } else {
+                self.load_lyrics(&track, false);
+            }
         } else if length.is_some() && self.length_corrections < MAX_LENGTH_CORRECTIONS && !is_same_length(self.lookup_length) {
             // Browsers may report the length a moment after the title, or that of the previous video first. It decides
             // which recording fits and whether the video needs MV sync, so what was found without it is checked now.
@@ -726,6 +780,7 @@ impl App {
             if found.is_some() {
                 self.lookup_length = length;
                 self.resolve_sync(&track, false);
+                self.update_visibility();
             } else {
                 self.load_lyrics(&track, false);
             }
@@ -734,6 +789,9 @@ impl App {
         }
         if self.words_need_timeline && track.has_accurate_timestamp {
             self.upgrade_to_words(&track, false);
+        }
+        if self.sync_needs_length && has_length(&track) {
+            self.resolve_sync(&track, false);
         }
     }
 
@@ -775,14 +833,16 @@ impl App {
     }
 
     /// Also works for a song that was skipped as not being music.
-    fn refetch(&mut self, bypass_cache: bool) {
+    fn refetch(&mut self) {
         let Some(track) = self.track().cloned() else { return };
         self.skipped = None;
+        self.lookup_retries = 0; // asked by the user, who is told the outcome
         self.current_key = identity(Some(&track));
+        self.current_video = video_of(&track);
         if self.manual.is_none() {
             self.forced_key = Some(self.current_key.clone());
         }
-        self.load_lyrics(&track, bypass_cache);
+        self.load_lyrics(&track, true);
     }
 
     // ---- Lyrics ----
@@ -905,6 +965,7 @@ impl App {
         if let Some(run) = self.sync.take() {
             run.cancel.cancel();
         }
+        self.sync_needs_length = false;
         self.sync_status = SyncStatus::None;
         self.sync_map = None;
     }
@@ -913,7 +974,11 @@ impl App {
         self.cancel_sync();
         let Some(lyrics) = self.lyrics.clone() else { return };
         // The captions of the video itself are already on its timeline
-        if !self.settings.auto_mv_sync || self.manual.is_some() || lyrics.from_youtube_cc || !MvSync::should_analyze(track, &lyrics) {
+        if !self.settings.auto_mv_sync || self.manual.is_some() || lyrics.from_youtube_cc {
+            return;
+        }
+        self.sync_needs_length = !has_length(track);
+        if !MvSync::should_analyze(track, &lyrics) {
             return;
         }
         let run = self.new_run(bypass_cache);
@@ -981,6 +1046,15 @@ fn source_name(source: &str) -> &str {
         Some((name, inside)) if !inside.contains(')') => name.trim(),
         _ => source.trim(),
     }
+}
+
+/// Title and channel as the player tells them, without what a browser adds and changes.
+fn video_of(track: &Track) -> (String, String) {
+    (strip_platform_suffix(&track.raw_title), track.raw_artist.clone())
+}
+
+fn has_length(track: &Track) -> bool {
+    track.has_accurate_timestamp && track.duration.is_some_and(|d| d > 0.0)
 }
 
 fn identity(track: Option<&Track>) -> String {
