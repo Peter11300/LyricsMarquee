@@ -2,6 +2,10 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [Unreleased]
+### Fixed
+- **MV sync by sound could be many seconds off**, such as 7 and later 15 seconds in 周杰倫's "愛在西元前", or find nothing: only every second place in the video was compared, and the right one may lie between two of them. Every place is compared now. Videos that older versions compared by sound, or found nothing for, are looked at once more.
+
 ## [2.3.0] - 2026-12-23
 ### Added
 - **Lyrics from the description of the video**: when LRCLIB has nothing for a music video and it has no subtitles in Chinese, the lyrics that the label or the singer wrote below it are shown. They have no times, and the bar says where they are from. Nothing more is downloaded for it. Works together with "Auto-sync YouTube MVs".

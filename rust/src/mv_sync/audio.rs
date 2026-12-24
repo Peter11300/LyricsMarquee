@@ -143,28 +143,13 @@ pub fn align_chunk(mv: &Features, st: &Features, st_start_sec: f64, st_dur_sec: 
         dot / (count as usize * NUM_BANDS) as f64
     };
 
-    let (mut best_lag, mut best) = (0i64, f64::NEG_INFINITY);
-    let mut coarse = Vec::new();
-    for lag in (min_lag..=max_lag).step_by(2) {
-        let score = score_at(lag);
-        if score > f64::NEG_INFINITY {
-            coarse.push(score);
-            if score > best {
-                (best_lag, best) = (lag, score);
-            }
-        }
-    }
-    if coarse.len() < 10 || best == f64::NEG_INFINITY {
+    // Every place: next to the right one the score may be as low as anywhere else
+    let scores: Vec<(i64, f64)> = (min_lag..=max_lag).map(|lag| (lag, score_at(lag))).filter(|(_, score)| *score > f64::NEG_INFINITY).collect();
+    let (best_lag, best) = scores.iter().copied().reduce(|best, next| if next.1 > best.1 { next } else { best })?;
+    // The z-scores that count as a match were found with every second place
+    let coarse: Vec<f64> = scores.iter().filter(|(lag, _)| (lag - min_lag) % 2 == 0).map(|(_, score)| *score).collect();
+    if coarse.len() < 10 {
         return None;
-    }
-    // The end of this search moves along with the best lag, as in the original
-    let mut lag = best_lag - 4;
-    while lag <= best_lag + 4 {
-        let score = score_at(lag);
-        if score > best {
-            (best_lag, best) = (lag, score);
-        }
-        lag += 1;
     }
 
     let mean = coarse.iter().sum::<f64>() / coarse.len() as f64;
