@@ -5,7 +5,7 @@ mod mv_sync_support;
 use lyrics_marquee::mv_sync::*;
 use lyrics_marquee::timeline::map_mv_to_song;
 use lyrics_marquee::types::{Cancel, Error, Line, Lyrics, Region, SyncMap, Track};
-use mv_sync_support::{sound_files, FakeHttp, FakePrograms, Rng, TempDir};
+use mv_sync_support::{song, sound_files, FakeHttp, FakePrograms, Rng, TempDir};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -246,6 +246,20 @@ fn one_wrong_chunk_does_not_move_the_lyrics_of_the_whole_video() {
     assert_eq!(offsets, [5.0]);
 }
 
+#[test]
+fn the_song_is_found_wherever_it_starts_in_the_video() {
+    // One frame of the comparison, 0.04 seconds
+    const FRAME: usize = SAMPLE_RATE as usize / 25;
+    let studio = song(7, 40 * SAMPLE_RATE as usize);
+    let scene = song(1007, 100 * FRAME);
+    let features = extract_spectral_flux(&studio);
+    for frames in 90..=100 {
+        let video = extract_spectral_flux(&[&scene[..frames * FRAME], &studio[..]].concat());
+        let found = align_chunk(&video, &features, 0.0, 25.0, -12.0, 45.0).map(|c| (c.offset_sec * 25.0).round());
+        assert_eq!(found, Some(frames as f64), "after {frames} frames of something else");
+    }
+}
+
 // --- resolve ---
 
 #[test]
@@ -281,11 +295,23 @@ fn no_sync_needed_is_remembered_and_null_left_by_1_3_0_is_checked_again() {
     assert_eq!(World::default().resolve(&cache), None);
     let [file] = &cache.files()[..] else { panic!("the answer should be on disk: {:?}", cache.files()) };
     let file = cache.0.join(file);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"none":true}"#);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), r#"{"none":true,"soundSearch":2}"#);
     assert_eq!(working().resolve(&cache), None, "remembered");
     for useless in ["null", "{broken", "[]", "7", ""] {
         std::fs::write(&file, useless).unwrap();
         assert_found_by_sound(working().resolve(&cache));
+    }
+}
+
+#[test]
+fn what_versions_up_to_2_3_0_heard_is_checked_once_more() {
+    let by_sound = r#"{"kind":"regions","method":"audio-spectral","videoId":"mv","regions":[{"fromMvSec":0,"offsetSec":-7.28}],"summaryOffsetSec":-7.28,"hasMidCut":false}"#;
+    for old in [by_sound, r#"{"none":true}"#] {
+        let cache = TempDir::new();
+        assert_found_by_sound(working().resolve(&cache));
+        std::fs::write(cache.0.join(&cache.files()[0]), old).unwrap();
+        assert_found_by_sound(working().resolve(&cache));
+        assert_found_by_sound(World::default().resolve(&cache)); // the new answer is remembered
     }
 }
 

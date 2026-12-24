@@ -19,7 +19,7 @@ use crate::http::Http;
 use crate::types::{Cancel, Error, Line, Lyrics, Reading, Region, SyncMap, Track};
 use crate::util::{js_len, js_round, round_to, sha1_hex};
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -40,6 +40,8 @@ const SOUND_FORMAT: &str = "bestaudio[acodec=mp4a.40.2]";
 const SOUND_BYTES: usize = 16 * 1024 * 1024;
 /// YouTube refuses about every fourth visit, and the next one is as good as any.
 const SOUND_TRIES: usize = 3;
+/// Written next to an answer that depends on the sound. Up to 2.3.0 there was none, and only every second place was compared.
+const SOUND_SEARCH: u64 = 2;
 
 /// What ffmpeg left in the folder of the programs: versions up to 2.1.1 downloaded it.
 const OLD_PROGRAMS: [&str; 4] = ["ffmpeg.exe", "ffmpeg.exe.tmp", "ffmpeg-tmp.zip", "ffmpeg-tmp.zip.tmp"];
@@ -81,6 +83,11 @@ fn cache_key(track: &Track) -> String {
     let title = first_non_empty(&track.raw_title, &track.title).to_lowercase();
     let seconds = js_round(number(track.duration)) as i64;
     sha1_hex(&format!("mv-sync-v1::{title}::{seconds}"))
+}
+
+/// Whether the sound had a say in what is stored: it gave the answer, or nothing was found.
+fn is_by_sound(stored: &Value) -> bool {
+    stored["none"] == true || stored["method"] == "audio-spectral"
 }
 
 fn regions_map(method: &str, video_id: &str, regions: Vec<Region>) -> SyncMap {
@@ -199,7 +206,7 @@ impl MvSync {
         let file = self.cache_dir.as_ref()?.join(format!("{key}.json"));
         // Up to 1.3.0 any failure was stored as null, so null says nothing; a real "no sync needed" is { "none": true }
         let stored: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-        if !stored.is_object() {
+        if !stored.is_object() || (is_by_sound(&stored) && stored["soundSearch"] != SOUND_SEARCH) {
             return None;
         }
         let map = match stored.get("none") {
@@ -213,14 +220,12 @@ impl MvSync {
     fn write_cache(&self, key: &str, map: &Option<SyncMap>) {
         self.memory().insert(key.to_string(), map.clone());
         let Some(dir) = &self.cache_dir else { return };
-        let text = match map {
-            Some(map) => serde_json::to_string(map),
-            None => Ok(r#"{"none":true}"#.to_string()),
-        };
-        if let Ok(text) = text {
-            // Only a cache: when it cannot be written the video is analysed again next time
-            let _ = std::fs::write(dir.join(format!("{key}.json")), text);
+        let Ok(mut stored) = map.as_ref().map_or_else(|| Ok(json!({ "none": true })), serde_json::to_value) else { return };
+        if is_by_sound(&stored) {
+            stored["soundSearch"] = SOUND_SEARCH.into();
         }
+        // Only a cache: when it cannot be written the video is analysed again next time
+        let _ = std::fs::write(dir.join(format!("{key}.json")), stored.to_string());
     }
 
     pub fn resolve(&self, track: &Track, lyrics: &Lyrics, cancel: &Cancel, bypass_cache: bool) -> Result<Option<SyncMap>, Error> {
