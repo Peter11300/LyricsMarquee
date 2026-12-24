@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [Unreleased]
+## [2.3.1] - 2026-12-24
 ### Fixed
 - **MV sync by sound could be many seconds off**, such as 7 and later 15 seconds in 周杰倫's "愛在西元前", or find nothing: only every second place in the video was compared, and the right one may lie between two of them. Every place is compared now. Videos that older versions compared by sound, or found nothing for, are looked at once more.
 
