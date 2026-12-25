@@ -10,6 +10,7 @@ pub mod fit;
 #[cfg(test)]
 mod tests;
 
+use crate::chinese::is_japanese;
 use crate::http::{Http, Request, Response};
 use crate::lyrics_service::{normalize_for_compare, regex, score_candidate, Candidate, Lrclib, Query};
 use crate::track_parser::name_variants;
@@ -248,9 +249,9 @@ impl WordLyricsService {
         Ok(vec![Found { lines: parse_ttml(&text_of(&data["lyrics"])), credit: Some(credit), source: "unison".into() }])
     }
 
-    /// `base` = the line lyrics that were found, if any. `None` = no source has the words; `Error::Unavailable` = none
+    /// `convert` is told whether the song is Japanese. `base` = the line lyrics that were found, if any. `None` = no source has the words; `Error::Unavailable` = none
     /// found, but a source could not be asked.
-    pub fn find(&self, track: &Track, base: Option<&Lyrics>, bypass_cache: bool, convert: &dyn Fn(&str) -> String, cancel: &Cancel) -> Result<Option<WordLyrics>, Error> {
+    pub fn find(&self, track: &Track, base: Option<&Lyrics>, bypass_cache: bool, convert: &dyn Fn(&str, bool) -> String, cancel: &Cancel) -> Result<Option<WordLyrics>, Error> {
         let mut query = Query::new(track);
         if let Some(base) = base.filter(|b| !b.track_name.is_empty()) {
             let reading = Reading { title: base.track_name.clone(), artist: base.artist_name.clone() };
@@ -263,6 +264,9 @@ impl WordLyricsService {
         }
 
         let present = |found: &Found| {
+            // Not every line of a Japanese song shows that it is Japanese
+            let is_japanese = is_japanese(&found.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n"));
+            let convert: &dyn Fn(&str) -> String = &|text| convert(text, is_japanese);
             let mut lines: Vec<Line> = with_breaks(fit_lines(&found.lines, base, query.duration)?).iter().map(|l| convert_line(l, convert)).collect();
             if let (Some(credit), Some(end)) = (&found.credit, lines.last().and_then(|l| l.end)) {
                 lines.push(Line { time: end + 0.5, end: Some(end + 5.0), text: credit.text.clone(), words: None });

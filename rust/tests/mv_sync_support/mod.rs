@@ -57,7 +57,7 @@ impl FakePrograms {
     }
     /// Nothing is installed.
     pub fn none() -> Self {
-        Self::new(|_, _| Err(RunError::Failed("not found".into())))
+        Self::new(|_, _| Err(RunError::Missing))
     }
 }
 

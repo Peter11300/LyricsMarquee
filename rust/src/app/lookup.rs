@@ -1,6 +1,6 @@
 //! Asking the lyrics sources, on a background thread.
 
-use crate::chinese::to_traditional;
+use crate::chinese::{lyrics_to_traditional, to_traditional_in};
 use crate::http::Http;
 use crate::lyrics_service::{Lrclib, LyricsService};
 use crate::mv_sync::MvSync;
@@ -17,7 +17,7 @@ pub struct Sources {
 }
 
 fn converter(convert: bool) -> impl Fn(&str) -> String {
-    move |text| if convert { to_traditional(text) } else { text.to_string() }
+    move |text| if convert { lyrics_to_traditional(text) } else { text.to_string() }
 }
 
 /// The lyrics database first, then the subtitles of the video, then the word-by-word collections.
@@ -75,8 +75,10 @@ impl Sources {
             return self.mv.captions_fallback(&track, cancel, &converter(convert));
         }
         let named = match self.mv.with_singer(&track, cancel) {
+            Ok(named) => named,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
-            result => result.unwrap_or(None), // as if YouTube had said nothing
+            Err(Error::NoEngine) => None,
+            Err(_) => return Err(Error::Unavailable),
         };
         let Some(named) = named else { return Ok(None) };
         singer.replace(named.clone());
@@ -86,7 +88,7 @@ impl Sources {
     }
 
     pub fn find_words(&self, track: &Track, base: Option<&Lyrics>, convert: bool, bypass_cache: bool, cancel: &Cancel) -> Result<Option<WordLyrics>, Error> {
-        self.words.find(track, base, bypass_cache, &converter(convert), cancel)
+        self.words.find(track, base, bypass_cache, &|text, is_japanese| if convert { to_traditional_in(text, is_japanese) } else { text.to_string() }, cancel)
     }
 }
 
@@ -143,8 +145,53 @@ mod tests {
         let (found, http) = look(nothing, true);
         assert_eq!(found, Ok(None));
         assert!(http.calls.lock().unwrap().iter().any(|url| url.contains("unison") && url.contains(&crate::util::encode_component("陳粒"))), "the word-by-word collections are asked for the singer too");
-        assert_eq!(look(record, false).0, Ok(None), "YouTube is down: as if it had said nothing");
+        assert_eq!(look(record, false).0, Err(Error::Unavailable), "YouTube is down");
         assert_eq!(look(|| answer(500, ""), true).0, Err(Error::Unavailable), "asked again later");
+    }
+
+    #[test]
+    fn a_job_says_when_the_engine_gets_nothing() {
+        use crate::app::{jobs, Event, Job};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static HEARD: std::sync::Mutex<Vec<Option<String>>> = std::sync::Mutex::new(Vec::new());
+        struct Refused;
+        impl Programs for Refused {
+            fn run(&self, _: &Run, _: &dyn Fn() -> bool) -> Result<Vec<u8>, RunError> {
+                Err(RunError::Failed("refused".into()))
+            }
+        }
+        let video = AtomicUsize::new(0);
+        let http = FakeHttp::new(move |url| {
+            if !url.contains("youtube.com/results") {
+                return answer(404, "");
+            }
+            let id = format!("video{}", video.fetch_add(1, Ordering::SeqCst));
+            let found = json!({ "videoRenderer": { "videoId": id, "title": { "runs": [{ "text": "果实" }] }, "lengthText": { "simpleText": "4:22" } } });
+            let data = json!({ "contents": { "twoColumnSearchResultsRenderer": { "primaryContents": { "sectionListRenderer": { "contents": [{ "itemSectionRenderer": { "contents": [found] } }] } } } } });
+            answer(200, format!("<script>var ytInitialData = {data};</script>"))
+        });
+        let shared = Arc::new(Lrclib::new(http.clone()));
+        let sources = Arc::new(Sources { lyrics: LyricsService::new(shared.clone(), None), words: WordLyricsService::new(http.clone(), shared, None), mv: MvSync::with_programs(http, None, None, Arc::new(Refused)) });
+        let track = Track { title: "果实".into(), artist: "陳粒".into(), raw_title: "果实".into(), duration: Some(262.0), source: "Chrome".into(), ..Track::default() };
+        for n in 1..=3 {
+            let job = Job::Lyrics { id: n, cancel: Cancel::new(), track: track.clone(), convert: true, bypass_cache: true, captions: true };
+            jobs::start(job, sources.clone(), |event| if let Event::EngineTrouble(reason) = event { HEARD.lock().unwrap().push(reason) });
+            let started = std::time::Instant::now();
+            while HEARD.lock().unwrap().len() < n as usize {
+                assert!(started.elapsed().as_secs() < 20, "nothing was said");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        assert_eq!(*HEARD.lock().unwrap(), [None, None, Some("refused".to_string())]);
+    }
+
+    /// Subtitles, descriptions and word-by-word lyrics all go through this one.
+    #[test]
+    fn japanese_is_converted_nowhere_and_nothing_is_when_it_is_switched_off() {
+        for (written, converted) in [("声が聞こえる\n国境 永遠\n会いたい\n桜の下で", "声が聞こえる\n国境 永遠\n会いたい\n桜の下で"), ("我们的声音", "我們的聲音")] {
+            assert_eq!(converter(true)(written), converted);
+            assert_eq!(converter(false)(written), written);
+        }
     }
 
     #[test]

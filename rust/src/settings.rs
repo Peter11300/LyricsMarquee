@@ -82,6 +82,8 @@ pub struct Settings {
     pub has_seen_welcome: bool,
     /// Background installs of the MV sync components attempted so far.
     pub engine_auto_install_tries: u32,
+    /// When the installed one was last known to be the newest.
+    pub engine_checked_at: f64,
     pub ignored_sources: Vec<String>,
     pub lyric_offset_sec: f64,
     pub custom_bounds: Option<(f64, f64)>,
@@ -132,6 +134,7 @@ impl Settings {
             dismissed_update_at: num("dismissedUpdateAt", 0.0),
             has_seen_welcome: yes_no("hasSeenWelcome", false),
             engine_auto_install_tries: num("engineAutoInstallTries", 0.0) as u32,
+            engine_checked_at: num("engineCheckedAt", 0.0),
             ignored_sources: sources.unwrap_or_default(),
             lyric_offset_sec: num("lyricOffsetSec", 0.0),
             custom_bounds,
@@ -166,6 +169,7 @@ impl Settings {
             "dismissedUpdateAt": whole(self.dismissed_update_at),
             "hasSeenWelcome": self.has_seen_welcome,
             "engineAutoInstallTries": self.engine_auto_install_tries,
+            "engineCheckedAt": self.engine_checked_at.round() as i64,
             "ignoredSources": self.ignored_sources,
             "lyricOffsetSec": self.lyric_offset_sec,
             "customBounds": self.custom_bounds.map(|(x, y)| json!({ "x": whole(x), "y": whole(y) })),
@@ -231,7 +235,7 @@ mod tests {
             "language": "ja", "isVisible": false, "displayMode": "continuousTicker", "visualStyle": "transparentText", "position": "custom", "visibleLines": "fullscreen",
             "fontSize": 32, "opacity": 0.55, "marqueeSpeed": "fast", "convertTraditional": false, "showTrackBadge": false, "showNextLine": false, "wordByWord": false,
             "hideWhenPaused": true, "hideWhenNotFound": false, "hideWhenFullscreen": false, "filterNonMusic": false, "autoMvSync": false, "autoCheckUpdates": false,
-            "dismissedUpdateVersion": "1.9.0", "dismissedUpdateAt": 1766000000000i64, "hasSeenWelcome": true, "engineAutoInstallTries": 2, "ignoredSources": ["Edge", "系統播放"],
+            "dismissedUpdateVersion": "1.9.0", "dismissedUpdateAt": 1766000000000i64, "hasSeenWelcome": true, "engineAutoInstallTries": 2, "engineCheckedAt": 1766000000001i64, "ignoredSources": ["Edge", "系統播放"],
             "lyricOffsetSec": -1.5, "customBounds": { "x": -300, "y": 40 }, "customWidth": 777, "fromTheFuture": [1, 2],
             "appearance": { "activeColor": "#112233", "textColor": "#445566", "accentColor": "#778899", "bgColor": "#aabbcc", "radius": 7, "weight": 800, "fontFamily": "Noto Sans" },
         }));

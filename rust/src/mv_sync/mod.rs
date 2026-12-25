@@ -11,7 +11,7 @@ mod youtube;
 
 pub use audio::{align_chunk, build_regions_from_chunks, extract_spectral_flux, Chunk, Features, SAMPLE_RATE};
 pub use decode::decode_sound;
-pub use engine::CAN_INSTALL_ENGINE;
+pub use engine::{EngineError, CAN_INSTALL_ENGINE};
 pub use programs::{Programs, Run, RunError, SystemPrograms};
 pub use text::compute_title_overlap;
 
@@ -22,13 +22,18 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::Duration;
-use description::{is_chinese, lyrics_in, names_in};
+use description::{has_heading, is_chinese, is_other_script, lyrics_in, names_in};
+use engine::Asked;
 use text::normalize_for_match;
 
 static DEDICATED_AUDIO_SOURCES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(?:Spotify|Apple Music|KKBOX|SoundCloud|.*YT Music.*|.*Spotify Web.*)$").expect("fixed pattern"));
+/// Songs that somebody has not put into the category for music.
+static SONG_HINT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)歌詞|歌词|\blyrics?\b|翻唱|[彈弹]唱|演唱(?:[^會会]|$)|\bcover\b|主題曲|主题曲|主題歌|片[頭头尾]曲|插曲|\bOST\b|單曲|单曲|新歌|\bofficial\s+audio\b|官方完整版|純享|纯享|現場版|现场版").expect("fixed pattern")
+});
 static MV_HINT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:(?-u:\b)official\s*(?:music\s*)?video(?-u:\b)|(?-u:\b)official\s*m/?v(?-u:\b)|(?-u:\b)m/?v(?-u:\b)|(?-u:\b)music\s*video(?-u:\b))")
         .expect("fixed pattern")
@@ -43,9 +48,6 @@ const SOUND_TRIES: usize = 3;
 /// Written next to an answer that depends on the sound. Up to 2.3.0 there was none, and only every second place was compared.
 const SOUND_SEARCH: u64 = 2;
 
-/// What ffmpeg left in the folder of the programs: versions up to 2.1.1 downloaded it.
-const OLD_PROGRAMS: [&str; 4] = ["ffmpeg.exe", "ffmpeg.exe.tmp", "ffmpeg-tmp.zip", "ffmpeg-tmp.zip.tmp"];
-
 pub struct MvSync {
     http: Arc<dyn Http>,
     programs: Arc<dyn Programs>,
@@ -54,6 +56,9 @@ pub struct MvSync {
     /// Where else the helper programs may be.
     more_dirs: Vec<PathBuf>,
     memory_cache: Mutex<HashMap<String, Option<SyncMap>>>,
+    failures: Mutex<engine::Failures>,
+    /// Read by whoever runs yt-dlp, written by whoever replaces it.
+    engine_file: RwLock<()>,
 }
 
 fn first_non_empty<'a>(first: &'a str, second: &'a str) -> &'a str {
@@ -132,14 +137,18 @@ fn caption_offset(captions: &[Line], lyrics: &[Line]) -> Option<f64> {
 /// Subtitles have times and are better, unless those of a Chinese song are in another language. The description may as
 /// well have the translation: then the subtitles, or their words in the description, are what is sung.
 fn are_translated(captions: &[Line], song: &[String], info: &Value, title: &str) -> bool {
-    // Japanese or Korean
-    let is_other_script = |text: &str| text.chars().any(|c| ('\u{3040}'..='\u{30ff}').contains(&c) || ('\u{ac00}'..='\u{d7af}').contains(&c));
     let written = normalize_for_match(info["description"].as_str().unwrap_or(""));
     let is_sung = |line: &Line| {
         let text = normalize_for_match(&line.text);
         is_chinese(&line.text) || is_other_script(&line.text) || (js_len(&text) >= 6 && written.contains(&text))
     };
     is_chinese(title) && !song.iter().any(|row| is_other_script(row)) && !captions.iter().any(is_sung)
+}
+
+/// The category that the uploader chose for the video, or none that is known.
+fn is_in_music(info: &Value) -> bool {
+    let categories = info["categories"].as_array().map_or(&[][..], Vec::as_slice);
+    categories.is_empty() || categories.iter().any(|c| c == "Music")
 }
 
 /// Remembers whether every step really answered.
@@ -178,9 +187,12 @@ impl MvSync {
         }
         for dir in bin_dir.iter().filter(|_| CAN_INSTALL_ENGINE) {
             // Mostly not there. One that cannot be removed only takes up space
-            OLD_PROGRAMS.iter().for_each(|name| drop(std::fs::remove_file(dir.join(name))));
+            engine::LEFT_BEHIND.iter().for_each(|name| drop(std::fs::remove_file(dir.join(name))));
         }
-        Self { http, programs, cache_dir, bin_dir, more_dirs: vec![], memory_cache: Mutex::default() }
+        let new = Self { http, programs, cache_dir, bin_dir, more_dirs: vec![], memory_cache: Mutex::default(), failures: Mutex::default(), engine_file: RwLock::default() };
+        // Mostly not there either: only what was running when the program was closed
+        new.temp_dir().map(std::fs::remove_dir_all);
+        new
     }
 
     pub fn should_analyze(track: &Track, lyrics: &Lyrics) -> bool {
@@ -314,21 +326,28 @@ impl MvSync {
         let [studio, video] = [studio_id, video_id].map(|id| format!("https://www.youtube.com/watch?v={id}"));
         // The settings of the user for yt-dlp may ask for another kind of file
         let args = ["--ignore-config", "--quiet", "--no-warnings", "--abort-on-error", "-f", SOUND_FORMAT, "-o", "-", &studio, &video];
+        let mut reason = None;
         for _ in 0..SOUND_TRIES {
             for run in self.yt_dlp_runs(&args, Duration::from_secs(60)) {
                 let run = Run { limit: SOUND_BYTES, ..run };
-                match self.programs.run(&run, &|| cancel.is_cancelled()) {
+                match self.ask_engine(&run, cancel) {
                     Ok(both) | Err(RunError::TooMuchOutput(both)) => {
                         if let Some(files) = decode::two_files(both) {
+                            self.engine_answered(Asked::Sound);
                             return Ok(files);
                         }
                     }
+                    Err(RunError::Missing) => {}
+                    Err(RunError::Failed(text)) if run.is_said_by_yt_dlp(&text) => reason = reason.or(Some(text)),
                     Err(RunError::Failed(_)) => {}
                     Err(RunError::Cancelled) => return Err(Error::Cancelled),
                     // Again would take as long
                     Err(RunError::TimedOut) => return Err(Error::Failed("yt-dlp took too long".into())),
                 }
             }
+        }
+        if let Some(reason) = reason {
+            self.engine_failed(Asked::Sound, video_id, reason);
         }
         Err(Error::Failed("yt-dlp gave no sound".into()))
     }
@@ -385,8 +404,14 @@ impl MvSync {
         let title = first_non_empty(&track.raw_title, &track.title);
         let artist = first_non_empty(&track.raw_artist, &track.artist);
         let Some(video) = self.find_video(title, artist, duration, cancel)? else { return Ok(None) };
-        let info = self.metadata(&video.id, cancel)?;
-        let description = lyrics_in(info["description"].as_str().unwrap_or(""));
+        let info = match self.metadata(&video.id, cancel) {
+            Err(Error::Failed(reason)) if engine::is_for_good(&reason) => return Ok(None),
+            info => info?,
+        };
+        let written = info["description"].as_str().unwrap_or("");
+        // Recipes and travel plans are many short lines as well
+        let is_music = is_in_music(&info) || [title, &video.title].iter().any(|t| MV_HINT.is_match(t) || SONG_HINT.is_match(t)) || has_heading(written);
+        let description = if is_music { lyrics_in(written) } else { vec![] };
         let captions = match self.manual_captions(&info, cancel) {
             Ok(captions) => captions.map_or(vec![], |c| c.lines),
             Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -396,10 +421,12 @@ impl MvSync {
         let names = Lyrics { track_name: first_non_empty(&track.title, &video.title).to_string(), artist_name: track.artist.clone(), ..Lyrics::default() };
         let is_translation = !description.is_empty() && are_translated(&captions, &description, &info, &track.title);
         if captions.len() < 5 || is_translation {
-            let plain_lines: Vec<String> = description.iter().map(|l| convert(l)).collect();
+            // All at once: what language a song is in cannot be seen in every line
+            let plain_lines: Vec<String> = convert(&description.join("\n")).split('\n').filter(|l| !l.is_empty()).map(String::from).collect();
             return Ok((!plain_lines.is_empty()).then_some(Lyrics { plain_lines, from_description: true, ..names }));
         }
-        let lines: Vec<Line> = captions.into_iter().map(|l| Line { text: convert(&l.text), ..l }).collect();
+        let texts = convert(&captions.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n"));
+        let lines: Vec<Line> = captions.into_iter().zip(texts.split('\n')).map(|(l, text)| Line { text: text.into(), ..l }).collect();
         Ok(Some(Lyrics {
             duration: Some(video.duration.filter(|d| *d != 0.0).unwrap_or(duration)),
             plain_lines: lines.iter().map(|l| l.text.clone()).collect(),
@@ -410,16 +437,19 @@ impl MvSync {
     }
 
     /// When the lyrics database has nothing for a music video, its own subtitles serve as lyrics, or those in its description.
+    /// `Error::Unavailable`: YouTube refused or was not reached, so it is worth asking again later.
     pub fn captions_fallback(&self, track: &Track, cancel: &Cancel, convert: &dyn Fn(&str) -> String) -> Result<Option<Lyrics>, Error> {
         if number(track.duration) == 0.0 || DEDICATED_AUDIO_SOURCES.is_match(&track.source) {
             return Ok(None);
         }
-        match self.lyrics_of_video(track, cancel, convert) {
-            Err(Error::Cancelled) => Err(Error::Cancelled),
-            result => {
-                cancel.check()?;
-                Ok(result.unwrap_or(None))
-            }
-        }
+        let found = self.lyrics_of_video(track, cancel, convert);
+        cancel.check()?;
+        found.or_else(|err| match err {
+            Error::Cancelled => Err(Error::Cancelled),
+            Error::NoEngine => Ok(None),
+            // Every time costs a start of yt-dlp
+            _ if self.engine_trouble().is_some() => Ok(None),
+            _ => Err(Error::Unavailable),
+        })
     }
 }

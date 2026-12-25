@@ -17,9 +17,9 @@ const NEVER: fn() -> bool = || false;
 #[test]
 fn output_and_failures_are_told_apart() {
     assert_eq!(SystemPrograms.run(&sh("echo hello", 5000), &NEVER).unwrap(), b"hello\n");
-    for failing in [sh("exit 3", 5000), Run::new("lyricsmarquee-no-such-program", ["x"], Duration::from_secs(5))] {
-        assert!(matches!(SystemPrograms.run(&failing, &NEVER), Err(RunError::Failed(_))), "{failing:?}");
-    }
+    let Err(RunError::Failed(why)) = SystemPrograms.run(&sh("echo about the error 1>&2; exit 3", 5000), &NEVER) else { panic!("no error") };
+    assert_eq!(why, "exit status: 3: about the error");
+    assert_eq!(SystemPrograms.run(&Run::new("lyricsmarquee-no-such-program", ["x"], Duration::from_secs(5)), &NEVER), Err(RunError::Missing));
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn without_the_program_every_way_is_tried_and_nothing_is_installed() {
     assert!(!service.engine_ready());
     let tried: Vec<String> = programs.runs.lock().unwrap().iter().map(|r| format!("{} {}", r.program.display(), r.args.join(" "))).collect();
     assert_eq!(tried, ["yt-dlp --version"]);
-    assert!(service.install_engine(&mut |_| {}).is_err());
+    assert!(service.install_engine(false, &mut |_| {}).is_err());
     std::fs::write(bin.0.join("yt-dlp"), "").unwrap();
     assert!(service.engine_ready(), "in the folder of the program, without .exe");
 }

@@ -1,5 +1,6 @@
 //! Asking YouTube, YouTube Music and SponsorBlock. Everything that comes back is untrusted.
 
+use super::engine::Asked;
 use super::programs::RunError;
 use super::text::{collapse_spaces, compute_title_overlap};
 use super::MvSync;
@@ -13,6 +14,8 @@ use std::time::Duration;
 
 pub(super) const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// yt-dlp.exe alone needs up to 19 seconds to start while the computer is busy.
+const METADATA_TIMEOUT: Duration = Duration::from_secs(40);
 const PREFERRED_LANGS: [&str; 7] = ["zh-Hant", "zh-TW", "zh", "zh-Hans", "en", "ja", "ko"];
 
 /// `.` of JavaScript does not cross any of these line ends.
@@ -257,18 +260,27 @@ impl MvSync {
     pub(super) fn metadata(&self, id: &str, cancel: &Cancel) -> Result<Value, Error> {
         let url = format!("https://www.youtube.com/watch?v={id}");
         let args = ["--skip-download", "--dump-single-json", "--no-warnings", &url];
-        for run in self.yt_dlp_runs(&args, Duration::from_secs(20)) {
+        let mut reason = None;
+        for run in self.yt_dlp_runs(&args, METADATA_TIMEOUT) {
             match self.run_text(&run, cancel) {
-                Ok(out) if out.starts_with('{') => {
-                    if let Ok(info) = serde_json::from_str(&out) {
+                Ok(out) => {
+                    if let Some(info) = serde_json::from_str(&out).ok().filter(Value::is_object) {
+                        self.engine_answered(Asked::Metadata);
                         return Ok(info);
                     }
+                    reason = reason.or(Some("no data".into()));
                 }
                 Err(RunError::Cancelled) => return Err(Error::Cancelled),
-                _ => {}
+                Err(RunError::TimedOut) => return Err(Error::Failed("yt-dlp took too long".into())),
+                Err(RunError::Missing) => {}
+                Err(RunError::Failed(text)) if run.is_said_by_yt_dlp(&text) => reason = reason.or(Some(text)),
+                Err(RunError::Failed(_)) => {}
+                Err(RunError::TooMuchOutput(_)) => reason = reason.or(Some("too much data".into())),
             }
         }
-        Err(Error::Failed("yt-dlp is not available".into()))
+        let Some(reason) = reason else { return Err(Error::NoEngine) };
+        self.engine_failed(Asked::Metadata, id, reason.clone());
+        Err(Error::Failed(reason))
     }
 
     /// Subtitles somebody wrote for the video (not the automatic ones).

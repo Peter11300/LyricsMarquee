@@ -2,8 +2,8 @@
 
 use crate::http::{Http, Request, USER_AGENT};
 use crate::types::{Cancel, Error};
+use crate::util::sha256_of;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -93,7 +93,7 @@ fn verify(file: &Path, installer: &Installer) -> Result<(), Error> {
     if size < MIN_INSTALLER_BYTES {
         return Err(Error::Failed("下載檔案異常過小".into()));
     }
-    let hash: String = Sha256::digest(std::fs::read(file)?).iter().map(|byte| format!("{byte:02x}")).collect();
+    let hash = sha256_of(file)?;
     if installer.size > 0 && installer.size != size || !installer.hash.is_empty() && installer.hash != hash {
         return Err(Error::Failed("下載檔案與發佈的檔案不同".into()));
     }
@@ -133,6 +133,7 @@ mod tests {
     use crate::http::{Progress, Response};
     use crate::user_file::tests::TempDir;
     use serde_json::json;
+    use sha2::{Digest, Sha256};
 
     struct Fake {
         body: Vec<u8>,

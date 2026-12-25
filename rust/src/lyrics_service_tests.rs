@@ -369,3 +369,21 @@ fn lyrics_made_to_fill_the_memory_do_not() {
     let plain = format_lyrics(&json!({ "plainLyrics": format!("{}\n", "字".repeat(3000)).repeat(3000) }), &|s| s.to_string()).plain_lines;
     assert_eq!((plain.len(), plain[0].chars().count()), (MAX_LINES, MAX_LINE_CHARS));
 }
+
+#[test]
+fn a_japanese_song_keeps_its_own_characters() {
+    let find = |title: &str, artist: &str, lyrics: &str| {
+        let record = json!({ "trackName": title, "artistName": artist, "duration": 262, "syncedLyrics": lyrics, "plainLyrics": lyrics });
+        let http = FakeHttp::new(move |url| if is_exact(url) { answer(200, record.to_string()) } else { answer(404, "") });
+        let track = Track { title: title.into(), artist: artist.into(), duration: Some(262.0), ..Track::default() };
+        service(&http, None).fetch(&track, true, false, &Cancel::new()).unwrap().unwrap()
+    };
+    let song = find("桜", "沢田 国男", "[00:10.00]声が聞こえる\n[00:12.00]国境 永遠\n[00:14.00]桜の下で\n[00:16.00]会いたい");
+    assert_eq!((song.track_name.as_str(), song.artist_name.as_str()), ("桜", "沢田 国男"));
+    assert_eq!(song.synced_lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["声が聞こえる", "国境 永遠", "桜の下で", "会いたい"]);
+    let song = find("桜", "陈粒", "作词 : 某某\n[00:10.00]声が聞こえる\n[00:12.00]国境 永遠\n[00:14.00]桜の下で\n[00:16.00]会いたい");
+    assert_eq!((song.track_name.as_str(), song.artist_name.as_str(), song.plain_lines[0].as_str()), ("桜", "陳粒", "作詞 : 某某"));
+    let song = find("樱花", "陈粒", "[00:10.00]声音里的国家\n[00:12.00]声が聞こえる\n[00:14.00]我们");
+    assert_eq!(song.track_name, "櫻花");
+    assert_eq!(song.synced_lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["聲音裡的國家", "声が聞こえる", "我們"]);
+}

@@ -366,21 +366,29 @@ impl Builder<'_> {
 
     fn engine(&mut self) {
         let app = self.app;
-        let (title, sub, button, badge) = if app.engine_installing {
-            let title = match app.engine_progress {
+        let (title, sub, button, badge) = if app.engine.is_installing {
+            let title = match app.engine.progress {
                 None => app.t("engineInstallingTitle"),
                 Some(percent) => app.tr("engineDownloading", &[("pct", &percent.to_string())]),
             };
             (title, app.t("engineInstallingSub"), None, None)
-        } else if app.engine_ready.is_none() {
+        } else if app.engine.is_ready.is_none() {
             ("…".to_string(), String::new(), None, None)
-        } else if app.engine_ready == Some(true) {
+        } else if app.engine.is_ready == Some(true) && app.engine.is_in_trouble {
+            let (sub, button, action) = if crate::mv_sync::CAN_INSTALL_ENGINE {
+                ("engineTroubleDescWin", "btnUpdateEngineWin", Action::InstallEngine)
+            } else {
+                ("engineTroubleDescMac", if app.has_copied() { "btnCopied" } else { "btnCopyBrew" }, Action::CopyBrewCommand)
+            };
+            let sub = if app.engine.message.is_empty() { app.t(sub) } else { app.engine.message.clone() };
+            (app.t("engineTroubleTitle"), sub, Some((app.t(button), true, Msg::Act(action))), None)
+        } else if app.engine.is_ready == Some(true) {
             (app.t("engineReadyTitle"), app.t("engineReadyDesc"), None, Some(app.t("engineReadyBadge")))
         } else if !crate::mv_sync::CAN_INSTALL_ENGINE {
             (app.t("engineMissingTitle"), app.t("engineMissingDescMac"), Some((app.t(if app.has_copied() { "btnCopied" } else { "btnCopyBrew" }), true, Msg::Act(Action::CopyBrewCommand))), None)
         } else {
-            let has_failed = !app.engine_error.is_empty();
-            let sub = if has_failed { app.engine_error.clone() } else { app.t("engineMissingDescWin") };
+            let has_failed = !app.engine.message.is_empty();
+            let sub = if has_failed { app.engine.message.clone() } else { app.t("engineMissingDescWin") };
             let button = app.t(if has_failed { "btnReinstallEngine" } else { "btnInstallEngine" });
             (app.t("engineMissingTitle"), sub, Some((button, true, Msg::Act(Action::InstallEngine))), None)
         };

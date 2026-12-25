@@ -1,6 +1,7 @@
 //! What the program does, without windows, threads or a clock: events come in, [`Effect`]s go out. The windows read
 //! the state they show from here.
 
+mod engine;
 pub mod jobs;
 pub mod lookup;
 pub mod menu;
@@ -10,11 +11,12 @@ mod order_tests;
 #[cfg(test)]
 mod tests;
 
+pub use engine::Engine;
 pub use updates::{CheckFeedback, UpdateProgress};
 
 use crate::appearance::Appearance;
 use crate::i18n;
-use crate::mv_sync::MvSync;
+use crate::mv_sync::{EngineError, MvSync};
 use crate::offsets::{get_offset, with_offset};
 use crate::settings::{DisplayMode, Lines, Position, Settings, Speed, VisualStyle};
 use crate::storage::{Storage, SETTINGS, TRACK_OFFSETS};
@@ -26,7 +28,6 @@ use crate::user_file::Object;
 use crate::word_lyrics::WordLyrics;
 use std::path::PathBuf;
 
-const ENGINE_AUTO_INSTALL_MAX_TRIES: u32 = 3;
 const LOOKUP_RETRY_MS: [f64; 3] = [20_000.0, 60_000.0, 180_000.0]; // a lyrics source was down: ask again after this long
 const MAX_LENGTH_CORRECTIONS: u32 = 2; // per song: the "length" of a live stream never stops growing
 const SAME_LENGTH_SEC: f64 = 12.0; // lyrics found without knowing the length are kept when they differ by no more
@@ -74,7 +75,8 @@ pub enum Job {
     UpdateCheck { by: AskedBy },
     Download(Installer),
     EngineStatus,
-    EngineInstall,
+    /// Also when there is one already, to see whether it is the newest.
+    EngineInstall { even_beside_others: bool },
     PlayPause,
 }
 
@@ -100,7 +102,9 @@ pub enum Event {
     InstallerStarted(Result<(), String>),
     EngineReady(bool),
     EngineProgress(u32),
-    EngineInstalled(Result<(), String>),
+    /// True: there is another one now.
+    EngineInstalled(Result<bool, EngineError>),
+    EngineTrouble(Option<String>),
     PlayPause(bool),
 }
 
@@ -242,14 +246,7 @@ pub struct App {
     /// macOS: whether media-control was found. `None` where it is not needed.
     pub media_control: Option<bool>,
 
-    /// `None` until it was looked for.
-    pub engine_ready: Option<bool>,
-    /// How many percent are downloaded.
-    pub engine_progress: Option<u32>,
-    pub engine_installing: bool,
-    pub engine_error: String,
-    engine_was_checked: bool,
-
+    pub engine: Engine,
     updates: updates::Updates,
 }
 
@@ -297,11 +294,7 @@ impl App {
             play_shortcut_ok: true,
             auto_launch: false,
             media_control: None,
-            engine_ready: None,
-            engine_progress: None,
-            engine_installing: false,
-            engine_error: String::new(),
-            engine_was_checked: false,
+            engine: Engine::default(),
             updates: updates::Updates::default(),
         }
     }
@@ -335,7 +328,11 @@ impl App {
         i18n::text(self.lang(), key, vars)
     }
     pub fn status(&self) -> LyricsStatus {
-        self.status
+        match self.status {
+            // Tried again by itself: that is no news until something is found
+            LyricsStatus::Searching if self.lookup_retries > 0 => LyricsStatus::NotFound,
+            status => status,
+        }
     }
     /// No answer from the lyrics service (that is not the same as "it has none"); it is asked again.
     pub fn lookup_failed(&self) -> bool {
@@ -388,7 +385,7 @@ impl App {
     /// When `tick` has something to do next.
     pub fn next_deadline(&self) -> Option<f64> {
         let retry = self.retry_at.as_ref().map(|r| r.0);
-        [self.not_found_until, self.pause_hide_at, self.notice_until, self.copied_until, retry, self.updates.next_deadline()].into_iter().flatten().reduce(f64::min)
+        [self.not_found_until, self.pause_hide_at, self.notice_until, self.copied_until, retry, self.engine.next_check, self.updates.next_deadline()].into_iter().flatten().reduce(f64::min)
     }
 
     pub fn tick(&mut self, now: f64) {
@@ -419,6 +416,7 @@ impl App {
                 self.load_lyrics(&track, false);
             }
         }
+        self.tick_engine();
         self.tick_updates();
     }
 
@@ -441,8 +439,9 @@ impl App {
                 }
             }
             Event::EngineReady(is_ready) => self.on_engine_ready(is_ready),
-            Event::EngineProgress(percent) => self.engine_progress = Some(percent),
+            Event::EngineProgress(percent) => self.engine.progress = Some(percent),
             Event::EngineInstalled(result) => self.on_engine_installed(result),
+            Event::EngineTrouble(reason) => self.on_engine_trouble(reason),
             Event::UpdateCheck { by, result } => self.on_update_check(by, result),
             Event::UpdateAnswer { id, choice } => self.on_update_answer(id, choice),
             Event::Downloading(percent) => self.updates.progress = Some(UpdateProgress::Downloading(percent)),
@@ -562,10 +561,14 @@ impl App {
             }
             Change::HidePaused(_) | Change::HideFullscreen(_) => self.update_visibility(),
             Change::AutoMvSync(true) => {
+                self.schedule_engine_check();
                 self.sync_again(false);
                 self.ask_video_again();
             }
-            Change::AutoMvSync(false) => self.cancel_sync(),
+            Change::AutoMvSync(false) => {
+                self.schedule_engine_check();
+                self.cancel_sync();
+            }
             Change::AutoUpdates(_) => self.schedule_update_checks(),
             Change::Language(_) | Change::Opacity(_) | Change::Look(..) | Change::Speed(_) | Change::NextLine(_) => {}
         }
@@ -1007,6 +1010,18 @@ impl App {
         self.begin(Job::Sync { id, cancel, track: track.clone(), lyrics, bypass_cache });
     }
 
+    /// There is another yt-dlp than the one this song was looked up with.
+    fn ask_engine_again(&mut self, by_user: bool) {
+        // Lyrics that fit the video already must not jump
+        if self.sync_map.is_none() && (by_user || self.sync_status == SyncStatus::None) {
+            self.sync_again(by_user);
+        }
+        if self.status == LyricsStatus::NotFound {
+            self.lookup_retries = if by_user { 0 } else { self.lookup_retries.max(1) }; // only whoever asked is told again
+        }
+        self.ask_video_again();
+    }
+
     fn sync_again(&mut self, bypass_cache: bool) {
         if let (LyricsStatus::Synced, Some(track)) = (self.status, self.current.clone()) {
             self.resolve_sync(&track, bypass_cache);
@@ -1031,44 +1046,6 @@ impl App {
         }
         self.sync_map = result.unwrap_or(None);
         self.sync_status = if self.sync_map.is_some() { SyncStatus::Active } else { SyncStatus::None };
-    }
-
-    // ---- The program that fetches the sound of a music video ----
-
-    fn on_engine_ready(&mut self, is_ready: bool) {
-        self.engine_ready = Some(is_ready);
-        if std::mem::replace(&mut self.engine_was_checked, true) || is_ready || !crate::mv_sync::CAN_INSTALL_ENGINE {
-            return;
-        }
-        // Not optional, so it is fetched without asking. A failed download (offline, blocked network) is repeated
-        // at the next starts, a few times at most.
-        if self.settings.engine_auto_install_tries < ENGINE_AUTO_INSTALL_MAX_TRIES {
-            self.settings.engine_auto_install_tries += 1;
-            self.save_settings();
-            self.install_engine();
-        }
-    }
-
-    fn install_engine(&mut self) {
-        if !self.engine_installing {
-            self.engine_installing = true;
-            self.engine_progress = None;
-            self.engine_error.clear();
-            self.begin(Job::EngineInstall);
-        }
-    }
-
-    fn on_engine_installed(&mut self, result: Result<(), String>) {
-        self.engine_installing = false;
-        self.engine_progress = None;
-        match result {
-            Ok(()) => {
-                self.engine_ready = Some(true);
-                self.sync_again(true);
-                self.ask_video_again();
-            }
-            Err(message) => self.engine_error = if message.is_empty() { self.t("dlgNetworkErrDetail") } else { message },
-        }
     }
 }
 

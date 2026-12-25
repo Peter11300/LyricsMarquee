@@ -74,7 +74,7 @@ fn service(http: &Arc<FakeHttp>, dir: Option<&TempDir>) -> WordLyricsService {
 }
 
 fn find(svc: &WordLyricsService, track: &Track, base: Option<&Lyrics>) -> Result<Option<WordLyrics>, Error> {
-    svc.find(track, base, false, &|s| s.to_string(), &Cancel::new())
+    svc.find(track, base, false, &|s, _| s.to_string(), &Cancel::new())
 }
 
 fn source(found: Result<Option<WordLyrics>, Error>) -> Option<String> {
@@ -217,6 +217,23 @@ fn amll_comes_first_and_is_moved_to_the_recording() {
 }
 
 #[test]
+fn the_words_of_a_japanese_song_keep_their_own_characters() {
+    let texts = |lines: &[(f64, &str)]| {
+        let http = network(vec![("index.jsonl", amll_row("1-2-a.ttml", "测试歌", "某歌手")), ("1-2-a.ttml", ttml_of(lines, 0.0))]);
+        let found = service(&http, None).find(&track(60.0), None, false, &crate::chinese::to_traditional_in, &Cancel::new()).unwrap().unwrap();
+        assert!(found.lines.iter().all(joined));
+        found.lines.into_iter().map(|l| l.text).filter(|t| !t.is_empty()).collect::<Vec<_>>()
+    };
+    let japanese = [(1.0, "声が聞こえる"), (6.0, "国境 永遠"), (11.0, "桜の下で"), (16.0, "会いたい"), (21.0, "学んだことは"), (26.0, "声が聞こえる")];
+    assert_eq!(texts(&japanese), japanese.map(|l| l.1));
+    let with_chinese = [&[(0.0, "作词 某某")][..], &japanese, &[(31.0, "国境（时间）")]].concat();
+    let found = texts(&with_chinese);
+    assert_eq!((found[0].as_str(), found[2].as_str(), found[7].as_str()), ("作詞 某某", "国境 永遠", "國境（時間）"), "as in the lyrics without words");
+    let mixed = [(1.0, "声音里的国家"), (6.0, "声が聞こえる"), (11.0, "我们的时间"), (16.0, "学会了"), (21.0, "会いたい"), (26.0, "头发")];
+    assert_eq!(texts(&mixed), ["聲音裡的國家", "声が聞こえる", "我們的時間", "學會了", "会いたい", "頭髮"]);
+}
+
+#[test]
 fn a_difference_as_small_as_line_times_are_inaccurate_is_left_alone() {
     let http = network(vec![("index.jsonl", amll_row("1-2-a.ttml", "測試歌", "某歌手")), ("1-2-a.ttml", ttml_of(&SONG, 0.4))]);
     let found = find(&service(&http, None), &track(60.0), Some(&base_of(&SONG))).unwrap().unwrap();
@@ -308,7 +325,7 @@ fn a_cancelled_lookup_does_not_ask_the_next_source() {
         answer(200, "")
     });
     let svc = service(&http, None);
-    assert_eq!(svc.find(&track(60.0), Some(&base_of(&SONG)), false, &|s| s.into(), &cancel), Err(Error::Cancelled));
+    assert_eq!(svc.find(&track(60.0), Some(&base_of(&SONG)), false, &|s, _| s.into(), &cancel), Err(Error::Cancelled));
     assert_eq!(http.count("unison") + http.count("lrclib"), 0);
 }
 
@@ -367,7 +384,7 @@ fn a_login_page_does_not_replace_the_song_list() {
     stored["checkedAt"] = json!(0);
     std::fs::write(&file, stored.to_string()).unwrap();
     let later = with_index("<html></html>".into());
-    let found = service(&later, Some(&dir)).find(&track(60.0), Some(&base), true, &|s| s.into(), &Cancel::new());
+    let found = service(&later, Some(&dir)).find(&track(60.0), Some(&base), true, &|s, _| s.into(), &Cancel::new());
     assert_eq!(source(found).as_deref(), Some("amll"), "the list of yesterday is used");
     assert_eq!(later.count("index.jsonl"), 1);
 }

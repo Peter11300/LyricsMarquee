@@ -53,6 +53,25 @@ pub fn round_to(x: f64, digits: i32) -> f64 {
     js_round(x * factor) / factor
 }
 
+/// Of a file, as it is written in lists of checksums.
+pub fn sha256_of(file: &std::path::Path) -> std::io::Result<String> {
+    let mut hash = sha2::Sha256::new();
+    std::io::copy(&mut std::fs::File::open(file)?, &mut Hasher(&mut hash))?;
+    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+struct Hasher<'a>(&'a mut sha2::Sha256);
+
+impl std::io::Write for Hasher<'_> {
+    fn write(&mut self, piece: &[u8]) -> std::io::Result<usize> {
+        self.0.update(piece);
+        Ok(piece.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 pub fn sha1_hex(text: &str) -> String {
     Sha1::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }

@@ -2,6 +2,21 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
+## [Unreleased]
+### Added
+- **MV sync keeps working when YouTube changes** (Windows): yt-dlp, the program that gets the sound and the words of a video, was downloaded once and never again. It is now compared with the newest one every week in the background, and every day while it gets nothing. A download must have the checksum that its makers publish, and must run, before it takes the place of the old one.
+- The settings say so when MV sync got nothing from three videos in a row, with a button to update it (on macOS the command for Homebrew). They said "✓ Active" before, also with a broken file.
+
+### Fixed
+- **Every song skipped while MV sync was working left about 30 MB in the folder for temporary files** (Windows). What older versions have left there is not removed: folders called `_MEI` and a number in `%TEMP%` can be deleted while no such program runs.
+- **Lyrics from the description of a video**:
+  - Recipes and travel plans are no longer taken for lyrics.
+  - Of a Japanese or Korean song, the words that are sung are shown and not their Chinese translation.
+  - Below the heading "歌詞" or "Lyrics", a line such as "你說：…" no longer cuts off the rest of the song or hides all of it. Lines with their time in brackets are understood.
+  - The heading itself and names above it are no longer shown as the first line.
+- A song that is only on YouTube is looked up again by itself when YouTube refuses once. The bar does not say so every time.
+- **Japanese lyrics keep their own characters** when lyrics are converted to Traditional Chinese (声, not 聲). Chinese credits and translations in them are still converted.
+
 ## [2.3.1] - 2026-12-24
 ### Fixed
 - **MV sync by sound could be many seconds off**, such as 7 and later 15 seconds in 周杰倫's "愛在西元前", or find nothing: only every second place in the video was compared, and the right one may lie between two of them. Every place is compared now. Videos that older versions compared by sound, or found nothing for, are looked at once more.

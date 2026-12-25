@@ -3,6 +3,7 @@
 use super::lookup::Sources;
 use super::{Event, Job};
 use crate::http::Internet;
+use crate::mv_sync::EngineError;
 use crate::types::Error;
 use crate::update;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -11,6 +12,7 @@ use std::sync::Arc;
 /// Not for [`Job::PlayPause`]: that belongs to whoever talks to the players.
 pub fn start(job: Job, sources: Arc<Sources>, send: fn(Event)) {
     std::thread::spawn(move || {
+        let may_ask_video = matches!(job, Job::Lyrics { .. } | Job::Sync { .. });
         send(match job {
             Job::Lyrics { id, cancel, track, convert, bypass_cache, captions } => Event::Lyrics { id, result: guarded(|| sources.find_lyrics(&track, convert, bypass_cache, captions, &cancel)) },
             Job::Words { id, cancel, track, base, convert, bypass_cache } => Event::Words { id, result: guarded(|| sources.find_words(&track, base.as_ref(), convert, bypass_cache, &cancel)) },
@@ -21,9 +23,15 @@ pub fn start(job: Job, sources: Arc<Sources>, send: fn(Event)) {
                 Event::Downloaded(guarded(|| update::download(&Internet::default(), &installer, &folder, &mut |percent| send(Event::Downloading(percent)))))
             }
             Job::EngineStatus => Event::EngineReady(sources.mv.engine_ready()),
-            Job::EngineInstall => Event::EngineInstalled(guarded(|| sources.mv.install_engine(&mut |percent| send(Event::EngineProgress(percent))).map_err(Error::Failed)).map_err(|err| err.to_string())),
+            Job::EngineInstall { even_beside_others } => {
+                let result = guarded(|| Ok(sources.mv.install_engine(even_beside_others, &mut |percent| send(Event::EngineProgress(percent)))));
+                Event::EngineInstalled(result.unwrap_or_else(|err| Err(EngineError { message: err.to_string(), is_unusable: false })))
+            }
             Job::PlayPause => return,
         });
+        if may_ask_video {
+            send(Event::EngineTrouble(sources.mv.engine_trouble()));
+        }
     });
 }
 

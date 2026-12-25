@@ -140,6 +140,8 @@ pub enum Error {
     Cancelled,
     /// Nothing was found, but a source could not be asked, so this is not "the song has no lyrics".
     Unavailable,
+    /// The program that asks YouTube is not installed. Asking again would be no use.
+    NoEngine,
     /// Asked to slow down by the server.
     RateLimited,
     Failed(String),
@@ -150,6 +152,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::Cancelled => write!(f, "Aborted"),
             Error::Unavailable => write!(f, "A lyrics source could not be reached"),
+            Error::NoEngine => write!(f, "yt-dlp is not installed"),
             Error::RateLimited => write!(f, "Too many requests"),
             Error::Failed(text) => write!(f, "{text}"),
         }

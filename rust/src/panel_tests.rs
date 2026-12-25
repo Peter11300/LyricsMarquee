@@ -62,8 +62,13 @@ fn nothing_overlaps_or_sticks_out_in_any_language() {
             app.settings.visual_style = VisualStyle::TransparentText;
             with_update(&mut app);
             app.shortcut_ok = false;
-            app.engine_ready = Some(false);
-            app.engine_error = "HTTP 503 ".repeat(8);
+            app.engine.is_ready = Some(false);
+            app.engine.message = "HTTP 503 ".repeat(8);
+            if scale == 2.0 {
+                app.engine.is_ready = Some(true);
+                app.engine.is_in_trouble = true;
+                app.engine.message.clear();
+            }
             app.handle(Event::Track(Some(Track { title: "很長的歌名".repeat(20), artist: "Somebody".into(), is_playing: true, ..Track::default() })), 0.0);
             let mut panel = Panel { scale, ..everything_open() };
             panel.update(&app, &mut crate::testing::letters(lang));
@@ -89,11 +94,28 @@ fn no_label_is_cut_off_in_any_language() {
     }
 }
 
+/// The settings said "✓ active" however long yt-dlp had got nothing from YouTube.
+#[test]
+fn a_component_that_gets_nothing_is_not_called_active() {
+    let mut app = app("zh-TW");
+    app.engine.is_ready = Some(true);
+    let mut panel = everything_open();
+    let action = if crate::mv_sync::CAN_INSTALL_ENGINE { Action::InstallEngine } else { Action::CopyBrewCommand };
+    let mut look = |app: &App| {
+        panel.update(app, &mut Squares);
+        let says = |key: &str| panel.elements.iter().any(|e| matches!(&e.look, Look::Text { text, .. } if *text == app.t(key)));
+        (says("engineReadyBadge"), says("engineTroubleTitle"), panel.elements.iter().any(|e| e.msg == Some(Msg::Act(action.clone()))))
+    };
+    assert_eq!(look(&app), (true, false, false));
+    app.engine.is_in_trouble = true;
+    assert_eq!(look(&app), (false, true, true));
+}
+
 #[test]
 fn what_is_held_down_looks_pressed_until_the_mouse_leaves() {
     let mut app = app("zh-TW");
     with_update(&mut app);
-    app.engine_ready = Some(false);
+    app.engine.is_ready = Some(false);
     let mut panel = everything_open();
     panel.update(&app, &mut Squares);
     let all: Vec<(Msg, Rect)> = panel.elements.iter().filter(|e| e.is_enabled).filter_map(|e| Some((e.msg.clone()?, e.rect))).collect();
@@ -126,7 +148,7 @@ fn what_is_held_down_looks_pressed_until_the_mouse_leaves() {
 fn every_part_does_something_and_can_be_reached_with_the_keyboard() {
     let mut app = app("zh-TW");
     with_update(&mut app);
-    app.engine_ready = Some(false);
+    app.engine.is_ready = Some(false);
     let mut panel = everything_open();
     panel.update(&app, &mut Squares);
     let all: Vec<Msg> = panel.elements.iter().filter_map(|e| e.msg.clone()).collect();
@@ -243,7 +265,8 @@ fn shots() {
             panel.focus = Some(Msg::Toggle(Toggle::SmartHide));
             panel.shows_focus = true;
         }
-        app.engine_ready = Some(false);
+        app.engine.is_ready = Some(!is_first);
+        app.engine.is_in_trouble = !is_first;
         panel.hover = Some(match name { "panel-first" => Msg::Close, "panel-all" => Msg::Toggle(Toggle::MvSync), _ => Msg::PickFont });
         panel.pressed = panel.hover.clone();
         panel.update(&app, &mut letters);

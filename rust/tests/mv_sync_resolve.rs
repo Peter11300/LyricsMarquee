@@ -22,6 +22,7 @@ struct World {
     segments: Vec<[f64; 2]>,
     captions: Vec<(u64, &'static str)>,
     description: String,
+    category: Option<&'static str>,
     video_id: Option<&'static str>,
 }
 
@@ -79,7 +80,7 @@ impl World {
                 } else {
                     json!({ "live_chat": [], "ja": [], "zh-TW": [{ "ext": "vtt", "url": "https://captions.test/vtt" }, { "ext": "json3", "url": "https://captions.test/json3" }] })
                 };
-                if world.yt_dlp_down { failed } else { Ok(json!({ "subtitles": subtitles, "description": world.description }).to_string().into_bytes()) }
+                if world.yt_dlp_down { failed } else { Ok(json!({ "subtitles": subtitles, "description": world.description, "categories": world.category.map(|c| [c]) }).to_string().into_bytes()) }
             } else {
                 assert_eq!(run.args[run.args.len() - 2..], ["https://www.youtube.com/watch?v=studio", "https://www.youtube.com/watch?v=mv"]);
                 match world.audio_matches {
@@ -376,8 +377,41 @@ fn subtitles_used_as_lyrics_are_converted_like_any_other_lyrics() {
 
     let dedicated = Track { source: "Spotify".into(), ..track() };
     assert_eq!(service.captions_fallback(&dedicated, &Cancel::new(), &convert).unwrap(), None);
-    let down = World { youtube_down: true, ..world }.service(&TempDir::new());
-    assert_eq!(down.captions_fallback(&track(), &Cancel::new(), &convert).unwrap(), None);
+}
+
+#[test]
+fn subtitles_of_a_japanese_song_keep_their_own_characters() {
+    let captions = vec![(0, "声が聞こえる"), (5_000, "国境 永遠"), (10_000, "桜の下で"), (15_000, "会いたい"), (20_000, "学んだことは")];
+    let texts: Vec<&str> = captions.iter().map(|c| c.1).collect();
+    let service = World { captions: captions.clone(), ..World::default() }.service(&TempDir::new());
+    let found = service.captions_fallback(&track(), &Cancel::new(), &lyrics_marquee::chinese::lyrics_to_traditional).unwrap().unwrap();
+    assert_eq!((found.synced_lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), found.plain_lines.len()), (texts, 5));
+
+    let song: Vec<String> = ["声が聞こえる国境", "国境 永遠", "桜の下で会いたい人", "学んだことは二人だけ"].repeat(3).iter().map(|l| l.to_string()).collect();
+    let service = World { description: song.join("\n"), ..World::default() }.service(&TempDir::new());
+    let found = service.captions_fallback(&track(), &Cancel::new(), &lyrics_marquee::chinese::lyrics_to_traditional).unwrap().unwrap();
+    assert_eq!(found.plain_lines, song, "also a line without kana, as the whole song shows what it is");
+}
+
+#[test]
+fn a_video_that_could_not_be_asked_is_not_a_video_without_words() {
+    let ask = |world: World| world.service(&TempDir::new()).captions_fallback(&track(), &Cancel::new(), &|t| t.into());
+    assert_eq!(ask(World::default()), Ok(None));
+    assert_eq!(ask(World { youtube_down: true, ..World::default() }), Err(Error::Unavailable));
+    assert_eq!(ask(World { yt_dlp_down: true, ..World::default() }), Err(Error::Unavailable));
+    // Asked four times in all otherwise, whenever such a video plays
+    for never in ["Private video. Sign in if you've been granted access", "Sign in to confirm your age", "The uploader has not made this video available in your country", "Join this channel to get access to members-only content"] {
+        let refused = FakePrograms::new(move |_, _| Err(RunError::Failed(format!("exit code: 1: ERROR: [youtube] v: {never}"))));
+        let service = MvSync::with_programs(Arc::new(World::default().http()), None, None, Arc::new(refused));
+        assert_eq!(service.captions_fallback(&track(), &Cancel::new(), &|t| t.into()), Ok(None), "{never}");
+    }
+    let slow = FakePrograms::new(|_, _| Err(RunError::TimedOut));
+    let with = |programs| MvSync::with_programs(Arc::new(World::default().http()), None, None, Arc::new(programs));
+    assert_eq!(with(slow).captions_fallback(&track(), &Cancel::new(), &|t| t.into()), Err(Error::Unavailable));
+    let without_ytdlp = || FakePrograms::new(|run, _| Err(if run.args[0] == "-m" { RunError::Failed("No module named yt_dlp".into()) } else { RunError::Missing }));
+    assert_eq!(with(without_ytdlp()).captions_fallback(&track(), &Cancel::new(), &|t| t.into()), Ok(None), "asking again would be no use");
+    let record = Track { raw_title: "T".into(), raw_artist: "Release - Topic".into(), ..track() };
+    assert_eq!(with(without_ytdlp()).with_singer(&record, &Cancel::new()), Err(Error::NoEngine));
 }
 
 #[test]
@@ -402,6 +436,31 @@ fn lyrics_in_the_description_are_used_when_the_video_has_no_subtitles_in_that_la
     assert!(chinese(&japanese).from_youtube_cc);
     assert!(look(&World { description: String::new(), ..subtitles("english song") }).unwrap().from_youtube_cc);
     assert_eq!(look(&World::default()), None);
+}
+
+#[test]
+fn a_recipe_is_no_song() {
+    let steps = ["番茄兩顆切塊", "雞蛋三顆打散", "蔥花切好備用", "熱鍋倒一點油", "蛋液下鍋炒熟", "盛起來放旁邊", "番茄下鍋翻炒", "加鹽和一點糖", "倒水煮到軟爛", "雞蛋倒回鍋裡", "撒上蔥花起鍋", "配飯吃最對味"];
+    let look = |title: &str, category: Option<&'static str>, heading: &str| {
+        let world = World { description: format!("今天的菜\n{heading}\n{}", steps.join("\n")), category, ..World::default() };
+        // The page of YouTube always has a music video, so this asks for one whose title says nothing
+        let http = FakeHttp::new({
+            let title = title.to_string();
+            move |_| Ok((200, String::from_utf8(youtube_page("mv")).unwrap().replace("A - T (Official Music Video)", &title).into_bytes()))
+        });
+        let service = MvSync::with_programs(Arc::new(http), None, None, Arc::new(world.programs()));
+        service.captions_fallback(&Track { raw_title: title.into(), title: title.into(), ..track() }, &Cancel::new(), &|t| t.into()).unwrap().is_some()
+    };
+    assert!(!look("番茄炒蛋", Some("Howto & Style"), ""));
+    assert!(!look("番茄炒蛋", Some("People & Blogs"), ""));
+    // Many singers without a label do not choose a category
+    assert!(look("番茄炒蛋", Some("People & Blogs"), "【歌詞】"));
+    for title in ["番茄炒蛋 MV", "番茄炒蛋 cover", "番茄炒蛋 動態歌詞", "《廚房》片尾曲 番茄炒蛋", "番茄炒蛋 Official Audio", "番茄炒蛋 官方完整版", "番茄炒蛋 吉他彈唱", "番茄炒蛋 純享版", "番茄炒蛋（現場版）"] {
+        assert!(look(title, Some("Entertainment"), ""), "{title}");
+    }
+    assert!(!look("演唱會前一天", Some("People & Blogs"), ""));
+    assert!(look("番茄炒蛋", Some("Music"), ""));
+    assert!(look("番茄炒蛋", None, ""), "not known, as before");
 }
 
 #[test]
@@ -473,6 +532,76 @@ fn a_request_cut_off_by_a_change_of_song_is_cancelled_not_failed() {
     let service = MvSync::with_programs(Arc::new(http), None, None, Arc::new(FakePrograms::none()));
     assert_eq!(service.resolve(&track(), &lyrics(), &cancel, false), Err(Error::Cancelled));
     assert_eq!(service.captions_fallback(&track(), &cancel, &|t| t.into()), Err(Error::Cancelled));
+}
+
+#[test]
+fn several_videos_in_a_row_without_an_answer_are_trouble() {
+    let works = Arc::new(AtomicUsize::new(0));
+    let (is_on, page) = (works.clone(), Arc::new(AtomicUsize::new(0)));
+    let shown = page.clone();
+    let http = FakeHttp::new(move |_| Ok((200, youtube_page(&format!("video{}", shown.load(Ordering::SeqCst))))));
+    let programs = FakePrograms::new(move |run, _| match is_on.load(Ordering::SeqCst) {
+        0 => Err(RunError::Failed(format!("refused {}", run.args.last().unwrap()))),
+        1 => Ok(b"{}".to_vec()),
+        2 => Err(RunError::TimedOut),
+        _ => Ok(b"<html>".to_vec()),
+    });
+    let service = MvSync::with_programs(Arc::new(http), None, None, Arc::new(programs));
+    let look = |video: usize| {
+        page.store(video, Ordering::SeqCst);
+        let _ = service.captions_fallback(&track(), &Cancel::new(), &|t| t.into());
+        service.engine_trouble()
+    };
+    assert_eq!([1, 1, 1, 1, 2, 2].map(look), [const { None }; 6], "one video may be blocked for good");
+    assert_eq!(service.captions_fallback(&track(), &Cancel::new(), &|t| t.into()), Err(Error::Unavailable));
+    assert_eq!(look(3), Some("refused https://www.youtube.com/watch?v=video3".into()));
+    assert_eq!(service.captions_fallback(&track(), &Cancel::new(), &|t| t.into()), Ok(None), "asking again soon is no use while it gets nothing at all");
+    assert!(look(4).is_some());
+    works.store(1, Ordering::SeqCst);
+    assert_eq!(look(5), None);
+    works.store(0, Ordering::SeqCst);
+    assert_eq!([6, 7].map(look), [None, None], "counted from the start");
+    works.store(2, Ordering::SeqCst);
+    assert_eq!([8, 9, 10].map(look), [None, None, None], "the computer is slow, which a new version does not change");
+
+    works.store(1, Ordering::SeqCst);
+    assert_eq!(look(11), None);
+    works.store(3, Ordering::SeqCst);
+    assert_eq!([12, 13, 14].map(look), [None, None, Some("no data".into())]);
+
+    let missing = MvSync::with_programs(Arc::new(FakeHttp::new(|_| Ok((200, youtube_page("v"))))), None, None, Arc::new(FakePrograms::none()));
+    assert_eq!(missing.captions_fallback(&track(), &Cancel::new(), &|t| t.into()), Ok(None));
+    assert_eq!(missing.engine_trouble(), None);
+}
+
+#[test]
+fn videos_that_have_words_but_no_sound_are_trouble_too() {
+    let page = Arc::new(AtomicUsize::new(0));
+    let shown = page.clone();
+    let http = FakeHttp::new(move |request| match request.url.as_str() {
+        url if url.contains("music.youtube.com") => Ok((200, music_answer())),
+        url if url.contains("youtube.com/results") => Ok((200, youtube_page(&format!("video{}", shown.load(Ordering::SeqCst))))),
+        _ => Ok((404, vec![])),
+    });
+    let works = Arc::new(AtomicUsize::new(0));
+    let has_sound = works.clone();
+    let programs = FakePrograms::new(move |run, _| match run.args.iter().any(|a| a == "-o") {
+        false => Ok(b"{}".to_vec()),
+        true if has_sound.load(Ordering::SeqCst) == 1 => Ok(sound_files(10, 0)),
+        true => Err(RunError::Failed("Requested format is not available".into())),
+    });
+    let service = MvSync::with_programs(Arc::new(http), None, None, Arc::new(programs));
+    let mut look = |video: usize| {
+        page.store(video, Ordering::SeqCst);
+        assert_eq!(service.resolve(&track(), &lyrics(), &Cancel::new(), true).unwrap().is_some(), works.load(Ordering::SeqCst) == 1);
+        service.engine_trouble()
+    };
+    assert_eq!([91, 92].map(&mut look), [None, None]);
+    works.store(1, Ordering::SeqCst);
+    assert_eq!(look(93), None);
+    works.store(0, Ordering::SeqCst);
+    assert_eq!([1, 1, 1, 2].map(&mut look), [const { None }; 4]);
+    assert_eq!(look(3).as_deref(), Some("Requested format is not available"), "although the words of each arrived in between");
 }
 
 /// Answers to everything but the sound, and for that `answer` with how often it was asked before.

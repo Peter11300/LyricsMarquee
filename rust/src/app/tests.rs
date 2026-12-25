@@ -410,24 +410,24 @@ fn a_song_without_lyrics_is_looked_up_again_when_the_programs_arrive() {
     b.play(song("A"));
     b.answer(|_| Ok(None));
     b.act(Action::InstallEngine);
-    b.handle(Event::EngineInstalled(Ok(())));
+    b.handle(Event::EngineInstalled(Ok(true)));
     assert_eq!(b.app.status, LyricsStatus::Searching);
     // The lookup that is going on may have asked the video already
     let going_on = b.lookups.len();
-    b.handle(Event::EngineInstalled(Ok(())));
+    b.handle(Event::EngineInstalled(Ok(true)));
     assert_eq!(b.lookups.len(), going_on + 1);
     b.answer(|_| Ok(None));
     b.answer(|_| Ok(None));
 
     b.act(Action::Set(Change::AutoMvSync(false)));
-    b.handle(Event::EngineInstalled(Ok(())));
+    b.handle(Event::EngineInstalled(Ok(true)));
     assert_eq!(b.app.status, LyricsStatus::NotFound, "the video is not asked");
     b.act(Action::Set(Change::AutoMvSync(true)));
     assert_eq!(b.app.status, LyricsStatus::Searching, "now it is");
     b.answer(|_| Ok(None));
     b.act(Action::ToggleVisible);
     let before = b.lookups.len();
-    b.handle(Event::EngineInstalled(Ok(())));
+    b.handle(Event::EngineInstalled(Ok(true)));
     assert_eq!(b.lookups.len(), before, "nothing is looked up while the bar is hidden");
 }
 
@@ -452,8 +452,8 @@ fn mv_sync_can_be_switched_off_and_is_repeated_when_its_programs_arrive() {
     b.act(Action::Set(Change::AutoMvSync(true)));
     b.act(Action::InstallEngine);
     b.act(Action::InstallEngine);
-    assert_eq!(b.seen.iter().filter(|e| matches!(e, Effect::Start(Job::EngineInstall))).count(), 1, "not twice at the same time");
-    b.handle(Event::EngineInstalled(Ok(())));
+    assert_eq!(b.seen.iter().filter(|e| matches!(e, Effect::Start(Job::EngineInstall { .. }))).count(), 1, "not twice at the same time");
+    b.handle(Event::EngineInstalled(Ok(true)));
     assert_eq!(b.syncs.iter().map(|s| s.3).collect::<Vec<_>>(), [false, false, true], "what failed without the programs is not remembered");
     b.handle(Event::Sync { id: b.syncs[1].0, result: Ok(Some(map)) });
     assert_eq!(b.app.sync_status(), SyncStatus::Analyzing, "an old answer");
@@ -468,12 +468,225 @@ fn missing_programs_are_installed_by_themselves_three_times_at_most() {
         let mut b = Bench::with(Storage::new(dir.0.clone()));
         b.app.start();
         b.handle(Event::EngineReady(false));
-        b.handle(Event::EngineInstalled(Err("offline".into())));
+        b.handle(Event::EngineInstalled(Err(EngineError { message: "offline".into(), is_unusable: true })));
         b.handle(Event::EngineReady(false)); // asked again by the settings window
-        installs += b.seen.iter().filter(|e| matches!(e, Effect::Start(Job::EngineInstall))).count();
-        assert!(!b.app.engine_installing);
+        installs += b.seen.iter().filter(|e| matches!(e, Effect::Start(Job::EngineInstall { .. }))).count();
+        assert!(!b.app.engine.is_installing);
     }
     assert_eq!(installs, 3);
+}
+
+#[test]
+fn what_the_bar_says_does_not_change_with_every_retry() {
+    let mut b = Bench::new();
+    b.act(Action::SmartHide(false));
+    b.play(song("A"));
+    assert_eq!(b.app.status(), LyricsStatus::Searching);
+    for _ in 0..3 {
+        b.answer(|_| Err(Error::Unavailable));
+        assert_eq!(b.app.status(), LyricsStatus::NotFound);
+        b.now = b.app.next_deadline().filter(|_| b.app.lookup_failed()).unwrap().max(b.now + 200_000.0);
+        b.app.tick(b.now);
+        b.collect();
+        assert_eq!((b.lookups.len(), b.app.status()), (1, LyricsStatus::NotFound), "it is looked up again");
+    }
+    b.act(Action::Refetch);
+    assert_eq!(b.app.status(), LyricsStatus::Searching, "asked by the user");
+}
+
+#[cfg(windows)]
+mod engine {
+    use super::*;
+    use crate::util::clock_ms;
+
+    const MINUTE: f64 = 60_000.0;
+    const DAY: f64 = 24.0 * 60.0 * MINUTE;
+
+    /// Started with yt-dlp there, which was last compared with the newest one so many days ago.
+    fn started(days_ago: f64) -> Bench {
+        let mut b = Bench::new();
+        b.app.settings.auto_check_updates = false;
+        b.app.settings.engine_checked_at = clock_ms() - days_ago * DAY;
+        b.app.start();
+        b.handle(Event::EngineReady(true));
+        b
+    }
+    /// The searches for a new one that begin within this time, with what they were told.
+    fn within(b: &mut Bench, ms: f64) -> Vec<bool> {
+        b.seen.clear();
+        let end = b.now + ms;
+        while let Some(at) = b.app.next_deadline().filter(|at| *at <= end) {
+            b.now = at;
+            b.app.tick(at);
+            b.collect();
+            assert!(b.app.next_deadline().is_none_or(|next| next > at), "the same deadline again: it would never sleep");
+        }
+        b.now = end;
+        searches(b)
+    }
+    fn searches(b: &Bench) -> Vec<bool> {
+        b.seen.iter().filter_map(|e| match e { Effect::Start(Job::EngineInstall { even_beside_others }) => Some(*even_beside_others), _ => None }).collect()
+    }
+    fn failed(is_unusable: bool) -> Event {
+        Event::EngineInstalled(Err(EngineError { message: "offline".into(), is_unusable }))
+    }
+    fn trouble() -> Event {
+        Event::EngineTrouble(Some("nothing".into()))
+    }
+
+    #[test]
+    fn a_new_one_is_looked_for_every_week_and_nobody_notices() {
+        let mut b = started(100.0);
+        assert_eq!(within(&mut b, MINUTE), [false; 0], "the first song comes first");
+        assert_eq!(within(&mut b, 2.0 * MINUTE), [false]);
+        assert!(!b.app.engine.is_installing);
+        assert_eq!(within(&mut b, 20.0 * DAY), [false; 0], "not a second time while the first is going on");
+        b.play(song("A"));
+        b.answer(|_| Ok(None));
+        b.handle(Event::EngineInstalled(Ok(false)));
+        assert!(b.lookups.is_empty() && b.app.settings.engine_checked_at > clock_ms() - MINUTE);
+        assert_eq!(within(&mut b, 6.9 * DAY), [false; 0]);
+        assert_eq!(within(&mut b, 0.2 * DAY), [false]);
+        b.handle(Event::EngineInstalled(Ok(true)));
+        assert_eq!(b.lookups.len(), 1, "the new one may find what the old one did not");
+
+        let mut b = started(3.0);
+        assert_eq!(within(&mut b, 3.9 * DAY), [false; 0], "it was looked for before the start");
+        assert_eq!(within(&mut b, 0.2 * DAY), [false]);
+        let mut b = started(-3.0);
+        assert_eq!(within(&mut b, 3.0 * MINUTE), [false], "the clock was wrong");
+    }
+
+    #[test]
+    fn lyrics_that_fit_the_video_stay_when_a_new_one_arrives() {
+        let mut b = started(100.0);
+        playing(&mut b, "A");
+        let map = SyncMap { method: "youtube-cc".into(), ..SyncMap::default() };
+        b.handle(Event::Sync { id: b.syncs[0].0, result: Ok(Some(map.clone())) });
+        b.handle(Event::EngineInstalled(Ok(true)));
+        assert_eq!((b.app.sync_map(), b.syncs.len()), (Some(&map), 1));
+        b.handle(Event::EngineInstalled(Ok(false)));
+        assert_eq!(b.app.sync_map(), Some(&map));
+        b.handle(trouble());
+        b.act(Action::InstallEngine);
+        b.handle(Event::EngineInstalled(Ok(true)));
+        assert_eq!((b.app.sync_map(), b.syncs.len()), (Some(&map), 1), "asked for by the user, but not for this song");
+    }
+
+    #[test]
+    fn nobody_is_told_again_that_there_are_no_lyrics() {
+        let mut b = started(100.0);
+        b.play(song("A"));
+        b.answer(|_| Ok(None));
+        within(&mut b, MINUTE);
+        assert!(!b.app.is_shown());
+        b.handle(Event::EngineInstalled(Ok(true)));
+        b.answer(|_| Ok(None));
+        assert!(!b.app.is_shown() && b.app.status() == LyricsStatus::NotFound);
+        b.act(Action::InstallEngine);
+        b.handle(Event::EngineInstalled(Ok(true)));
+        b.answer(|_| Ok(None));
+        assert!(b.app.is_shown(), "whoever asked is told");
+    }
+
+    #[test]
+    fn it_is_only_looked_for_while_it_is_needed() {
+        let mut b = started(100.0);
+        b.act(Action::Set(Change::AutoMvSync(false)));
+        assert_eq!(within(&mut b, 20.0 * DAY), [false; 0]);
+        b.handle(trouble());
+        assert_eq!(within(&mut b, 20.0 * DAY), [false; 0]);
+        b.act(Action::Set(Change::AutoMvSync(true)));
+        assert_eq!(within(&mut b, 3.0 * MINUTE), [true]);
+        b.handle(Event::EngineInstalled(Ok(true)));
+        b.act(Action::Set(Change::AutoMvSync(false)));
+        b.handle(failed(false));
+        assert_eq!(within(&mut b, 20.0 * DAY), [false; 0]);
+    }
+
+    #[test]
+    fn what_became_of_it_is_kept_and_written_down() {
+        let dir = crate::user_file::tests::TempDir::new();
+        let mut b = Bench::with(Storage::new(dir.0.clone()));
+        b.app.start();
+        b.handle(Event::EngineReady(true));
+        b.handle(Event::EngineTrouble(Some("Sign in to confirm".into())));
+        b.handle(failed(false));
+        let log = std::fs::read_to_string(dir.0.join("app-error.log")).unwrap();
+        assert!(log.contains("yt-dlp: Sign in to confirm") && log.contains("yt-dlp: offline"), "{log}");
+        assert_eq!(Bench::with(Storage::new(dir.0.clone())).app.settings.engine_checked_at, 0.0);
+        b.handle(Event::EngineInstalled(Ok(false)));
+        assert!(Bench::with(Storage::new(dir.0.clone())).app.settings.engine_checked_at > clock_ms() - MINUTE);
+    }
+
+    #[test]
+    fn it_is_looked_for_sooner_when_the_old_one_gets_nothing() {
+        let mut b = started(2.0);
+        b.handle(Event::EngineTrouble(None));
+        assert_eq!(within(&mut b, DAY), [false; 0]);
+        b.handle(trouble());
+        assert!(b.app.engine.is_in_trouble);
+        assert_eq!(within(&mut b, MINUTE), [false; 0]);
+        b.handle(trouble()); // the next song: that does not put it off
+        assert_eq!(within(&mut b, 1.5 * MINUTE), [true], "one of the user is not enough now");
+        b.handle(Event::EngineInstalled(Ok(false)));
+        assert!(b.app.engine.is_in_trouble && b.app.engine.message.is_empty());
+        assert_eq!(within(&mut b, 0.9 * DAY), [false; 0], "it is the newest");
+        assert_eq!(within(&mut b, 0.2 * DAY), [true], "a day later there may be one");
+        b.handle(Event::EngineInstalled(Ok(true)));
+        assert!(!b.app.engine.is_in_trouble);
+        b.handle(trouble());
+        b.handle(Event::EngineTrouble(None));
+        assert_eq!(within(&mut b, 6.0 * DAY), [false; 0], "it works again");
+    }
+
+    #[test]
+    fn a_search_that_fails_is_repeated_and_told_only_to_whoever_asked() {
+        let mut b = started(100.0);
+        within(&mut b, 3.0 * MINUTE);
+        b.handle(failed(false));
+        assert!(b.app.engine.message.is_empty() && b.app.engine.is_ready == Some(true));
+        assert_eq!(within(&mut b, DAY / 4.0), [false], "GitHub may be back");
+        b.handle(failed(true));
+        assert_eq!((b.app.engine.is_ready, b.app.engine.message.as_str()), (Some(false), "offline"), "there is none that runs");
+        assert_eq!(within(&mut b, 30.0 * DAY), [false; 0], "not again and again: something on this computer is against it");
+        b.act(Action::InstallEngine);
+        b.handle(failed(false));
+        assert_eq!(b.app.engine.is_ready, Some(true), "GitHub is away, but there is one that runs");
+        b.handle(failed(true));
+        b.act(Action::InstallEngine);
+        b.handle(Event::EngineInstalled(Ok(true)));
+        assert!(b.app.engine.is_ready == Some(true) && b.app.engine.message.is_empty());
+    }
+
+    #[test]
+    fn whoever_presses_the_button_hears_what_came_of_it() {
+        let mut b = started(100.0);
+        b.handle(trouble());
+        within(&mut b, 3.0 * MINUTE);
+        b.act(Action::InstallEngine);
+        assert!(b.app.engine.is_installing);
+        assert_eq!(searches(&b), [true], "it was looked for already");
+        b.handle(Event::EngineInstalled(Ok(false)));
+        assert!(!b.app.engine.is_installing && b.app.engine.message == b.app.t("engineIsLatest"));
+        b.act(Action::InstallEngine);
+        assert!(b.app.engine.message.is_empty());
+        b.handle(failed(false));
+        assert_eq!((b.app.engine.is_ready, b.app.engine.message.as_str()), (Some(true), "offline"));
+        b.handle(Event::EngineTrouble(None));
+        assert!(b.app.engine.message.is_empty());
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn programs_of_homebrew_are_never_looked_for_or_replaced() {
+    let mut b = Bench::new();
+    b.app.settings.auto_check_updates = false;
+    b.app.start();
+    b.handle(Event::EngineReady(true));
+    b.handle(Event::EngineTrouble(Some("nothing".into())));
+    assert_eq!(b.app.next_deadline(), None);
 }
 
 #[cfg(target_os = "macos")]
@@ -482,7 +695,7 @@ fn missing_programs_are_left_to_the_user_who_gets_the_command() {
     let mut b = Bench::new();
     b.app.start();
     b.handle(Event::EngineReady(false));
-    assert!(!b.app.engine_installing && !b.seen.iter().any(|e| matches!(e, Effect::Start(Job::EngineInstall))));
+    assert!(!b.app.engine.is_installing && !b.seen.iter().any(|e| matches!(e, Effect::Start(Job::EngineInstall { .. }))));
     b.act(Action::CopyBrewCommand);
     assert!(b.seen.iter().any(|e| matches!(e, Effect::Copy(text) if text.starts_with("brew install"))));
 }

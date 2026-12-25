@@ -2,7 +2,7 @@
 //!
 //! Only add another source when its terms allow it: NetEase Cloud Music and QQ Music, used up to 1.3.0, do not.
 
-use crate::chinese::{to_simplified, to_traditional, to_traditional_chars};
+use crate::chinese::{is_japanese, to_simplified, to_traditional_chars, to_traditional_in};
 use crate::http::{Http, Request};
 use crate::title_cleaner::strip_noise;
 use crate::track_parser::{artist_variants, is_cover_title, is_label_channel, name_variants};
@@ -515,9 +515,13 @@ impl LyricsService {
     /// `None` when every source answered and none has the song. `Error::Unavailable`: nothing found, but a source was
     /// down or refused, so it is worth asking again later.
     pub fn fetch(&self, track: &Track, convert_traditional: bool, bypass_cache: bool, cancel: &Cancel) -> Result<Option<Lyrics>, Error> {
-        let convert: Convert = if convert_traditional { &|s| to_traditional(s) } else { &|s| s.to_string() };
         let query = Query::new(track);
-        let present = |record: &Value| Lyrics { reading: correct_reading(record, &query, convert), ..format_lyrics(record, convert) };
+        let present = |record: &Value| {
+            // The names of a Japanese song do not show that they are Japanese
+            let is_japanese = ["syncedLyrics", "plainLyrics"].iter().any(|key| is_japanese(text_of(record, key)));
+            let convert: Convert = &|s| if convert_traditional { to_traditional_in(s, is_japanese) } else { s.to_string() };
+            Lyrics { reading: correct_reading(record, &query, convert), ..format_lyrics(record, convert) }
+        };
         let key = Self::cache_key(track);
         if !bypass_cache {
             if self.not_found.lock().unwrap().contains(&key) {
