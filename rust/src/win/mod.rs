@@ -443,12 +443,22 @@ mod tests {
 
     /// Runs `test` with a program whose files are in `dir`; nobody looks for players or runs its message loop.
     pub fn with_program(dir: &std::path::Path, test: impl FnOnce()) {
+        /// Its shortcuts go with it, also when the test fails. Without this they are there until the thread has ended, and
+        /// the next test may be faster.
+        struct Main(HWND);
+        impl Drop for Main {
+            fn drop(&mut self) {
+                PROGRAM.with_borrow_mut(Option::take);
+                // SAFETY: our own window, on its thread
+                let _ = unsafe { DestroyWindow(self.0) };
+            }
+        }
         // SAFETY: a window without a procedure of its own, for timers and messages nobody waits for
         let window = unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None) }.unwrap();
+        let _main = Main(window);
         let app = App::new(Storage::new(dir.into()), "en", now_ms());
         let program = Program::new(app, window, channel().0, dir).unwrap();
         PROGRAM.with_borrow_mut(|p| *p = Some(program));
         test();
-        PROGRAM.with_borrow_mut(Option::take);
     }
 }

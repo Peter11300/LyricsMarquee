@@ -123,7 +123,7 @@ pub fn check(keys: Keys) -> Option<Refused> {
 }
 
 /// Those that are down right now, whichever program gets to know of them.
-pub fn down() -> Option<Keys> {
+pub fn down() -> Option<Result<Keys, Refused>> {
     let flags = CGEventSource::flags_state(CGEventSourceStateID::CombinedSessionState);
     let is_held = |flag| flags.contains(flag);
     let held = Held {

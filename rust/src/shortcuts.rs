@@ -143,10 +143,10 @@ impl Keys {
         Ok(keys)
     }
 
-    /// Those that are down right now, when they may be used.
-    pub fn down(held: Held, is_down: impl Fn(u16) -> bool) -> Option<Self> {
+    /// Those that are down right now. `None`: at most Ctrl, Shift and their like.
+    pub fn down(held: Held, is_down: impl Fn(u16) -> bool) -> Option<Result<Self, Refused>> {
         let code = KEYS.iter().map(|(_, windows, mac)| if IS_MAC { *mac } else { *windows }).find(|code| is_down(*code))?;
-        Self::pressed(code, held).ok()
+        Some(Self::pressed(code, held))
     }
 
     /// As the system writes it, like "Ctrl+Shift+L" or "⇧⌘L".

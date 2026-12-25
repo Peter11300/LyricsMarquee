@@ -7,7 +7,7 @@ use crate::app::App;
 use crate::appearance::{sanitize_font, Rgb};
 use crate::geometry::Rect;
 use crate::paint::Canvas;
-use crate::panel::{Msg, Panel, Request, Slider, WIDTH};
+use crate::panel::{Msg, News, Panel, Request, Slider, WIDTH};
 use crate::shortcuts::{Held, Keys};
 use windows::core::{w, Result, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -45,8 +45,8 @@ pub struct SettingsWindow {
     fonts: Option<HWND>,
     has_focus: bool,
     looks_at_keys: bool,
-    /// Where the last news were
-    news: Option<Rect>,
+    /// The last ones that were brought into sight
+    news: Option<News>,
 }
 
 /// So that the title bar fits to the dark content.
@@ -111,9 +111,9 @@ impl SettingsWindow {
         if self.panel.update(app, letters) {
             self.fit();
             let news = self.panel.news();
-            if self.news != news {
-                self.news = news;
-                news.into_iter().for_each(|rect| self.reveal(rect));
+            let before = std::mem::replace(&mut self.news, news.map(|(which, _)| which));
+            if let Some((_, rect)) = news.filter(|(which, _)| before != Some(*which)) {
+                self.reveal(rect);
             }
             self.repaint();
         }
@@ -713,7 +713,7 @@ mod tests {
             assert!(b.is_heard(old));
             b.press(Msg::Record(Command::Next));
             assert!(b.is_waiting() && !b.is_heard(old), "it would be taken away from the window");
-            let (news, top, height) = read(|p| p.settings.as_ref().map(|s| (s.panel.news().unwrap(), s.scroll, s.view.1))).flatten().unwrap();
+            let (news, top, height) = read(|p| p.settings.as_ref().map(|s| (s.panel.news().unwrap().1, s.scroll, s.view.1))).flatten().unwrap();
             assert!(news.y >= top && news.bottom() <= top + height, "what to do is told out of sight");
 
             b.hold(&[VK_CONTROL]);
@@ -805,10 +805,17 @@ mod tests {
 
             // The other program comes to the front at once
             b.press(Msg::Record(Command::Next));
+            b.look();
             b.hold_unseen(&theirs);
             b.send(WM_KILLFOCUS, VIRTUAL_KEY(0), 0);
             assert!(!b.is_waiting() && b.is_heard(others(1)));
             assert!(b.says("shortcutTakenNow"), "read by whoever comes back");
+            // It is brought into sight once, and then the user may look at something else, whatever moves meanwhile
+            let scroll = || read(|p| p.settings.as_ref().unwrap().scroll).unwrap();
+            assert!(scroll() > 0.0);
+            here(|s, _| s.scroll_to(0.0));
+            with(|p| p.app.shortcuts_ok[Command::Next as usize] = false); // a warning above, so everything moves down
+            assert_eq!(scroll(), 0.0);
             // SAFETY: plain call
             unsafe { DestroyWindow(other) }.unwrap();
         });

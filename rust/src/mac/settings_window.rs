@@ -9,7 +9,7 @@ use crate::app::{Action, App};
 use crate::appearance::{sanitize_font, Rgb};
 use crate::geometry::Rect;
 use crate::paint::Canvas;
-use crate::panel::{Msg, Panel, Request, Slider, WIDTH};
+use crate::panel::{Msg, News, Panel, Request, Slider, WIDTH};
 use crate::reader::{self, Wish};
 use crate::shortcuts::Held;
 use objc2::rc::Retained;
@@ -229,8 +229,8 @@ pub struct SettingsWindow {
     has_focus: bool,
     /// There while keys are waited for
     looks_at_keys: Option<Timer>,
-    /// Where the last news were
-    news: Option<Rect>,
+    /// The last ones that were brought into sight
+    news: Option<News>,
 }
 
 /// So that the title bar fits to the dark content.
@@ -312,9 +312,9 @@ impl SettingsWindow {
             self.fit();
             self.is_stale = true;
             let news = self.panel.news();
-            if self.news != news {
-                self.news = news;
-                news.into_iter().for_each(|rect| self.reveal(rect));
+            let before = std::mem::replace(&mut self.news, news.map(|(which, _)| which));
+            if let Some((_, rect)) = news.filter(|(which, _)| before != Some(*which)) {
+                self.reveal(rect);
             }
         }
         if std::mem::take(&mut self.is_stale) {

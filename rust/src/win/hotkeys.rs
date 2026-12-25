@@ -44,13 +44,11 @@ impl Hotkeys {
 
     /// What only Windows knows against these keys, which are none of ours.
     pub fn check(&self, keys: Keys) -> Option<Refused> {
-        // SAFETY: plain call
-        if types_something(keys, unsafe { GetKeyboardLayout(0) }) {
-            return Some(Refused::Reserved(keys));
-        }
         let is_free = register(self.window, TRIAL, keys);
         unregister(self.window, TRIAL);
-        (!is_free).then_some(Refused::Taken(keys))
+        // SAFETY: plain call
+        let layout = unsafe { GetKeyboardLayout(0) };
+        if !is_free { Some(Refused::Taken(keys)) } else { types_something(keys, layout).then_some(Refused::Reserved(keys)) }
     }
 }
 

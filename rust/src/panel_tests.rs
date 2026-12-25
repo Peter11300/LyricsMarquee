@@ -349,21 +349,55 @@ fn keys_that_cannot_be_had_change_nothing_and_the_reason_is_told() {
 #[test]
 fn keys_only_another_program_is_told_of_are_noticed_once() {
     let app = app("en");
-    let mut panel = everything_open();
-    let (theirs, checks) = (others(0), std::cell::Cell::new(0));
-    let check = |keys| { checks.set(checks.get() + 1); (keys == theirs).then_some(Refused::Taken(keys)) };
-    assert!(!panel.see_keys(Some(theirs), true, check) && checks.get() == 0, "nothing is waited for");
-    panel.press(&Msg::Record(Command::Next), &app);
-    let seen = [None, Some(theirs), Some(theirs), Some(theirs), None, Some(others(1)), Some(others(1)), Some(others(1)), Some(theirs), Some(theirs)].map(|down| panel.see_keys(down, false, check));
-    assert_eq!(seen, [false, false, true, false, false, false, false, false, false, true]);
-    assert_eq!(checks.get(), 3, "once for each time they are pressed");
+    let (theirs, free, reserved) = (Ok(others(0)), Ok(others(1)), Err(Refused::Reserved(others(2))));
+    let checks = std::cell::Cell::new(0);
+    let check = |keys| { checks.set(checks.get() + 1); (Ok(keys) == theirs).then_some(Refused::Taken(keys)) };
+    let look = |panel: &mut Panel, downs: &[Option<Result<Keys, Refused>>]| downs.iter().map(|down| panel.see_keys(*down, false, check)).collect::<Vec<_>>();
+    let waiting = |command| {
+        let mut panel = everything_open();
+        panel.press(&Msg::Record(command), &app);
+        panel.see_keys(None, false, |_| None);
+        panel
+    };
+    assert!(!everything_open().see_keys(Some(theirs), true, check) && checks.get() == 0, "nothing is waited for");
+
+    let mut panel = waiting(Command::Next);
+    assert_eq!(look(&mut panel, &[Some(theirs), Some(theirs), Some(theirs), None]), [false, true, false, false], "a message may be on its way at first");
     panel.update(&app, &mut Squares);
-    assert_eq!(says(&panel), [app.tr("shortcutTakenNow", &[("shortcut", &theirs.label())])]);
+    assert_eq!(says(&panel), [app.tr("shortcutTakenNow", &[("shortcut", &others(0).label())])]);
+    assert_eq!(look(&mut panel, &[Some(free), Some(free), Some(free), None]), [false; 4], "only the window can choose them");
+    assert_eq!(look(&mut panel, &[Some(reserved), Some(reserved), Some(reserved), None]), [false, true, false, false]);
+    assert_eq!(checks.get(), 2, "once for each time they are pressed");
+    // One of those held down is let go a moment before the others
+    assert_eq!(look(&mut panel, &[Some(free), Some(free), Some(theirs), Some(theirs), None]), [false; 5]);
+    // More are held down one after the other
+    assert_eq!(look(&mut panel, &[Some(Err(Refused::Unusable)), Some(Err(Refused::Unusable)), Some(theirs), Some(theirs)]), [false, false, false, true]);
+
+    // The window was told of them, so all is said
+    let mut panel = waiting(Command::Next);
+    let (code, held) = hold(others(2));
+    panel.key_down(&app, code, held, false, |keys| Some(Refused::Reserved(keys)));
+    assert_eq!(look(&mut panel, &[Some(reserved), Some(reserved), None, Some(reserved), Some(reserved)]), [false, false, false, false, true]);
+
+    // Those that pressed the button are still down
+    let mut panel = everything_open();
+    panel.press(&Msg::Record(Command::Next), &app);
+    assert_eq!(look(&mut panel, &[Some(reserved), Some(reserved), None, Some(reserved), Some(reserved)]), [false, false, false, false, true]);
+
     // Gone before the second look, because the other program has come to the front
-    panel.press(&Msg::Record(Command::Previous), &app);
+    let mut panel = waiting(Command::Previous);
     assert!(panel.see_keys(Some(theirs), true, check) && !panel.takes_all_keys(false));
     panel.update(&app, &mut Squares);
     assert_eq!(says(&panel).len(), 1, "the reason stays");
+    // Read here, and then on to something else in this window
+    let mut panel = waiting(Command::Next);
+    look(&mut panel, &[Some(theirs), Some(theirs)]);
+    panel.update(&app, &mut Squares);
+    assert_eq!(says(&panel).len(), 1);
+    panel.move_focus(1);
+    assert!(!panel.takes_all_keys(true));
+    panel.update(&app, &mut Squares);
+    assert!(says(&panel).is_empty());
 }
 
 /// Whatever ends it, the shortcuts work again.
@@ -390,6 +424,7 @@ fn a_shortcut_is_only_waited_for_as_long_as_the_user_is_there() {
         panel.press(&button, &app);
         panel.update(&app, &mut Squares);
         assert!(panel.takes_all_keys(true));
+        panel.key_down(&app, TAB, Held { control: true, ..Held::default() }, false, |_| None); // cannot be used, which nobody needs to know later
         end(&mut panel, &app);
         assert!(!panel.takes_all_keys(true) && panel.recording.is_none(), "{what}");
         assert!(!panel.wants_key(ESCAPE, Held::default(), false), "{what}");

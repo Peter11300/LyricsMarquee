@@ -140,6 +140,9 @@ impl Element {
     }
 }
 
+/// Which shortcut it is about, and how many were refused so far
+pub type News = (Command, u32);
+
 #[derive(Default)]
 pub struct Panel {
     pub scale: f64,
@@ -161,8 +164,10 @@ pub struct Panel {
     /// Of the keys chosen last
     refused: Option<(Command, Refused)>,
     refusals: u32,
-    /// What was down when the keyboard was looked at, and whether that was dealt with.
-    down: (Option<Keys>, bool),
+    /// What was down when the keyboard was looked at last
+    seen: Option<Result<Keys, Refused>>,
+    /// There is nothing to say of the key that is down now, until it is let go.
+    is_seen_enough: bool,
     /// The keys just chosen are still down, and would act at once if they were listened for already.
     pub are_keys_down: bool,
     letters: HashMap<String, Rc<Shaped>>,
@@ -798,9 +803,11 @@ impl Panel {
         self.elements.iter().rev().find(|e| e.msg.is_some() && e.is_enabled && e.rect.contains(x, y))
     }
 
-    /// Where something is told that must be seen, whatever part of the window is in sight.
-    pub fn news(&self) -> Option<Rect> {
-        self.elements.iter().find(|e| e.role == Role::Status).map(|e| e.rect)
+    /// Where something is told that must be seen, whatever part of the window is in sight. With what tells it from the
+    /// news before.
+    pub fn news(&self) -> Option<(News, Rect)> {
+        let command = self.recording.or(self.refused.map(|(command, _)| command))?;
+        self.elements.iter().find(|e| e.role == Role::Status).map(|e| ((command, self.refusals), e.rect))
     }
 
     pub fn find(&self, msg: &Msg) -> Option<&Element> {
@@ -862,32 +869,39 @@ impl Panel {
     /// work meanwhile, and work again as soon as the user has gone somewhere else.
     pub fn takes_all_keys(&mut self, has_focus: bool) -> bool {
         if !has_focus || self.recording.is_some_and(|c| self.focus != Some(Msg::Record(c))) {
-            self.recording = None; // why the last keys were refused can still be read
+            // What another program or the system did with the keys is news to whoever comes back from there
+            let is_news = !has_focus && matches!(self.refused, Some((_, Refused::Taken(_) | Refused::Reserved(_))));
+            if self.recording.take().is_some() && !is_news {
+                self.refused = None;
+            }
             self.are_keys_down = false;
         }
         self.recording.is_some() || self.are_keys_down
     }
 
-    /// Of keys that are the shortcut of another program this window is told nothing: that program gets them instead. So
-    /// while keys are waited for, the keyboard itself is looked at now and then. `down` is what [`Keys::down`] finds.
-    /// True when there is something to tell.
-    pub fn see_keys(&mut self, down: Option<Keys>, is_leaving: bool, check: impl FnOnce(Keys) -> Option<Refused>) -> bool {
-        let Some(command) = self.recording else { return false };
-        if self.down.0 != down {
-            self.down = (down, false);
-            if !is_leaving {
-                return false; // the window may be about to be told of them; next time it has been
-            }
+    /// Of keys that are the shortcut of another program or of the system this window is told nothing: they get them
+    /// instead. So while keys are waited for, the keyboard itself is looked at now and then. `down` is what
+    /// [`Keys::down`] finds. True when there is something to tell; keys are only chosen in [`Self::key_down`].
+    pub fn see_keys(&mut self, down: Option<Result<Keys, Refused>>, is_leaving: bool, check: impl FnOnce(Keys) -> Option<Refused>) -> bool {
+        let is_new = std::mem::replace(&mut self.seen, down) != down;
+        let (Some(command), Some(keys)) = (self.recording, down) else {
+            self.is_seen_enough = false;
+            return false;
+        };
+        // The window may be about to be told of new ones; next time it has been
+        if self.is_seen_enough || is_new && !is_leaving {
+            return false;
         }
-        let Some(keys) = down.filter(|_| !self.down.1) else { return false };
-        self.down.1 = true;
-        match check(keys) {
-            Some(why @ Refused::Taken(_)) => {
-                self.refuse(command, why);
-                true
-            }
-            _ => false,
+        let why = match keys {
+            Ok(keys) => check(keys),
+            Err(Refused::Unusable) => return false, // nobody else wants them, and more may be held down in a moment
+            Err(why) => Some(why),
+        };
+        self.is_seen_enough = true;
+        if let Some(why) = why {
+            self.refuse(command, why);
         }
+        why.is_some()
     }
 
     fn refuse(&mut self, command: Command, why: Refused) {
@@ -911,6 +925,7 @@ impl Panel {
             (self.recording, self.refused) = (None, None);
             return None;
         }
+        self.is_seen_enough = true;
         let action = self.choose_keys(app, command, Keys::pressed(code, held), check);
         self.are_keys_down = action.is_some();
         action
@@ -937,7 +952,7 @@ impl Panel {
     pub fn press(&mut self, msg: &Msg, app: &App) -> Request {
         let s = &app.settings;
         let was_recording = self.recording.take();
-        (self.refused, self.down) = (None, (None, false));
+        (self.refused, self.is_seen_enough) = (None, true); // what is down now has pressed this
         match msg {
             Msg::Act(action) => return Request::Act(action.clone()),
             Msg::Toggle(toggle) => {
