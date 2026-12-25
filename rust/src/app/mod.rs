@@ -26,18 +26,20 @@ use crate::offsets::{get_offset, with_offset};
 use crate::picks;
 use crate::settings::{DisplayMode, Lines, Position, Settings, Speed, VisualStyle};
 use crate::storage::{Storage, PICKED_LYRICS, SETTINGS, TRACK_OFFSETS};
+use crate::timeline::player_position;
 use crate::title_cleaner::strip_platform_suffix;
 use crate::track_parser::{is_likely_non_music, manual_lock_released};
 use crate::types::{Cancel, Error, Lyrics, SyncMap, Track};
 use crate::update::{Installer, UpdateInfo};
 use crate::user_file::Object;
-use crate::word_lyrics::WordLyrics;
+use crate::word_lyrics::{fit::with_words, WordLyrics};
 use serde_json::Value;
 use std::path::PathBuf;
 
 const LOOKUP_RETRY_MS: [f64; 3] = [20_000.0, 60_000.0, 180_000.0]; // a lyrics source was down: ask again after this long
 const MAX_LENGTH_CORRECTIONS: u32 = 2; // per song: the "length" of a live stream never stops growing
 const SAME_LENGTH_SEC: f64 = 12.0; // lyrics found without knowing the length are kept when they differ by no more
+const RESTARTED_SEC: f64 = 2.0; // further back than what players tell is wrong by
 const NOT_FOUND_NOTICE_MS: f64 = 4000.0; // how long "lyrics not found" stays up before the bar hides itself
 const PAUSE_HIDE_MS: f64 = 1200.0; // avoids a flicker between two songs
 const COPIED_MS: f64 = 3000.0; // how long the button says so
@@ -227,6 +229,10 @@ pub struct App {
     forced_key: Option<String>,
     /// The one of `picks` that is shown.
     picked_key: Option<String>,
+    /// Another number whenever something begins to play, also the same song or another version of it.
+    play: u64,
+    /// When the user chose the one that is shown: a length that is corrected after that is that of the same recording.
+    picked_in: Option<u64>,
 
     status: LyricsStatus,
     lyrics: Option<Lyrics>,
@@ -296,6 +302,8 @@ impl App {
             skipped: None,
             forced_key: None,
             picked_key: None,
+            play: 0,
+            picked_in: None,
             status: LyricsStatus::Idle,
             lyrics: None,
             lyrics_revision: 0,
@@ -764,7 +772,10 @@ impl App {
     }
 
     fn on_track(&mut self, track: Option<Track>) {
-        self.current = track.clone();
+        let before = std::mem::replace(&mut self.current, track.clone());
+        if !before.zip(track.clone()).is_some_and(|(before, now)| goes_on(&before, &now, self.now)) {
+            self.play += 1;
+        }
         let key = identity(track.as_ref());
         if self.manual.is_some() {
             // Manual lyrics stay for the song they were searched for; the next song is detected automatically again
@@ -792,7 +803,7 @@ impl App {
         if self.forced_key.as_ref() != Some(&key) {
             self.forced_key = None;
         }
-        let mut pick = picks::find(&self.picks, &track);
+        let pick = self.pick_of(&track);
         if self.settings.filter_non_music && self.forced_key.is_none() && pick.is_none() {
             let or = |raw: &str, clean: &str| if raw.is_empty() { clean.to_string() } else { raw.to_string() };
             if is_likely_non_music(&or(&track.raw_title, &track.title), &or(&track.raw_artist, &track.artist), track.duration, &track.source) {
@@ -812,17 +823,17 @@ impl App {
         self.skipped = None;
         let length = track.duration.filter(|d| *d > 0.0);
         let is_same_length = |other: Option<f64>| matches!((other, length), (Some(a), Some(b)) if (a - b).abs() <= SAME_LENGTH_SEC);
-        if let Some(known) = self.picked_key.as_ref().filter(|_| !is_new && !is_other_video).and_then(|key| picks::with_length(&self.picks, key, &track)) {
-            self.set_picks(known);
-            pick = picks::find(&self.picks, &track);
-            self.picked_key.clone_from(&pick);
-        }
+        // The user chose while the length was missing or wrong. Another version has something of its own, or begins anew
+        let is_corrected = pick.is_none() && length.is_some() && !is_new && !is_other_video
+            && self.picked_key.as_ref().is_some_and(|key| self.picked_in == Some(self.play) || picks::is_without_length(key));
+        let pick = if is_corrected { self.move_pick(&track) } else { pick };
         let is_picked = pick.is_some() || self.picked_key.is_some();
         if is_new || is_other_video {
             self.current_key = key;
             self.current_video = video_of(&track);
             self.lookup_retries = 0;
             self.length_corrections = 0;
+            self.picked_key = None;
             // The lyrics stay when they fit the next video as well. Its intro is another one in any case, and captions are
             // timed by their own video alone.
             let fits = self.lyrics.as_ref().is_some_and(|l| !l.from_youtube_cc && (length.is_none() || is_same_length(l.duration)));
@@ -901,7 +912,7 @@ impl App {
         self.lookup_length = track.duration.filter(|d| *d > 0.0);
         self.show_lyrics(LyricsStatus::Searching, None);
         self.update_visibility();
-        self.picked_key = if self.manual.is_some() { None } else { picks::find(&self.picks, track) };
+        self.picked_key = if self.manual.is_some() { None } else { self.pick_of(track) };
         let picked = if self.manual.is_some() { self.preview.clone() } else { self.picked_key.as_ref().map(|key| self.picks[key].clone()) };
         let run = self.new_run(bypass_cache);
         let (id, cancel) = (run.id, run.cancel.clone());
@@ -951,8 +962,8 @@ impl App {
             return;
         }
         let Some(base) = self.lyrics.clone() else { return };
-        // The captions of a video are timed by the video itself, words of the song would not fit. And what the user chose
-        // is only replaced when its times show that it is the same song.
+        // The captions of a video are timed by the video itself, words of the song would not fit. And to a text without
+        // times that the user chose nothing shows which words would.
         if base.has_word_timing || base.from_youtube_cc || (base.is_picked && is_plain) {
             return;
         }
@@ -986,7 +997,16 @@ impl App {
         };
         let was_plain = self.status == LyricsStatus::Plain;
         let Some(base) = self.lyrics.clone() else { return };
-        self.show_lyrics(LyricsStatus::Synced, Some(Lyrics { synced_lines: words.lines, word_credit: words.credit, has_word_timing: true, ..base }));
+        let mut synced_lines = words.lines;
+        if base.is_picked {
+            let credit = synced_lines.pop_if(|last| words.credit.as_ref().is_some_and(|credit| credit.text == last.text));
+            synced_lines = with_words(&base.synced_lines, &synced_lines);
+            if synced_lines == base.synced_lines {
+                return; // they are for other lines than those the user chose
+            }
+            synced_lines.extend(credit);
+        }
+        self.show_lyrics(LyricsStatus::Synced, Some(Lyrics { synced_lines, word_credit: words.credit, has_word_timing: true, ..base }));
         if was_plain {
             self.resolve_sync(&track, bypass_cache);
         }
@@ -1075,6 +1095,12 @@ fn source_name(source: &str) -> &str {
 /// Title and channel as the player tells them, without what a browser adds and changes.
 fn video_of(track: &Track) -> (String, String) {
     (strip_platform_suffix(&track.raw_title), track.raw_artist.clone())
+}
+
+/// The same recording plays on. Versions of a song may have the same names, but the next one starts at the beginning.
+fn goes_on(before: &Track, now: &Track, at: f64) -> bool {
+    let is_restarted = player_position(before, at).zip(player_position(now, at)).map(|(before, now)| now + RESTARTED_SEC < before);
+    picks::is_same_song(before, now) && !is_restarted.unwrap_or(!picks::is_same_recording(before, now))
 }
 
 fn has_length(track: &Track) -> bool {

@@ -145,6 +145,21 @@ pub fn fit_lines(lines: &[Line], base: Option<&Lyrics>, duration: Option<f64>) -
     Some(if offset.abs() <= IGNORED_OFFSET_SEC { lines.to_vec() } else { shift_lines(lines, offset) })
 }
 
+/// What the user chose, with the words for the lines that say the same. All others stay as they are: a corrected line, or
+/// one with a translation behind it.
+pub fn with_words(chosen: &[Line], words: &[Line]) -> Vec<Line> {
+    // Sources only differ in signs, such as ' and ’
+    let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    chosen.iter().map(|line| {
+        let own = letters(&line.text);
+        let same = words.iter().filter(|w| w.words.is_some() && !own.is_empty() && (w.time - line.time).abs() <= 2.0 * SAME_OFFSET_SEC && letters(&w.text) == own);
+        match same.min_by(|a, b| (a.time - line.time).abs().total_cmp(&(b.time - line.time).abs())) {
+            Some(found) => Line { time: line.time, ..found.clone() },
+            None => line.clone(),
+        }
+    }).collect()
+}
+
 const BREAK_SEC: f64 = 5.0;
 
 /// Empty lines for the parts without singing, as line lyrics have them; the last line would stay on screen otherwise.

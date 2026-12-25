@@ -45,6 +45,7 @@ pub struct SearchWindow {
     intro: HWND,
     /// Which song the lyrics are for
     song: HWND,
+    shown_song: String,
     labels: [HWND; 2],
     fields: [HWND; 2],
     filled: Fields,
@@ -99,7 +100,7 @@ impl SearchWindow {
             let _ = SetWindowTheme(list, w!("DarkMode_Explorer"), None);
             SetWindowSubclass(list, Some(handle_list), 1, 0).ok()?;
             let mut new = Self {
-                window, scale, heading, intro, song, labels: [title_label, artist_label], fields: [title, artist], filled: Fields::default(), buttons,
+                window, scale, heading, intro, song, shown_song: String::new(), labels: [title_label, artist_label], fields: [title, artist], filled: Fields::default(), buttons,
                 list_label, list, rows: vec![], status, is_error: false, revision: 0, said: app.picking_message().0, lang: "",
             };
             for field in new.fields {
@@ -170,7 +171,7 @@ impl SearchWindow {
 
         // Below the list: what happened last, next to the button to close
         let beside = width - close - unit(12.0);
-        let below = ["searchFound", "searchNotFound", "searchError", "pickUsedShifted", "pickPreview", "importUnreadable", "importTooLarge"].map(|key| height_of(letters, &app.t(key), beside)).into_iter().fold(high, f64::max);
+        let below = ["searchFound", "searchNotFound", "searchError", "pickUsedShifted", "pickNotSaved", "pickPreview", "importUnreadable", "importTooLarge"].map(|key| height_of(letters, &app.t(key), beside)).into_iter().fold(high, f64::max);
         let work = shell::screens().0[0].work;
         let mut around = RECT::default();
         // SAFETY: plain call for a window of ours
@@ -231,14 +232,16 @@ impl SearchWindow {
                 unsafe { SendMessageW(*field, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1))) };
             }
         }
+        // Also without anything done here: the lyrics that were found may correct the names
+        let song = app.picking_song();
+        if self.shown_song != song {
+            set_text(self.song, &song);
+            self.shown_song = song;
+        }
         if self.revision == app.picking_revision() {
             return;
         }
         self.revision = app.picking_revision();
-        let song = app.picking_song();
-        if text_of(self.song) != song {
-            set_text(self.song, &song);
-        }
         self.show_rows(app);
         self.enable_search(!app.is_searching_versions());
         let (number, text, is_error) = app.picking_message().clone();

@@ -1,6 +1,17 @@
 //! Which line and which word is being sung.
 
-use crate::types::{Line, SyncMap, Word};
+use crate::types::{Line, SyncMap, Track, Word};
+
+/// Where the player is now, in seconds; it only reports now and then.
+pub fn player_position(track: &Track, now: f64) -> Option<f64> {
+    let reported = track.elapsed_time?;
+    if !track.is_playing || track.playback_rate == 0.0 {
+        return Some(reported.max(0.0));
+    }
+    let position = reported + ((now - track.captured_at) / 1000.0).max(0.0) * track.playback_rate;
+    let end = track.duration.filter(|d| *d > 0.0).unwrap_or(f64::INFINITY);
+    Some(position.min(end).max(0.0))
+}
 
 /// Index of the line being sung, `None` before the first one. `lines` are sorted by time.
 pub fn find_active_line(lines: &[Line], current: Option<f64>) -> Option<usize> {

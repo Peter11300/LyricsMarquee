@@ -92,6 +92,17 @@ mod tests {
         }
     }
 
+    /// The one for macOS can only be looked at on a Mac: a button without its text would be noticed late.
+    #[test]
+    fn the_search_window_says_the_same_on_both_systems() {
+        let used = |source: &'static str| source.split("#[cfg(test)]").next().unwrap_or("").split('"').filter(|part| MESSAGES["en"].contains_key(*part)).collect::<BTreeSet<_>>();
+        let (windows, mac) = (used(include_str!("win/search_window.rs")), used(include_str!("mac/search_window.rs")));
+        assert!(windows.contains("btnImportLyrics") && windows.len() > 15);
+        // Windows needs a name for the kind of files, and writes "in use" where macOS has a button that is on
+        assert_eq!(windows.difference(&mac).collect::<Vec<_>>(), [&"importFilter", &"versionInUse"]);
+        assert_eq!(mac.difference(&windows).count(), 0);
+    }
+
     #[test]
     fn only_a_mac_gets_the_words_of_a_mac() {
         assert_eq!(text_on(true, "en", "toggleAutoLaunchTitle", &[]), "Open at login");

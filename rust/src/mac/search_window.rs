@@ -71,6 +71,7 @@ pub struct SearchWindow {
     intro: Retained<NSTextField>,
     /// Which song the lyrics are for
     song: Retained<NSTextField>,
+    shown_song: String,
     labels: [Retained<NSTextField>; 2],
     fields: [Retained<NSTextField>; 2],
     filled: Fields,
@@ -161,7 +162,7 @@ impl SearchWindow {
         window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
         window.setInitialFirstResponder(Some(&fields[0]));
         let mut new = Self {
-            window, view, heading, intro, song, labels, fields, filled: Fields::default(), buttons, list_label, scroller, list, entries: vec![], rows: vec![], status,
+            window, view, heading, intro, song, shown_song: String::new(), labels, fields, filled: Fields::default(), buttons, list_label, scroller, list, entries: vec![], rows: vec![], status,
             revision: 0, said: app.picking_message().0, lang: "",
         };
         new.update(app);
@@ -203,7 +204,7 @@ impl SearchWindow {
         // What happened last, next to the button to close. Room for the longest of its texts, so nothing moves later
         let beside = width - close.0 - 12.0;
         let now = self.status.stringValue();
-        let h = ["searchFound", "searchNotFound", "searchError", "pickUsedShifted", "pickPreview", "importUnreadable", "importTooLarge"].into_iter().map(|key| {
+        let h = ["searchFound", "searchNotFound", "searchError", "pickUsedShifted", "pickNotSaved", "pickPreview", "importUnreadable", "importTooLarge"].into_iter().map(|key| {
             set_text(&self.status, &app.t(key));
             self.status.sizeThatFits(NSSize::new(beside, 1000.0)).height.ceil()
         }).fold(close.1, f64::max);
@@ -239,16 +240,17 @@ impl SearchWindow {
         if self.lang != app.lang() {
             self.lang = app.lang();
             self.window.setTitle(&NSString::from_str(&app.t("searchWindowTitle")));
-            for (label, key) in [(&self.heading, "searchHeading"), (&self.intro, "searchIntro"), (&self.labels[0], "searchTitleLabel"), (&self.labels[1], "searchArtistLabel")] {
+            for (label, key) in [(&self.heading, "searchHeading"), (&self.intro, "searchIntro"), (&self.labels[0], "searchTitleLabel"), (&self.labels[1], "searchArtistLabel"), (&self.list_label, "searchVersionsLabel")] {
                 set_text(label, &app.t(key));
             }
-            for (button, key) in self.buttons.iter().zip(["searchClose", "searchSubmit"]) {
+            for (button, key) in self.buttons.iter().zip(["searchClose", "searchSubmit", "btnImportLyrics"]) {
                 button.setTitle(&NSString::from_str(&app.t(key)));
             }
             for (field, (hint, label)) in self.fields.iter().zip([("searchTitlePh", "searchTitleLabel"), ("searchArtistPh", "searchArtistLabel")]) {
                 field.setPlaceholderString(Some(&NSString::from_str(&app.t(hint))));
                 field.setAccessibilityLabel(Some(&NSString::from_str(&app.t(label))));
             }
+            self.scroller.setAccessibilityLabel(Some(&NSString::from_str(&app.t("searchVersionsLabel"))));
             self.arrange(app);
             self.revision = 0;
         }
@@ -258,11 +260,16 @@ impl SearchWindow {
                 set_text(field, text);
             }
         }
+        // Also without anything done here: the lyrics that were found may correct the names
+        let song = app.picking_song();
+        if self.shown_song != song {
+            set_text(&self.song, &song);
+            self.shown_song = song;
+        }
         if self.revision == app.picking_revision() {
             return;
         }
         self.revision = app.picking_revision();
-        set_text(&self.song, &app.picking_song());
         self.show_rows(app);
         self.buttons[1].setEnabled(!app.is_searching_versions());
         let (number, text, is_error) = app.picking_message().clone();

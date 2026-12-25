@@ -1,7 +1,7 @@
 //! Another version of the lyrics, or a file of the user, for the song that is playing: what the search window shows and
 //! does. What is chosen is remembered for that recording (`picks`).
 
-use super::{identity, App, Effect, Job, Running};
+use super::{identity, App, Effect, Job, Running, MAX_LENGTH_CORRECTIONS};
 use crate::lrc_file::Problem;
 use crate::picks::{self, has_lyrics};
 use crate::storage::PICKED_LYRICS;
@@ -16,6 +16,8 @@ use std::path::PathBuf;
 pub(super) struct Picking {
     /// The recording the lyrics are chosen for. `None`: nothing is playing, so they are only shown.
     song: Option<Track>,
+    /// The time it was playing (`App::play`).
+    play: u64,
     /// Imported, or chosen before something else was: in front of what was found, or there would be no way back to them.
     own: Vec<Value>,
     found: Vec<Value>,
@@ -24,9 +26,9 @@ pub(super) struct Picking {
     import: Option<u64>,
     /// The user is choosing for this song: the next one must not take its place.
     is_begun: bool,
-    /// What was playing when the user chose. The window stays as it is until the next song, or nobody could read what
-    /// became of it.
-    done_during: Option<Track>,
+    /// The user has chosen, and this was playing then. The window stays as it is until the next song, or nobody could
+    /// read what became of it.
+    done_during: Option<u64>,
 }
 
 /// One entry of the list. The first is always "automatic".
@@ -79,7 +81,7 @@ impl App {
     /// Title and singer to begin with.
     fn picking_names(&self) -> [String; 2] {
         let song = self.picking.as_ref().and_then(|p| p.song.as_ref());
-        let is_shown = song.is_none_or(|song| self.manual.is_none() && self.current.as_ref().is_some_and(|now| picks::is_same_recording(song, now)));
+        let is_shown = song.is_none() || (self.manual.is_none() && self.is_picking_for_current());
         // The lyrics that were found may have corrected the names. An ignored player is no song to choose for
         let shown = if is_shown { self.shown_track().filter(|_| song.is_some() || self.manual.is_some()) } else { song.cloned() };
         shown.map_or_else(Default::default, |track| [track.title, track.artist])
@@ -91,10 +93,26 @@ impl App {
         used.into_iter().chain(&p.own).chain(p.found.iter().filter(|found| !p.own.contains(found))).collect()
     }
 
+    /// The window is about what is playing.
+    fn is_picking_for_current(&self) -> bool {
+        let (Some(p), Some(now)) = (&self.picking, &self.current) else { return false };
+        let is_known = |song: &Track| song.duration.is_some() && now.duration.is_some() && picks::is_same_recording(song, now);
+        p.song.as_ref().is_some_and(|song| picks::is_same_song(song, now) && (p.play == self.play || is_known(song)))
+    }
+
+    /// Which of `picks` is for this song. The player leaves out the length now and then, but what is shown stays.
+    pub(super) fn pick_of(&self, track: &Track) -> Option<String> {
+        let shown = self.picked_key.clone().filter(|key| track.duration.is_none() && picks::is_for_song(key, track) && self.picks.contains_key(key));
+        shown.or_else(|| picks::find(&self.picks, track))
+    }
+
     /// What was chosen for the song the window is about.
     fn used_version(&self) -> Option<&Value> {
         match self.picking.as_ref()?.song.as_ref() {
-            Some(song) => self.picks.get(&picks::find(&self.picks, song)?),
+            Some(song) => {
+                let shown = self.picked_key.clone().filter(|_| self.is_picking_for_current());
+                self.picks.get(&shown.or_else(|| picks::find(&self.picks, song))?)
+            }
             None => self.preview.as_ref().filter(|_| self.manual.is_some()),
         }
     }
@@ -140,7 +158,7 @@ impl App {
 
     fn pick_for(&mut self, song: Option<Track>) {
         self.close_picking();
-        self.picking = Some(Picking { song, ..Picking::default() });
+        self.picking = Some(Picking { song, play: self.play, ..Picking::default() });
         self.picking_serial += 1;
         self.say_nothing();
     }
@@ -148,11 +166,7 @@ impl App {
     /// The user asks for the window: it may be open, for a song that is over by now.
     pub(super) fn open_search(&mut self) {
         let song = self.song_to_pick_for();
-        let is_other = match self.picking.as_ref().map(|p| p.song.as_ref()) {
-            None => true,
-            Some(before) => song.as_ref().is_some_and(|song| before.is_none_or(|before| !picks::is_same_song(before, song))),
-        };
-        if is_other {
+        if self.picking.is_none() || (song.is_some() && !self.is_picking_for_current()) {
             self.pick_for(song);
         }
         self.effects.push(Effect::OpenSearch);
@@ -162,22 +176,27 @@ impl App {
     pub fn follow_song(&mut self, is_untouched: bool) {
         let (Some(p), Some(song)) = (&mut self.picking, self.current.as_ref()) else { return };
         if let Some(before) = p.song.as_mut().filter(|before| picks::is_same_song(before, song)) {
-            // The length often comes later, or first that of the song before. The window shows only the names, so it is
-            // about what is playing under this name.
-            if song.duration.is_some() && before.duration != song.duration {
-                before.clone_from(song);
-                self.picking_revision += 1;
+            if song.duration.is_none() {
+                return; // nobody knows yet whether it is another version
             }
-            return;
+            // The length often comes later, or first that of the song before
+            if p.play == self.play || (before.duration.is_some() && picks::is_same_recording(before, song)) {
+                p.play = self.play;
+                if before.duration != song.duration {
+                    before.clone_from(song);
+                    self.picking_revision += 1;
+                }
+                return;
+            }
         }
         let Some(song) = self.song_to_pick_for() else { return };
-        let is_busy = self.picking.as_ref().is_some_and(|p| p.is_begun || p.done_during.as_ref().is_some_and(|then| picks::is_same_song(then, &song)));
+        let is_busy = self.picking.as_ref().is_some_and(|p| p.is_begun || p.done_during == Some(self.play) || (p.song.is_none() && !(p.own.is_empty() && p.found.is_empty())));
         if is_untouched && !is_busy {
             self.pick_for(Some(song));
         } else if let Some(p) = self.picking.as_mut().filter(|p| p.song.is_none()) {
             // Looked up while nothing was playing: now there is a song to remember it for
-            p.song = Some(song);
-            self.picking_revision += 1;
+            (p.song, p.play) = (Some(song), self.play);
+            self.say_nothing();
         }
     }
 
@@ -212,8 +231,12 @@ impl App {
         }
         let run = self.new_run(true);
         let (id, cancel) = (run.id, run.cancel.clone());
+        let used = self.used_version().cloned();
         let p = self.picking.get_or_insert_with(Picking::default);
-        p.is_begun = true;
+        (p.is_begun, p.done_during) = (true, None);
+        if let Some(used) = used.filter(|used| p.found.contains(used) && !p.own.contains(used)) {
+            p.own.insert(0, used); // or there would be no way back to it
+        }
         p.found.clear();
         if let Some(before) = p.search.replace(run) {
             before.cancel.cancel();
@@ -250,7 +273,7 @@ impl App {
     pub fn import_lyrics(&mut self, file: PathBuf) {
         let id = self.new_run(true).id;
         let Some(p) = &mut self.picking else { return };
-        p.is_begun = true;
+        (p.is_begun, p.done_during) = (true, None);
         p.import = Some(id);
         self.begin(Job::Import { id, file });
     }
@@ -289,47 +312,65 @@ impl App {
     /// `None` = automatic.
     fn pick(&mut self, record: Option<Value>) {
         let before = self.used_version().cloned();
-        let is_same = before == record && self.settings.is_visible;
+        let is_playing = self.is_picking_for_current();
+        let is_seen = self.song_to_pick_for().is_some() && is_playing;
         let Some(p) = &mut self.picking else { return };
-        p.is_begun = false;
-        p.done_during.clone_from(&self.current);
-        p.own.extend(before.filter(|before| !p.own.contains(before) && !p.found.contains(before)));
+        (p.is_begun, p.done_during) = (false, Some(self.play));
+        // At the place where it was, so that a second click does not hit another one
+        if let Some(before) = before.clone().filter(|before| !p.own.contains(before) && !p.found.contains(before)) {
+            p.own.insert(0, before);
+        }
         let song = p.song.clone();
-        let is_playing = song.as_ref().is_some_and(|song| self.current.as_ref().is_some_and(|now| picks::is_same_recording(song, now)));
+        let is_seen = is_seen || song.is_none();
+        let mut is_saved = true;
+        if before != record || (is_seen && !self.settings.is_visible) {
+            if record.is_some() && is_seen && !self.settings.is_visible {
+                self.settings.is_visible = true;
+                self.save_settings();
+            }
+            match (&song, &record) {
+                (Some(song), Some(record)) => is_saved = self.set_picks(picks::with(&self.picks, song, record.clone())),
+                (Some(song), None) => is_saved = self.set_picks(picks::without(&self.picks, song, self.picked_key.as_deref().filter(|_| is_playing))),
+                (None, Some(record)) => self.show_preview(record.clone()),
+                (None, None) => self.look_again(),
+            }
+            if let Some(song) = song.as_ref().filter(|_| is_playing) {
+                // The player may leave out the length just now
+                self.current.iter_mut().for_each(|now| now.duration = now.duration.or(song.duration));
+                self.look_again();
+                self.picked_in = record.as_ref().map(|_| self.play);
+            }
+        }
         let message = match (&song, &record) {
             (_, None) => self.t("pickAutomatic"),
             (None, Some(_)) => self.t("pickPreview"),
+            _ if !is_saved => self.t("pickNotSaved"),
+            (Some(song), Some(_)) if !is_playing || self.picked_key.is_none() => self.tr("pickLater", &[("title", &song.title)]),
             // The user may have moved the lyrics that were wrong, and would find every version wrong by as much
-            (Some(_), Some(_)) if is_playing && self.manual_offset() != 0.0 => self.tr("pickUsedShifted", &[("offset", &format!("{:+.1}s", self.manual_offset()))]),
-            (Some(_), Some(_)) if is_playing => self.t("pickUsed"),
-            (Some(song), Some(_)) => self.tr("pickLater", &[("title", &song.title)]),
+            _ if self.manual_offset() != 0.0 => self.tr("pickUsedShifted", &[("offset", &format!("{:+.1}s", self.manual_offset()))]),
+            _ => self.t("pickUsed"),
         };
-        if record.is_some() && !self.settings.is_visible {
-            self.settings.is_visible = true;
-            self.save_settings();
-        }
-        match (song, record) {
-            _ if is_same => {}
-            (Some(song), record) => {
-                let picks = match record {
-                    Some(record) => picks::with(&self.picks, &song, record),
-                    None => picks::without(&self.picks, &song),
-                };
-                self.set_picks(picks);
-                if is_playing {
-                    self.look_again();
-                }
-            }
-            (None, Some(record)) => self.show_preview(record),
-            (None, None) => self.look_again(),
-        }
         self.say(message, false);
     }
 
-    pub(super) fn set_picks(&mut self, picks: Object) {
+    /// False when it could not be written to the disk.
+    fn set_picks(&mut self, picks: Object) -> bool {
         self.picks = picks;
-        self.storage.save(PICKED_LYRICS, self.picks.clone());
         self.picking_revision += 1;
+        self.storage.save(PICKED_LYRICS, self.picks.clone())
+    }
+
+    /// What the user chose for this song goes with the length that the player tells now. Returns its key.
+    pub(super) fn move_pick(&mut self, track: &Track) -> Option<String> {
+        self.picked_in = Some(self.play);
+        if self.length_corrections < MAX_LENGTH_CORRECTIONS {
+            self.length_corrections += 1;
+            if let Some(key) = self.picked_key.take() {
+                self.set_picks(picks::moved(&self.picks, &key, track));
+            }
+            self.picked_key = picks::find(&self.picks, track);
+        }
+        self.picked_key.clone()
     }
 
     /// Nothing is playing that these lyrics could follow or be remembered for.
@@ -361,7 +402,7 @@ impl App {
     /// Back to what is found by itself, for the song that is playing.
     pub(super) fn clear_manual(&mut self) {
         if let (None, Some(track)) = (&self.manual, &self.current) {
-            let picks = picks::without(&self.picks, track);
+            let picks = picks::without(&self.picks, track, self.picked_key.as_deref());
             self.set_picks(picks);
         }
         self.picking_revision += 1;
@@ -383,7 +424,6 @@ pub struct Fields {
     /// The user typed something that cannot be seen in the fields yet.
     is_touched: bool,
     serial: u64,
-    was_begun: bool,
     /// The user has chosen: what was typed stays until the next song.
     is_done: bool,
 }
@@ -402,12 +442,12 @@ impl Fields {
         if self.serial != app.picking_serial {
             *self = Self { serial: app.picking_serial, filled: texts.clone(), ..Self::default() };
         }
-        let is_begun = app.picking.as_ref().is_some_and(|p| p.is_begun);
-        if std::mem::replace(&mut self.was_begun, is_begun) && !is_begun {
+        let (is_begun, is_done) = app.picking.as_ref().map_or((false, false), |p| (p.is_begun, p.done_during.is_some()));
+        if !std::mem::replace(&mut self.is_done, is_done) && is_done {
             // What was typed for this song is of no use for the next one
-            *self = Self { filled: texts.clone(), is_done: true, serial: self.serial, ..Self::default() };
+            (self.filled, self.is_touched) = (texts.clone(), false);
         }
-        if is_begun || self.is_done || !self.are_untouched(texts) {
+        if is_begun || is_done || !self.are_untouched(texts) {
             return None;
         }
         self.filled = app.picking_names();

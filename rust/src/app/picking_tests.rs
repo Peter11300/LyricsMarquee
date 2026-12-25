@@ -3,6 +3,7 @@
 use super::order_tests::*;
 use super::*;
 use crate::lrc_file::Problem;
+use crate::types::{Line, Word};
 use crate::user_file::tests::TempDir;
 use serde_json::json;
 
@@ -44,6 +45,30 @@ fn use_version(b: &mut Bench, row: usize) {
     b.app.use_version(row, b.now);
     b.collect();
     settle(b);
+}
+/// It begins to play now. Until then a while has passed.
+fn starts(b: &mut Bench, track: Track) {
+    b.now += 10_000.0;
+    b.play(Some(Track { elapsed_time: Some(0.0), captured_at: b.now, ..track }));
+    settle(b);
+}
+/// The same recording 120 seconds longer.
+fn long() -> Track {
+    Track { duration: Some(320.0), ..mv() }
+}
+fn other_song() -> Track {
+    video("歌手 - Z", "Z", Some(150.0))
+}
+/// Looks for a version called `name`, uses it and closes the window.
+fn choose_named(b: &mut Bench, name: &str) {
+    b.act(Action::OpenSearch);
+    search(b, Ok(vec![record("A", name)]));
+    let row = b.app.picking_rows().iter().position(|row| row.text.contains(name)).unwrap();
+    use_version(b, row);
+    b.app.close_picking();
+}
+fn keys(b: &Bench) -> Vec<&str> {
+    b.app.picks.keys().map(|key| key.rsplit("::").next().unwrap()).collect()
 }
 /// All lookups are through.
 fn settle(b: &mut Bench) {
@@ -105,7 +130,8 @@ fn what_the_user_chose_is_shown_at_once_and_every_time_this_recording_plays() {
 
 #[test]
 fn nothing_takes_the_place_of_what_the_user_chose() {
-    let mut b = Bench::new();
+    let dir = TempDir::new();
+    let mut b = Bench::with(Storage::new(dir.0.clone()));
     b.play(Some(mv()));
     b.choose();
     settle(&mut b);
@@ -158,7 +184,8 @@ fn a_song_that_was_skipped_is_shown_once_lyrics_are_chosen_for_it() {
 #[test]
 fn lyrics_are_chosen_for_the_song_the_window_was_about() {
     let b_song = || video("歌手 - B", "B", Some(200.0));
-    let mut b = Bench::new();
+    let dir = TempDir::new();
+    let mut b = Bench::with(Storage::new(dir.0.clone()));
     b.play(Some(mv()));
     b.found();
     b.act(Action::OpenSearch);
@@ -210,8 +237,7 @@ fn the_length_may_come_after_the_choice() {
     assert!(b.app.lyrics().unwrap().is_picked);
     assert_eq!(b.app.picks.keys().filter(|key| key.ends_with("::200.0s")).count(), 1);
     // Another recording with the same name, chosen for nothing
-    b.play(Some(Track { duration: Some(320.0), ..mv() }));
-    b.found();
+    starts(&mut b, long());
     assert!(!b.app.lyrics().unwrap().is_picked);
     // Its length comes a moment later, and first that of the song before
     b.play(Some(video("歌手 - B", "B", Some(100.0))));
@@ -239,7 +265,8 @@ fn the_length_may_come_after_the_choice() {
 
 #[test]
 fn a_file_is_used_at_once_and_stays_in_the_list() {
-    let mut b = Bench::new();
+    let dir = TempDir::new();
+    let mut b = Bench::with(Storage::new(dir.0.clone()));
     b.play(Some(mv()));
     b.act(Action::OpenSearch);
     let file = || json!({ "fileName": "我的.lrc", "trackName": "", "artistName": "", "duration": null, "syncedLyrics": "[00:01.00]檔案\n[00:05.00]x" });
@@ -392,6 +419,13 @@ fn the_fields_begin_with_the_song_and_leave_alone_what_was_typed() {
     assert!(fields.are_untouched(&names("甲")) && !fields.are_untouched(&names("甲 live")));
     fields.touch();
     assert!(!fields.are_untouched(&names("甲")), "Bopomofo that is no letter yet");
+    // Asked for a file, and thought better of it: the player is looked at meanwhile
+    assert_eq!(fields.refill(&b.app, &names("甲 live")), None);
+    let was_begun = b.app.hold_song(true);
+    assert_eq!(fields.refill(&b.app, &names("甲 live")), None);
+    b.app.hold_song(was_begun);
+    assert_eq!(fields.refill(&b.app, &names("甲 live")), None);
+    assert!(!fields.are_untouched(&names("甲 live")));
     // Typed, looked for, chosen: it stays, for one more try
     assert_eq!(fields.refill(&b.app, &names("甲 live")), None);
     search(&mut b, Ok(vec![record("A", "x")]));
@@ -407,4 +441,311 @@ fn the_fields_begin_with_the_song_and_leave_alone_what_was_typed() {
     let mut b = Bench::new();
     b.act(Action::OpenSearch);
     assert_eq!(Fields::default().refill(&b.app, &Default::default()), None);
+}
+
+/// What was chosen under one length must neither get lost nor be used for another version, however the lengths come.
+#[test]
+fn a_missing_or_wrong_length_loses_no_choice() {
+    // Wrong first: an advertisement, or that of the song before
+    let mut b = Bench::new();
+    starts(&mut b, Track { duration: Some(30.0), ..mv() });
+    choose_named(&mut b, "chosen");
+    b.play(Some(mv()));
+    settle(&mut b);
+    assert_eq!((singer(&b), keys(&b)), ("chosen", vec!["200.0s"]));
+
+    // Missing as long as it played. The next time missing, then wrong, then right
+    let mut b = Bench::new();
+    starts(&mut b, without_length(mv()));
+    choose_named(&mut b, "chosen");
+    starts(&mut b, other_song());
+    starts(&mut b, without_length(mv()));
+    assert_eq!(singer(&b), "chosen");
+    b.play(Some(Track { duration: Some(150.0), ..mv() }));
+    b.play(Some(mv()));
+    settle(&mut b);
+    assert_eq!((singer(&b), keys(&b)), ("chosen", vec!["200.0s"]));
+
+    // An older choice does not take the place of a newer one
+    let mut b = Bench::new();
+    starts(&mut b, without_length(mv()));
+    choose_named(&mut b, "old");
+    starts(&mut b, other_song());
+    starts(&mut b, mv());
+    choose_named(&mut b, "new");
+    starts(&mut b, other_song());
+    starts(&mut b, without_length(mv()));
+    b.play(Some(mv()));
+    settle(&mut b);
+    assert_eq!((singer(&b), keys(&b)), ("new", vec!["0.0s", "200.0s"]));
+
+    // Nor that of another version
+    let mut b = Bench::new();
+    starts(&mut b, long());
+    choose_named(&mut b, "live");
+    starts(&mut b, other_song());
+    starts(&mut b, without_length(mv()));
+    assert!(!b.app.lyrics().unwrap().is_picked, "this may be the other version");
+    choose_named(&mut b, "studio");
+    b.play(Some(mv()));
+    settle(&mut b);
+    assert_eq!((singer(&b), keys(&b)), ("studio", vec!["320.0s", "200.0s"]));
+    starts(&mut b, long());
+    assert_eq!(singer(&b), "live");
+    // One right after the other, and the length comes later
+    starts(&mut b, without_length(mv()));
+    b.play(Some(mv()));
+    settle(&mut b);
+    assert_eq!((singer(&b), keys(&b)), ("studio", vec!["320.0s", "200.0s"]));
+
+    // Back to automatic while the length is left out: only what is shown
+    b.play(Some(without_length(mv())));
+    b.act(Action::ClearManual);
+    b.play(Some(mv()));
+    settle(&mut b);
+    assert_eq!((b.app.lyrics().unwrap().is_picked, keys(&b)), (false, vec!["320.0s"]));
+    // Chosen in such a moment
+    b.play(Some(without_length(mv())));
+    b.act(Action::OpenSearch);
+    choose_named(&mut b, "studio");
+    b.act(Action::Refetch);
+    settle(&mut b);
+    assert_eq!(singer(&b), "studio");
+    b.play(Some(mv()));
+    settle(&mut b);
+    assert_eq!((singer(&b), keys(&b)), ("studio", vec!["320.0s", "200.0s"]));
+    b.play(Some(without_length(mv())));
+    b.act(Action::Refetch);
+    settle(&mut b);
+    assert_eq!(singer(&b), "studio");
+}
+
+#[test]
+fn a_live_stream_whose_length_grows_keeps_what_was_chosen() {
+    let mut b = Bench::new();
+    let at = |length: f64| Track { duration: Some(length), ..mv() };
+    starts(&mut b, at(300.0));
+    choose_named(&mut b, "chosen");
+    let mut saved = b.app.picks.clone();
+    let mut changes = 0;
+    for second in 1..=60 {
+        b.play(Some(at(300.0 + second as f64)));
+        settle(&mut b);
+        assert_eq!(singer(&b), "chosen", "after {second} s");
+        changes += (b.app.picks != saved) as usize;
+        saved.clone_from(&b.app.picks);
+    }
+    assert!(changes <= 2, "written {changes} times");
+}
+
+#[test]
+fn the_next_version_with_the_same_name_is_not_the_one_the_user_chooses_for() {
+    let mut b = Bench::new();
+    starts(&mut b, mv());
+    b.act(Action::OpenSearch);
+    search(&mut b, Ok(vec![record("A", "chosen")]));
+    b.wait(100_000.0);
+    starts(&mut b, without_length(long()));
+    b.play(Some(long()));
+    settle(&mut b);
+    assert!(b.app.picking_song().ends_with("3:20"), "{}", b.app.picking_song());
+    use_version(&mut b, 1);
+    assert_eq!((keys(&b), b.app.lyrics().unwrap().is_picked), (vec!["200.0s"], false));
+    // Nothing begun: it goes on with the version that is playing, also when the window is asked for again
+    starts(&mut b, mv());
+    b.app.close_picking();
+    b.act(Action::OpenSearch);
+    starts(&mut b, long());
+    assert!(b.app.picking_song().ends_with("5:20"));
+    search(&mut b, Ok(vec![]));
+    starts(&mut b, mv());
+    assert!(b.app.picking_song().ends_with("5:20"));
+    b.act(Action::OpenSearch);
+    assert!(b.app.picking_song().ends_with("3:20"));
+}
+
+#[test]
+fn what_was_imported_before_the_song_started_can_be_chosen_for_it() {
+    let mut b = Bench::new();
+    b.act(Action::OpenSearch);
+    import(&mut b, Ok(json!({ "fileName": "我的.lrc", "trackName": "", "artistName": "歌手", "duration": null, "syncedLyrics": "[00:01.00]檔案\n[00:05.00]x" })));
+    settle(&mut b);
+    assert!(says(&b, "pickPreview"));
+    starts(&mut b, mv());
+    let rows = b.app.picking_rows();
+    assert_eq!((rows[1].text.as_str(), rows[0].is_used), ("我的.lrc", true));
+    assert!(b.app.picking_song().contains('A') && b.app.picking_message().1.is_empty());
+    use_version(&mut b, 1);
+    assert_eq!(keys(&b), ["200.0s"]);
+    // The file names only the singer: the song keeps its title
+    let shown = b.app.shown_track().unwrap();
+    assert_eq!((shown.title.as_str(), shown.artist.as_str()), ("A", "歌手"));
+}
+
+#[test]
+fn a_second_click_at_the_same_place_hits_the_same_entry() {
+    let mut b = Bench::new();
+    starts(&mut b, mv());
+    b.act(Action::OpenSearch);
+    import(&mut b, Ok(json!({ "fileName": "我的.lrc", "syncedLyrics": "[00:01.00]檔案\n[00:05.00]x" })));
+    search(&mut b, Ok(vec![record("A", "y")]));
+    use_version(&mut b, 2);
+    search(&mut b, Ok(vec![record("A", "z")]));
+    let texts = |b: &Bench| b.app.picking_rows().into_iter().map(|row| row.text).collect::<Vec<_>>();
+    let before = texts(&b);
+    for row in [2, 2, 3, 3, 1, 0, 2] {
+        use_version(&mut b, row);
+        assert_eq!((texts(&b), used(&b)), (before.clone(), vec![row]));
+    }
+}
+
+#[test]
+fn a_choice_that_cannot_be_seen_now_changes_nothing_on_the_screen() {
+    let begin = || {
+        let dir = TempDir::new();
+        let mut b = Bench::with(Storage::new(dir.0.clone()));
+        starts(&mut b, mv());
+        b.act(Action::OpenSearch);
+        search(&mut b, Ok(vec![record("A", "chosen")]));
+        (dir, b)
+    };
+    let later = |b: &Bench| b.app.picking_message().1 == b.app.tr("pickLater", &[("title", "A")]);
+    // The user has just said that this player does not count
+    let (_dir, mut b) = begin();
+    b.act(Action::ToggleSource("Chrome".into()));
+    use_version(&mut b, 1);
+    assert!(later(&b) && !b.app.is_shown());
+    // The bar was hidden, and another song is playing
+    let (_dir, mut b) = begin();
+    b.act(Action::ToggleVisible);
+    starts(&mut b, other_song());
+    use_version(&mut b, 1);
+    assert!(later(&b) && !b.app.settings.is_visible);
+}
+
+#[cfg(windows)] // only there a file can be locked for others
+#[test]
+fn nobody_is_told_that_a_choice_is_remembered_when_it_is_not() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TempDir::new();
+    let path = dir.0.join(PICKED_LYRICS);
+    std::fs::write(&path, "{}").unwrap();
+    let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    let mut b = Bench::with(Storage::new(dir.0.clone()));
+    drop(locked);
+    starts(&mut b, mv());
+    b.act(Action::OpenSearch);
+    search(&mut b, Ok(vec![record("A", "chosen")]));
+    use_version(&mut b, 1);
+    assert_eq!((singer(&b), says(&b, "pickNotSaved")), ("chosen", true));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "{}", "and what is in the file stays");
+}
+
+#[test]
+fn words_colour_what_was_chosen_and_change_none_of_it() {
+    let mut b = Bench::new();
+    starts(&mut b, mv());
+    b.act(Action::OpenSearch);
+    import(&mut b, Ok(json!({ "fileName": "a.lrc", "syncedLyrics": "[00:01.00]第一句測試歌詞\n[00:05.00]第二句改正過的字\n[00:09.00]第三句測試 / my own translation\n[00:13.00]It's me" })));
+    settle(&mut b);
+    let line = |time: f64, text: &str| Line { time, end: Some(time + 1.0), text: text.into(), words: Some(vec![Word { time, end: time + 1.0, text: text.into() }]) };
+    let answer = |b: &mut Bench, lines: Vec<Line>| {
+        let (id, ..) = b.words.pop().unwrap();
+        b.handle(Event::Words { id, result: Ok(Some(WordLyrics { lines, credit: None, source: "amll".into() })) });
+    };
+    let before = b.app.lyrics().unwrap().clone();
+    answer(&mut b, vec![line(1.3, "第一句測試歌詞"), line(5.3, "第二句測試歌詞"), line(9.3, "第三句測試"), line(13.3, "It’s me")]);
+    let shown = b.app.lyrics().unwrap();
+    let texts: Vec<&str> = shown.synced_lines.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, ["第一句測試歌詞", "第二句改正過的字", "第三句測試 / my own translation", "It’s me"]);
+    assert_eq!(shown.synced_lines.iter().map(|l| l.words.is_some()).collect::<Vec<_>>(), [true, false, false, true]);
+    // Also for the analysis of the video, which is remembered by these times
+    assert!(shown.synced_lines.iter().zip(&before.synced_lines).all(|(a, b)| a.time == b.time));
+    assert!(shown.is_picked && shown.has_word_timing);
+
+    // Words of other lines change nothing. A source that wants to be named is
+    for (first, count) in [("別的歌", 4), ("第一句測試歌詞", 5)] {
+        b.act(Action::Refetch);
+        settle(&mut b);
+        let (id, ..) = b.words.pop().unwrap();
+        let credit = crate::types::Credit { text: "Lyrics from Unison".into(), url: String::new(), submitter_url: String::new() };
+        b.handle(Event::Words { id, result: Ok(Some(WordLyrics { lines: vec![line(1.0, first), Line { time: 20.0, text: credit.text.clone(), ..Line::default() }], credit: Some(credit), source: "unison".into() })) });
+        assert_eq!((b.app.lyrics().unwrap().synced_lines.len(), b.app.lyrics().unwrap().has_word_timing), (count, count == 5));
+    }
+}
+
+/// The last choice for each recording is what counts, whatever else happens.
+#[test]
+fn random_orders_against_a_model_of_what_the_user_wants() {
+    use std::collections::HashMap;
+    let tracks = [mv(), long(), live(), video("歌手 - B", "B", Some(200.0)), other_song()];
+    let key = |t: &Track| (t.raw_title.clone(), t.duration.unwrap() as i64);
+    let mut next = crate::testing::random(7);
+    let mut checked = 0;
+    for round in 0..2000 {
+        let dir = (round % 50 == 0).then(TempDir::new);
+        let mut b = dir.as_ref().map_or_else(Bench::new, |d| Bench::with(Storage::new(d.0.clone())));
+        let mut wanted: HashMap<(String, i64), String> = HashMap::new();
+        let mut log = vec![];
+        for step in 0..14 {
+            let what = next(12.99) as usize;
+            log.push(what);
+            let play = |b: &mut Bench, track: &Track, is_late: bool| {
+                b.now += 10_000.0;
+                let track = Track { elapsed_time: Some(0.0), captured_at: b.now, ..track.clone() };
+                if is_late {
+                    b.play(Some(without_length(track.clone())));
+                }
+                b.play(Some(track));
+            };
+            match what {
+                0..=4 => play(&mut b, &tracks[what], next(1.0) < 0.3),
+                5 | 6 => {
+                    b.act(Action::OpenSearch);
+                    let name = format!("{round}/{step}");
+                    search(&mut b, Ok(vec![record("A", "x"), record("A", &name)]));
+                    if what == 6 {
+                        play(&mut b, &tracks[next(4.99) as usize], next(1.0) < 0.3);
+                    }
+                    let song = b.app.picking_for().cloned();
+                    let row = b.app.picking_rows().iter().position(|row| row.text.contains(&name)).unwrap();
+                    b.app.use_version(row, b.now);
+                    b.collect();
+                    wanted.extend(song.map(|song| (key(&song), name)));
+                }
+                7 => {
+                    if let Some(now) = b.app.current.as_ref().filter(|_| b.app.manual.is_none()) {
+                        wanted.remove(&key(now));
+                    }
+                    b.act(Action::ClearManual);
+                }
+                8 => {
+                    if let Some(song) = b.app.picking_for() {
+                        wanted.remove(&key(song));
+                    }
+                    b.app.use_version(0, b.now);
+                    b.collect();
+                }
+                9 => b.act(Action::Refetch),
+                10 => b.act(Action::ToggleVisible),
+                11 => b.app.close_picking(),
+                _ => b.act(Action::Set(Change::Traditional(!b.app.settings.convert_traditional))),
+            }
+            if next(1.0) < 0.6 {
+                settle(&mut b);
+            }
+            if b.lookups.is_empty() && b.app.manual.is_none() && b.app.settings.is_visible {
+                if let (Some(now), Some(lyrics)) = (&b.app.current, b.app.lyrics()) {
+                    let expected = wanted.get(&key(now));
+                    checked += 1;
+                    assert_eq!((lyrics.is_picked, lyrics.is_picked.then_some(&lyrics.artist_name)), (expected.is_some(), expected), "{log:?} round {round}");
+                }
+            }
+        }
+        if let Some(dir) = dir {
+            let again = App::new(Storage::new(dir.0.clone()), "zh-TW", 0.0);
+            assert_eq!(again.picks.len(), wanted.len(), "after a restart: {log:?}");
+        }
+    }
+    assert!(checked > 5000, "{checked}");
 }

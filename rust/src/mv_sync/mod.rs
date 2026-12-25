@@ -34,6 +34,7 @@ static DEDICATED_AUDIO_SOURCES: LazyLock<Regex> =
 static SONG_HINT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)歌詞|歌词|\blyrics?\b|翻唱|[彈弹]唱|演唱(?:[^會会]|$)|\bcover\b|主題曲|主题曲|主題歌|片[頭头尾]曲|插曲|\bOST\b|單曲|单曲|新歌|\bofficial\s+audio\b|官方完整版|純享|纯享|現場版|现场版").expect("fixed pattern")
 });
+static BROWSERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:Chrome|Edge|Firefox|Safari|Arc|Brave|Opera|Vivaldi)\b").expect("fixed pattern"));
 static MV_HINT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:(?-u:\b)official\s*(?:music\s*)?video(?-u:\b)|(?-u:\b)official\s*m/?v(?-u:\b)|(?-u:\b)m/?v(?-u:\b)|(?-u:\b)music\s*video(?-u:\b))")
         .expect("fixed pattern")
@@ -82,6 +83,12 @@ fn duration_difference(track: &Track, lyrics: &Lyrics) -> f64 {
     } else {
         0.0
     }
+}
+
+/// Files of the user seldom say how long the song is. In a browser it may be a video of any length; what other players
+/// play is mostly the song itself, and the video that would be found for it says nothing about that.
+fn is_of_unknown_length(track: &Track, lyrics: &Lyrics) -> bool {
+    lyrics.is_picked && number(lyrics.duration) == 0.0 && BROWSERS.is_match(&track.source)
 }
 
 fn cache_key(track: &Track, lyrics: &Lyrics) -> String {
@@ -206,7 +213,7 @@ impl MvSync {
             return false;
         }
         // Only when the length differs noticeably or the title says it is a music video
-        duration_difference(track, lyrics) >= 3.0 || MV_HINT.is_match(&track.raw_title)
+        duration_difference(track, lyrics) >= 3.0 || MV_HINT.is_match(&track.raw_title) || is_of_unknown_length(track, lyrics)
     }
 
     fn memory(&self) -> std::sync::MutexGuard<'_, HashMap<String, Option<SyncMap>>> {
@@ -297,14 +304,18 @@ impl MvSync {
         }
 
         // 3. Sound, compared with the studio track on YouTube Music
-        if difference >= 3.0 || MV_HINT.is_match(&track.raw_title) {
+        if difference >= 3.0 || MV_HINT.is_match(&track.raw_title) || is_of_unknown_length(track, lyrics) {
             let song = number(lyrics.duration);
+            // The record may be much shorter than the video, but not than its lyrics
+            let is_unknown = is_of_unknown_length(track, lyrics);
+            let sung_until = lyrics.synced_lines.last().map_or(0.0, |line| line.time);
             let found = steps.ask(|| {
                 let name = first_non_empty(&lyrics.track_name, &track.title);
                 let singer = first_non_empty(&lyrics.artist_name, &track.artist);
-                self.find_studio_track(name, singer, if song != 0.0 { song } else { duration }, cancel)
+                self.find_studio_track(name, singer, if song != 0.0 || is_unknown { song } else { duration }, cancel)
             })?;
-            if let Some(studio) = found.flatten().filter(|studio| studio.id != video.id) {
+            let is_long_enough = |length: Option<f64>| !is_unknown || length.is_none_or(|d| d >= sung_until);
+            if let Some(studio) = found.flatten().filter(|studio| studio.id != video.id && is_long_enough(studio.duration)) {
                 let length = studio.duration.filter(|d| *d != 0.0).unwrap_or(song);
                 let by_sound = steps.ask(|| self.align_by_audio(&video.id, &studio.id, duration, length, cancel))?.flatten();
                 if by_sound.is_some() {

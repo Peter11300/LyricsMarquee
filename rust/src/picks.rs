@@ -2,7 +2,7 @@
 //! LRCLIB has (`lyrics_service::reduced`) or a file of the user (`lrc_file`). "0.0s" = the player did not tell the length.
 //!
 //! Stricter than `offsets`: a wrong shift is soon noticed and small, but the lyrics of another recording are wrong as a
-//! whole. So the channel counts as well, and nothing chosen for one length is used for another.
+//! whole. So the channel counts as well, and nothing chosen for one length is used for another or for an unknown one.
 
 use crate::title_cleaner::strip_platform_suffix;
 use crate::types::Track;
@@ -13,7 +13,6 @@ use serde_json::Value;
 const SAME_LENGTH_SEC: f64 = 2.0;
 // ponytail: all in one file that is written whole; one file for each song if anybody ever has thousands
 const MAX_STORED: usize = 500;
-const UNKNOWN_LENGTH: &str = "::0.0s";
 
 /// Without what a browser adds and changes, such as the number of unread notifications.
 fn name_of(track: &Track) -> String {
@@ -43,22 +42,27 @@ pub fn has_lyrics(record: &Value) -> bool {
     has("syncedLyrics") || has("plainLyrics") || record["instrumental"] == true
 }
 
-/// The key of what was chosen for this recording.
+/// The key of what was chosen for this recording. While the player does not tell the length that is only what was chosen
+/// without one: anything else may be for another version.
 pub fn find(picks: &Object, track: &Track) -> Option<String> {
     let name = name_of(track);
-    let mut all = picks.iter().filter_map(|(key, record)| {
+    let Some(length) = length_of(track) else {
+        return Some(key_of(track)).filter(|key| picks.get(key).is_some_and(has_lyrics));
+    };
+    let all = picks.iter().filter_map(|(key, record)| {
         let length = key.strip_prefix(&name)?.strip_suffix('s')?.parse::<f64>().ok()?;
         has_lyrics(record).then_some((key, length))
     });
-    let found = match length_of(track) {
-        Some(length) => all.map(|(key, l)| (key, (l - length).abs())).filter(|(_, away)| *away <= SAME_LENGTH_SEC).min_by(|a, b| a.1.total_cmp(&b.1)),
-        None => {
-            let all: Vec<_> = all.by_ref().collect();
-            // With several versions stored, guessing which one is playing would show the lyrics of the wrong one
-            all.iter().find(|(_, length)| *length == 0.0).or(all.first().filter(|_| all.len() == 1)).copied()
-        }
-    };
-    found.map(|(key, _)| key.clone())
+    let closest = all.map(|(key, l)| (key, (l - length).abs())).filter(|(_, away)| *away <= SAME_LENGTH_SEC).min_by(|a, b| a.1.total_cmp(&b.1));
+    closest.map(|(key, _)| key.clone())
+}
+
+/// Whether `key` is for a recording with these names, whatever its length.
+pub fn is_for_song(key: &str, track: &Track) -> bool {
+    key.strip_prefix(&name_of(track)).is_some_and(|length| !length.contains("::"))
+}
+pub fn is_without_length(key: &str) -> bool {
+    key.ends_with("::0.0s")
 }
 
 /// The one chosen last comes last; the oldest are dropped when there are too many.
@@ -71,24 +75,24 @@ pub fn with(picks: &Object, track: &Track, record: Value) -> Object {
     entries.into_iter().skip(extra).collect()
 }
 
-/// Back to what is found by itself.
-pub fn without(picks: &Object, track: &Track) -> Object {
+/// Back to what is found by itself. `shown` is the key of what can be seen now, which the length may not show.
+pub fn without(picks: &Object, track: &Track, shown: Option<&str>) -> Object {
     let mut rest = picks.clone();
-    while let Some(key) = find(&rest, track) {
+    let mut next = shown.map(String::from);
+    while let Some(key) = next.or_else(|| find(&rest, track)) {
         rest.shift_remove(&key);
+        next = None;
     }
     rest
 }
 
-/// `key` was chosen without a length, which the player has told since: from now on it is only for this recording.
-/// `None` when there is nothing to change.
-pub fn with_length(picks: &Object, key: &str, track: &Track) -> Option<Object> {
-    if !key.ends_with(UNKNOWN_LENGTH) || length_of(track).is_none() {
-        return None;
-    }
+/// What was chosen under `key`, with the length the player tells now.
+pub fn moved(picks: &Object, key: &str, track: &Track) -> Object {
     let mut rest = picks.clone();
-    let record = rest.shift_remove(key)?;
-    Some(with(&rest, track, record))
+    match rest.shift_remove(key) {
+        Some(record) => with(&rest, track, record),
+        None => rest,
+    }
 }
 
 #[cfg(test)]
@@ -121,19 +125,23 @@ mod tests {
         let picks = with(&picks, &song("A", "x", 201.0), record("other"));
         assert_eq!([200.0, 203.0].map(|l| chosen(&picks, &song("A", "x", l)).unwrap().to_string()), ["other", "radio"]);
         // Back to automatic: nothing that would still count for this length stays
-        let picks = without(&picks, &song("A", "x", 202.0));
+        let picks = without(&picks, &song("A", "x", 202.0), None);
         assert_eq!(picks.keys().collect::<Vec<_>>(), ["a::x::320.0s"]);
-        assert_eq!(chosen(&picks, &song("A", "x", 0.0)), Some("live"), "only one version is known");
+        assert_eq!(chosen(&picks, &song("A", "x", 0.0)), None, "it may be another version");
+        assert!(without(&picks, &song("A", "x", 0.0), Some("a::x::320.0s")).is_empty(), "what can be seen");
     }
 
     #[test]
     fn chosen_before_the_length_was_known() {
         let picks = with(&Object::new(), &song("A", "x", 0.0), record("a"));
         assert_eq!((chosen(&picks, &song("A", "x", 0.0)), chosen(&picks, &song("A", "x", 200.0))), (Some("a"), None));
-        let known = with_length(&picks, "a::x::0.0s", &song("A", "x", 200.0)).unwrap();
-        assert_eq!(known.keys().collect::<Vec<_>>(), ["a::x::200.0s"]);
-        assert_eq!(with_length(&known, "a::x::200.0s", &song("A", "x", 320.0)), None, "it has one");
-        assert_eq!(with_length(&picks, "a::x::0.0s", &song("A", "x", 0.0)), None);
+        assert_eq!(moved(&picks, "a::x::0.0s", &song("A", "x", 200.0)).keys().collect::<Vec<_>>(), ["a::x::200.0s"]);
+        // It takes the place of nothing else
+        let both = with(&with(&Object::new(), &song("A", "x", 320.0), record("live")), &song("A", "x", 0.0), record("a"));
+        assert_eq!(both.keys().collect::<Vec<_>>(), ["a::x::320.0s", "a::x::0.0s"]);
+        assert_eq!(without(&both, &song("A", "x", 0.0), None).keys().collect::<Vec<_>>(), ["a::x::320.0s"]);
+        assert!(is_for_song("a::x::0.0s", &song("A", "x", 200.0)) && !is_for_song("a::x::y::0.0s", &song("A", "x", 200.0)));
+        assert!(is_without_length("a::x::0.0s") && !is_without_length("a::x::200.0s"));
         assert!(is_same_recording(&song("A", "x", 0.0), &song("a", "x", 200.0)));
         assert!(!is_same_recording(&song("A", "x", 203.0), &song("A", "x", 200.0)) && !is_same_recording(&song("A", "x", 0.0), &song("B", "x", 0.0)));
     }

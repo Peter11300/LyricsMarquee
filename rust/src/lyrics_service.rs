@@ -272,6 +272,9 @@ type Convert<'a> = &'a dyn Fn(&str) -> String;
 /// found knows both names. `None` when the first reading was right.
 pub fn correct_reading(record: &Value, query: &Query, convert: Convert) -> Option<Reading> {
     let (track_name, artist_name) = (text_of(record, "trackName"), text_of(record, "artistName"));
+    if js_trim(track_name).is_empty() || js_trim(artist_name).is_empty() {
+        return None; // a file of the user may have only one of them
+    }
     let all_singers = normalize_for_compare(artist_name);
     // Some records are copied from a video title themselves: "RADWIMPS - KANATAHALUKA [Official Music Video]"
     let stripped = strip_noise(track_name);
@@ -328,8 +331,13 @@ pub fn format_lyrics(record: &Value, convert: Convert) -> Lyrics {
 
 fn present(record: &Value, query: &Query, convert_traditional: bool) -> Lyrics {
     // The names of a Japanese song do not show that they are Japanese
-    let is_japanese = ["syncedLyrics", "plainLyrics"].iter().any(|key| is_japanese(text_of(record, key)));
-    let convert: Convert = &|s| if convert_traditional { to_traditional_in(s, is_japanese) } else { s.to_string() };
+    let has_translation = record["isJapanese"] == true; // " / " and Chinese behind the lines, see `lrc_file`
+    let is_japanese = has_translation || ["syncedLyrics", "plainLyrics"].iter().any(|key| is_japanese(text_of(record, key)));
+    let convert: Convert = &|s| match convert_traditional {
+        true if has_translation => s.split(" / ").map(|part| to_traditional_in(part, true)).collect::<Vec<_>>().join(" / "),
+        true => to_traditional_in(s, is_japanese),
+        false => s.to_string(),
+    };
     Lyrics { reading: correct_reading(record, query, convert), ..format_lyrics(record, convert) }
 }
 

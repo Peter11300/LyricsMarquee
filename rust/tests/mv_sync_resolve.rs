@@ -664,3 +664,26 @@ fn a_version_the_user_chose_is_matched_by_its_own_times() {
     assert_eq!(shift(World::default(), 0.0), Some(20.0), "remembered");
     assert_found_by_sound(World::default().resolve(&cache));
 }
+
+#[test]
+fn a_file_that_does_not_say_how_long_the_song_is_is_matched_to_videos_only() {
+    let file = Lyrics { is_picked: true, duration: None, ..lyrics() };
+    let audio = |source: &str| Track { raw_title: "A - T".into(), source: source.into(), ..track() };
+    for (source, lyrics, expected) in [
+        ("Chrome", &file, true),
+        ("Edge (YouTube)", &file, true),
+        ("Chrome (YT Music)", &file, false),
+        ("VLC", &file, false),
+        ("系統播放", &file, false),
+        ("Chrome", &Lyrics { is_picked: false, ..file.clone() }, false),
+        ("Chrome", &Lyrics { duration: Some(260.0), ..file.clone() }, false),
+    ] {
+        assert_eq!(MvSync::should_analyze(&audio(source), lyrics), expected, "{source} {:?} {}", lyrics.duration, lyrics.is_picked);
+    }
+    // The record on YouTube Music is 4:00
+    let find = |lyrics: &Lyrics| working().service(&TempDir::new()).resolve(&audio("Chrome"), lyrics, &Cancel::new(), false).unwrap();
+    assert_found_by_sound(find(&file));
+    let sung_until = |time: f64| Lyrics { synced_lines: file.synced_lines.iter().cloned().chain([Line { time, text: "the last line of a longer version".into(), ..Line::default() }]).collect(), ..file.clone() };
+    assert_found_by_sound(find(&sung_until(239.0)));
+    assert_eq!(find(&sung_until(241.0)), None, "that record is another version");
+}

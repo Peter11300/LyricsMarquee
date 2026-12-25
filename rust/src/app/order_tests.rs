@@ -34,9 +34,11 @@ fn captions_for(track: &Track) -> Lyrics {
 pub fn plain_for(track: &Track) -> Lyrics {
     Lyrics { synced_lines: vec![], plain_lines: vec!["x".into()], ..lyrics_for(track) }
 }
-fn words() -> WordLyrics {
-    let word = Word { time: 1.0, end: 2.0, text: "字".into() };
-    WordLyrics { lines: vec![Line { time: 1.0, end: Some(2.0), text: "字".into(), words: Some(vec![word]) }], credit: None, source: "amll".into() }
+/// For what is shown, as the sources only give those that fit.
+fn words(shown: Option<&Lyrics>) -> WordLyrics {
+    let lines = shown.filter(|l| l.has_synced()).map_or_else(|| vec![Line { time: 1.0, text: "字".into(), ..Line::default() }], |l| l.synced_lines.clone());
+    let with_words = |l: Line| Line { end: Some(l.time + 1.0), words: Some(vec![Word { time: l.time, end: l.time + 1.0, text: l.text.clone() }]), ..l };
+    WordLyrics { lines: lines.into_iter().map(with_words).collect(), credit: None, source: "amll".into() }
 }
 
 /// The app with a player that is looked at now and then, and somebody who collects the work.
@@ -118,7 +120,8 @@ impl Bench {
     pub fn answer_words(&mut self) {
         if !self.words.is_empty() {
             let (id, ..) = self.words.remove(0);
-            self.handle(Event::Words { id, result: Ok(Some(words())) });
+            let words = words(self.app.lyrics());
+            self.handle(Event::Words { id, result: Ok(Some(words)) });
         }
     }
     pub fn answer_sync(&mut self) {
