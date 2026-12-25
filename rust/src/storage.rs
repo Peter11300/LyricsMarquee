@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 pub const SETTINGS: &str = "settings.json";
 pub const TRACK_OFFSETS: &str = "track-offsets.json";
+pub const PICKED_LYRICS: &str = "picked-lyrics.json";
 const ERROR_LOG: &str = "app-error.log";
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
@@ -28,7 +29,7 @@ impl Storage {
     /// Keeps nothing.
     #[cfg(test)]
     pub fn nowhere() -> Self {
-        Self { dir: if cfg!(windows) { "nul/nowhere" } else { "/dev/null/nowhere" }.into(), unsaved: BTreeMap::new(), unreadable: HashSet::from([SETTINGS, TRACK_OFFSETS]), missing: HashSet::new() }
+        Self { dir: if cfg!(windows) { "nul/nowhere" } else { "/dev/null/nowhere" }.into(), unsaved: BTreeMap::new(), unreadable: HashSet::from([SETTINGS, TRACK_OFFSETS, PICKED_LYRICS]), missing: HashSet::new() }
     }
 
     pub fn dir(&self) -> &std::path::Path {
@@ -55,23 +56,26 @@ impl Storage {
         }
     }
 
-    pub fn save(&mut self, name: &'static str, object: Object) {
+    /// False when it is not on the disk now, though it may be tried again later.
+    pub fn save(&mut self, name: &'static str, object: Object) -> bool {
         if self.missing.contains(name) && self.dir.join(name).exists() && self.missing.remove(name) {
             self.log(name, &"was not there at the start, so it is left as it is");
             self.unreadable.insert(name);
         }
         if self.unreadable.contains(name) {
             self.unsaved.remove(name);
-            return;
+            return false;
         }
         match write_user_file(&self.dir.join(name), &object) {
             Ok(()) => {
                 self.missing.remove(name);
                 self.unsaved.remove(name);
+                true
             }
             Err(err) => {
                 self.log(name, &err);
                 self.unsaved.insert(name, object);
+                false
             }
         }
     }

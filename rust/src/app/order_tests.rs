@@ -1,66 +1,82 @@
 //! What must hold whatever happens in whatever order, and the orders that once went wrong.
 
+use super::picking_tests::{choose, mark_of};
 use super::*;
+use crate::lyrics_service::present_picked;
 use crate::types::{Line, Word};
+use std::collections::HashMap;
 
 type Work = Vec<(u64, Cancel, Track)>;
 
-fn video(raw_title: &str, title: &str, duration: Option<f64>) -> Track {
+pub fn video(raw_title: &str, title: &str, duration: Option<f64>) -> Track {
     Track {
         title: title.into(), artist: "歌手".into(), raw_title: raw_title.into(), raw_artist: "歌手".into(), source: "Chrome".into(), is_playing: true,
         duration, elapsed_time: Some(1.0), playback_rate: 1.0, has_accurate_timestamp: duration.is_some(), ..Track::default()
     }
 }
-fn mv() -> Track {
+pub fn mv() -> Track {
     video("歌手 - A (Official MV)", "A", Some(200.0))
 }
 /// The same song in another video, about as long.
-fn live() -> Track {
+pub fn live() -> Track {
     video("歌手 - A (Live MV)", "A", Some(208.0))
 }
-fn without_length(track: Track) -> Track {
+pub fn without_length(track: Track) -> Track {
     Track { duration: None, has_accurate_timestamp: false, ..track }
 }
-fn lyrics_for(track: &Track) -> Lyrics {
+pub fn lyrics_for(track: &Track) -> Lyrics {
     Lyrics { track_name: track.title.clone(), duration: Some(200.0), synced_lines: vec![Line { time: 1.0, text: track.title.clone(), ..Line::default() }], ..Lyrics::default() }
 }
 /// The subtitles of this very video.
 fn captions_for(track: &Track) -> Lyrics {
     Lyrics { from_youtube_cc: true, artist_name: track.raw_title.clone(), ..lyrics_for(track) }
 }
-fn plain_for(track: &Track) -> Lyrics {
+pub fn plain_for(track: &Track) -> Lyrics {
     Lyrics { synced_lines: vec![], plain_lines: vec!["x".into()], ..lyrics_for(track) }
 }
-fn words() -> WordLyrics {
-    let word = Word { time: 1.0, end: 2.0, text: "字".into() };
-    WordLyrics { lines: vec![Line { time: 1.0, end: Some(2.0), text: "字".into(), words: Some(vec![word]) }], credit: None, source: "amll".into() }
+/// For what is shown, as the sources only give those that fit.
+fn words(shown: Option<&Lyrics>) -> WordLyrics {
+    let lines = shown.filter(|l| l.has_synced()).map_or_else(|| vec![Line { time: 1.0, text: "字".into(), ..Line::default() }], |l| l.synced_lines.clone());
+    let with_words = |l: Line| Line { end: Some(l.time + 1.0), words: Some(vec![Word { time: l.time, end: l.time + 1.0, text: l.text.clone() }]), ..l };
+    WordLyrics { lines: lines.into_iter().map(with_words).collect(), credit: None, source: "amll".into() }
 }
 
 /// The app with a player that is looked at now and then, and somebody who collects the work.
-struct Bench {
-    app: App,
-    now: f64,
-    playing: Option<Track>,
+pub struct Bench {
+    pub app: App,
+    pub now: f64,
+    pub playing: Option<Track>,
     poll_every: f64,
-    lookups: Work,
-    words: Work,
-    syncs: Work,
-    notices: usize,
+    pub lookups: Work,
+    /// What the user chose, for the lookups that show just that.
+    pub picked: HashMap<u64, Value>,
+    pub words: Work,
+    pub syncs: Work,
+    pub notices: usize,
     /// The script the last lookup was asked for.
     is_traditional: bool,
 }
 
 impl Bench {
-    fn new() -> Self {
-        let mut app = App::new(Storage::nowhere(), "zh-TW", 1000.0);
-        app.settings.auto_check_updates = false;
-        Self { app, now: 1000.0, playing: None, poll_every: 900.0, lookups: vec![], words: vec![], syncs: vec![], notices: 0, is_traditional: true }
+    pub fn new() -> Self {
+        Self::with(Storage::nowhere())
     }
-    fn collect(&mut self) {
-        for effect in self.app.take_effects() {
+    pub fn with(storage: Storage) -> Self {
+        let mut app = App::new(storage, "zh-TW", 1000.0);
+        app.settings.auto_check_updates = false;
+        Self { app, now: 1000.0, playing: None, poll_every: 900.0, lookups: vec![], picked: HashMap::new(), words: vec![], syncs: vec![], notices: 0, is_traditional: true }
+    }
+    pub fn collect(&mut self) {
+        let effects = self.app.take_effects();
+        self.take(effects);
+        self.app.follow_song(true);
+    }
+    fn take(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
             match effect {
-                Effect::Start(Job::Lyrics { id, cancel, track, convert, .. }) => {
+                Effect::Start(Job::Lyrics { id, cancel, track, convert, picked, .. }) => {
                     self.is_traditional = convert;
+                    self.picked.extend(picked.map(|record| (id, record)));
                     self.lookups.push((id, cancel, track));
                 }
                 Effect::Start(Job::Words { id, cancel, track, .. }) => self.words.push((id, cancel, track)),
@@ -70,15 +86,20 @@ impl Bench {
             }
         }
     }
-    fn handle(&mut self, event: Event) {
+    pub fn choose(&mut self) {
+        let effects = choose(&mut self.app, self.now);
+        self.take(effects);
+        self.collect();
+    }
+    pub fn handle(&mut self, event: Event) {
         self.app.handle(event, self.now);
         self.collect();
     }
-    fn act(&mut self, action: Action) {
+    pub fn act(&mut self, action: Action) {
         self.app.act(action, self.now);
         self.collect();
     }
-    fn play(&mut self, track: Option<Track>) {
+    pub fn play(&mut self, track: Option<Track>) {
         self.playing.clone_from(&track);
         self.handle(Event::Track(track));
     }
@@ -92,31 +113,34 @@ impl Bench {
             self.play(Some(next));
         }
     }
-    fn poll(&mut self) {
+    pub fn poll(&mut self) {
         self.play(self.playing.clone());
     }
-    fn answer(&mut self, result: impl FnOnce(&Track) -> Result<Option<Lyrics>, Error>) {
+    pub fn answer(&mut self, result: impl FnOnce(&Track) -> Result<Option<Lyrics>, Error>) {
         if !self.lookups.is_empty() {
             let (id, _, track) = self.lookups.remove(0);
-            self.handle(Event::Lyrics { id, result: result(&track) });
+            // Whatever the sources say, what the user chose is there
+            let picked = self.picked.remove(&id).map(|record| Ok(Some(present_picked(&record, &track, self.is_traditional))));
+            self.handle(Event::Lyrics { id, result: picked.unwrap_or_else(|| result(&track)) });
         }
     }
-    fn found(&mut self) {
+    pub fn found(&mut self) {
         self.answer(|track| Ok(Some(lyrics_for(track))));
     }
-    fn answer_words(&mut self) {
+    pub fn answer_words(&mut self) {
         if !self.words.is_empty() {
             let (id, ..) = self.words.remove(0);
-            self.handle(Event::Words { id, result: Ok(Some(words())) });
+            let words = words(self.app.lyrics());
+            self.handle(Event::Words { id, result: Ok(Some(words)) });
         }
     }
-    fn answer_sync(&mut self) {
+    pub fn answer_sync(&mut self) {
         if !self.syncs.is_empty() {
             let (id, _, track) = self.syncs.remove(0);
             self.handle(Event::Sync { id, result: Ok(Some(SyncMap { video_id: track.raw_title, ..SyncMap::default() })) });
         }
     }
-    fn wait(&mut self, ms: f64) {
+    pub fn wait(&mut self, ms: f64) {
         let end = self.now + ms;
         let mut poll_at = self.now + self.poll_every;
         loop {
@@ -137,7 +161,7 @@ impl Bench {
         }
         self.now = end;
     }
-    fn synced_to(&self) -> Option<&str> {
+    pub fn synced_to(&self) -> Option<&str> {
         self.app.sync_map().map(|map| map.video_id.as_str())
     }
 }
@@ -147,7 +171,7 @@ fn turn(b: &mut Bench, change: impl FnOnce(&Settings) -> Change) {
     b.act(Action::Set(change));
 }
 
-const EVENTS: [(&str, fn(&mut Bench)); 29] = [
+const EVENTS: [(&str, fn(&mut Bench)); 31] = [
     ("the player is looked at again", |b| b.poll()),
     ("A", |b| b.play(Some(mv()))),
     ("A without length", |b| b.play(Some(without_length(mv())))),
@@ -156,8 +180,10 @@ const EVENTS: [(&str, fn(&mut Bench)); 29] = [
     ("nothing playing", |b| b.play(None)),
     ("pause / go on", |b| b.play(b.playing.clone().map(|t| Track { is_playing: !t.is_playing, ..t }))),
     ("hide / show", |b| b.act(Action::ToggleVisible)),
-    ("manual search", |b| { assert!(b.app.search_by_hand("M", "歌手", b.now)); b.collect() }),
-    ("cancel manual search", |b| b.act(Action::ClearManual)),
+    ("choose a version", |b| b.choose()),
+    ("back to automatic", |b| b.act(Action::ClearManual)),
+    ("automatic in the list", |b| { b.app.use_version(0, b.now); b.collect() }),
+    ("close the search window", |b| b.app.close_picking()),
     ("look up again", |b| b.act(Action::Refetch)),
     ("other script", |b| turn(b, |s| Change::Traditional(!s.convert_traditional))),
     ("ignore / allow the player", |b| b.act(Action::ToggleSource("Chrome".into()))),
@@ -200,12 +226,20 @@ fn check_always(b: &Bench) -> Result<(), String> {
     ensure((app.sync_status == SyncStatus::Active) == app.sync_map.is_some(), "synced without a map, or the other way round")?;
     ensure(app.sync_status == SyncStatus::None || (app.manual.is_none() && app.lyrics.is_some() && app.settings.auto_mv_sync), "synced without a reason")?;
     ensure(words.len() == app.words.is_some() as usize && (words.is_empty() || app.lyrics.is_some()), "looking for words without a reason")?;
-    // A manual search may leave them running for the song that is playing
     let raw_title = app.current.as_ref().map(|t| t.raw_title.as_str());
     ensure(b.synced_to().is_none_or(|video| Some(video) == raw_title), "synced to another video")?;
     ensure(syncs.iter().all(|t| Some(t.raw_title.as_str()) == raw_title), "analysing another video")?;
     let captions = app.lyrics.as_ref().filter(|l| l.from_youtube_cc && app.manual.is_none());
     ensure(captions.is_none_or(|l| Some(l.artist_name.as_str()) == raw_title), "captions of another video")?;
+    if let (None, Some(lyrics), Some(track)) = (&app.manual, &app.lyrics, app.current.as_ref()) {
+        ensure(lyrics.is_picked == app.picked_key.is_some(), "it is not known whether the user chose these")?;
+        if track.duration.is_some() {
+            ensure(lyrics.is_picked == picks::find(&app.picks, track).is_some(), "not what the user chose for this recording")?;
+            // Chosen before the length was known: then only the video can be compared
+            let mark = &lyrics.artist_name;
+            ensure(!lyrics.is_picked || *mark == mark_of(track) || *mark == mark_of(&without_length(track.clone())), "chosen for another recording")?;
+        }
+    }
     ensure(app.lyrics.is_none() || b.is_traditional == app.settings.convert_traditional || !lookups.is_empty(), "lyrics in the other script")?;
     ensure(app.settings.is_visible || !app.shown, "bar shown although hidden by the user")?;
     ensure(app.retry_at.is_none() || app.status == LyricsStatus::NotFound, "asks again without a reason")?;
@@ -285,7 +319,7 @@ fn explore(depth: u32, beginnings: &[&[&str]]) {
 
 #[test]
 fn whatever_happens_in_whatever_order_the_song_that_is_playing_gets_its_lyrics() {
-    explore(3, &[&[], &["A", "lyrics found"], &["A", "no source answers"], &["A", "plain lyrics found"], &["A", "lyrics found", "words found", "video analysed"]]);
+    explore(3, &[&[], &["A", "lyrics found"], &["A", "no source answers"], &["A", "plain lyrics found"], &["A", "lyrics found", "words found", "video analysed"], &["choose a version"], &["A", "choose a version", "lyrics found"]]);
 }
 
 /// Some minutes: `cargo test --release --lib orders_of_four -- --ignored`
@@ -367,9 +401,8 @@ fn another_script_does_not_look_up_what_was_skipped() {
     b.wait(2000.0);
     assert_eq!((b.app.skipped, b.lookups.len(), b.app.shown), (Some(Skipped::NonMusic), 0, false));
 
-    // What was searched for by hand meanwhile is made again
-    assert!(b.app.search_by_hand("M", "歌手", b.now));
-    b.collect();
+    // What was chosen for it meanwhile is made again
+    b.choose();
     b.found();
     b.act(Action::Set(Change::Traditional(true)));
     assert_eq!(b.lookups.len(), 1);
@@ -461,6 +494,36 @@ fn a_song_that_was_skipped_to_is_looked_up_once() {
     (0..3).for_each(|_| b.skip(Button::Next));
     assert_eq!(b.lookups.iter().filter(|l| !l.1.is_cancelled()).map(|l| l.2.title.as_str()).collect::<Vec<_>>(), ["A"]);
     assert_eq!((b.lookups.len(), b.notices), (3, 0));
+}
+
+#[test]
+fn what_was_chosen_is_there_again_when_the_user_skips_back() {
+    let mut b = Bench::new();
+    let shown = |b: &Bench| b.app.lyrics().map(|l| (l.track_name.clone(), l.is_picked));
+    let (chosen, found) = (Some(("A".to_string(), true)), Some(("B".to_string(), false)));
+    b.play(Some(mv()));
+    b.found();
+    b.choose(); // the search window stays open
+    b.found();
+    for _ in 0..2 {
+        b.skip(Button::Next);
+        assert!(b.app.picking_song().contains('B') && b.app.picking_rows()[0].is_used, "the window goes on with the next song");
+        b.found();
+        assert_eq!(shown(&b), found);
+        b.skip(Button::Previous);
+        b.found();
+        assert_eq!(shown(&b), chosen);
+        assert!(b.app.picking_song().contains('A') && !b.app.picking_rows()[0].is_used);
+    }
+    // Most players begin the song again when it has played for a while
+    b.wait(30_000.0);
+    b.act(Action::Press(Button::Previous));
+    b.handle(Event::Pressed(Button::Previous, true));
+    b.play(Some(Track { elapsed_time: Some(0.0), captured_at: b.now, ..mv() }));
+    assert_eq!((shown(&b), b.lookups.len()), (chosen.clone(), 0));
+    // There is no such button
+    b.handle(Event::Pressed(Button::Previous, false));
+    assert_eq!((shown(&b), b.notices), (chosen, 1));
 }
 
 #[test]

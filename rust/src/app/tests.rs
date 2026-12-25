@@ -41,7 +41,11 @@ impl Bench {
         Self { app: App::new(storage, "zh-TW", 0.0), now: 0.0, lookups: vec![], words: vec![], syncs: vec![], seen: vec![] }
     }
     fn collect(&mut self) {
-        for effect in self.app.take_effects() {
+        let effects = self.app.take_effects();
+        self.take(effects);
+    }
+    fn take(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
             match effect {
                 Effect::Start(Job::Lyrics { id, cancel, track, .. }) => self.lookups.push((id, cancel, track)),
                 Effect::Start(Job::Words { id, cancel, base, .. }) => self.words.push((id, cancel, base)),
@@ -61,8 +65,9 @@ impl Bench {
     fn play(&mut self, track: Option<Track>) {
         self.handle(Event::Track(track));
     }
-    fn search(&mut self, title: &str) {
-        assert!(self.app.search_by_hand(title, "歌手", self.now));
+    fn choose(&mut self) {
+        let effects = super::picking_tests::choose(&mut self.app, self.now);
+        self.take(effects);
         self.collect();
     }
     /// The oldest lookup gets its answer.
@@ -100,8 +105,8 @@ const EVENTS: [(&str, fn(&mut Bench)); 9] = [
     ("song B", |b| b.play(song("B"))),
     ("nothing playing", |b| b.play(None)),
     ("hide / show", |b| b.act(Action::ToggleVisible)),
-    ("manual search", |b| b.search("M")),
-    ("cancel manual search", |b| b.act(Action::ClearManual)),
+    ("choose a version", |b| b.choose()),
+    ("back to automatic", |b| b.act(Action::ClearManual)),
     ("oldest lookup answers", |b| b.found()),
     ("oldest lookup fails", |b| b.answer(|_| Err(Error::Failed("HTTP 500".into())))),
 ];
@@ -972,19 +977,4 @@ fn only_a_dragged_bar_remembers_its_place() {
     assert_eq!((b.app.settings.custom_width, b.app.settings.custom_bounds), (None, Some((1.0, 6.0))), "the automatic width keeps the place");
     b.act(Action::Set(Change::Style(VisualStyle::FullWidthBar)));
     assert!(!b.app.can_resize());
-}
-
-#[test]
-fn lyrics_searched_by_hand_stay_until_the_next_song() {
-    let mut b = Bench::new();
-    playing(&mut b, "A");
-    let syncs = b.syncs.len();
-    b.search("M");
-    b.found();
-    b.play(song("A"));
-    assert_eq!((b.lines()[0].text.as_str(), b.running()), ("M", 0), "the next poll of the same video changes nothing");
-    assert_eq!(b.syncs.len(), syncs, "chosen by the user, so not matched to the video");
-    b.play(song("B"));
-    b.found();
-    assert_eq!(b.lines()[0].text, "B");
 }

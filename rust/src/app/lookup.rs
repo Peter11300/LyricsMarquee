@@ -69,6 +69,10 @@ impl Sources {
         )
     }
 
+    pub fn find_versions(&self, track: &Track, cancel: &Cancel) -> Result<Vec<serde_json::Value>, Error> {
+        self.lyrics.versions(track, cancel)
+    }
+
     fn ask_video(&self, singer: &RefCell<Track>, convert: bool, bypass_cache: bool, cancel: &Cancel) -> Result<Option<Lyrics>, Error> {
         let track = singer.borrow().clone();
         if !MvSync::is_without_singer(&track) {
@@ -174,7 +178,7 @@ mod tests {
         let sources = Arc::new(Sources { lyrics: LyricsService::new(shared.clone(), None), words: WordLyricsService::new(http.clone(), shared, None), mv: MvSync::with_programs(http, None, None, Arc::new(Refused)) });
         let track = Track { title: "果实".into(), artist: "陳粒".into(), raw_title: "果实".into(), duration: Some(262.0), source: "Chrome".into(), ..Track::default() };
         for n in 1..=3 {
-            let job = Job::Lyrics { id: n, cancel: Cancel::new(), track: track.clone(), convert: true, bypass_cache: true, captions: true };
+            let job = Job::Lyrics { id: n, cancel: Cancel::new(), track: track.clone(), convert: true, bypass_cache: true, captions: true, picked: None };
             jobs::start(job, sources.clone(), |event| if let Event::EngineTrouble(reason) = event { HEARD.lock().unwrap().push(reason) });
             let started = std::time::Instant::now();
             while HEARD.lock().unwrap().len() < n as usize {

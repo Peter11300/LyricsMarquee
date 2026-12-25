@@ -5,34 +5,43 @@ mod engine;
 pub mod jobs;
 pub mod lookup;
 pub mod menu;
+mod picking;
 mod updates;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]
+mod picking_tests;
+#[cfg(test)]
 mod tests;
 
 pub use engine::Engine;
+pub use picking::{Fields, Row};
 pub use updates::{CheckFeedback, UpdateProgress};
 
 use crate::appearance::Appearance;
 use crate::i18n;
+use crate::lrc_file;
 use crate::mv_sync::{EngineError, MvSync};
 use crate::offsets::{get_offset, with_offset};
+use crate::picks;
 use crate::play_pause::Button;
 use crate::settings::{DisplayMode, Lines, Position, Settings, Speed, VisualStyle};
 use crate::shortcuts::{Command, Keys};
-use crate::storage::{Storage, SETTINGS, TRACK_OFFSETS};
+use crate::storage::{Storage, PICKED_LYRICS, SETTINGS, TRACK_OFFSETS};
+use crate::timeline::player_position;
 use crate::title_cleaner::strip_platform_suffix;
-use crate::track_parser::{is_likely_non_music, manual_lock_released, parse_track_metadata};
+use crate::track_parser::{is_likely_non_music, manual_lock_released};
 use crate::types::{Cancel, Error, Lyrics, SyncMap, Track};
 use crate::update::{Installer, UpdateInfo};
 use crate::user_file::Object;
-use crate::word_lyrics::WordLyrics;
+use crate::word_lyrics::{fit::with_words, WordLyrics};
+use serde_json::Value;
 use std::path::PathBuf;
 
 const LOOKUP_RETRY_MS: [f64; 3] = [20_000.0, 60_000.0, 180_000.0]; // a lyrics source was down: ask again after this long
 const MAX_LENGTH_CORRECTIONS: u32 = 2; // per song: the "length" of a live stream never stops growing
 const SAME_LENGTH_SEC: f64 = 12.0; // lyrics found without knowing the length are kept when they differ by no more
+const RESTARTED_SEC: f64 = 2.0; // further back than what players tell is wrong by
 const NOT_FOUND_NOTICE_MS: f64 = 4000.0; // how long "lyrics not found" stays up before the bar hides itself
 const PAUSE_HIDE_MS: f64 = 1200.0; // avoids a flicker between two songs
 const COPIED_MS: f64 = 3000.0; // how long the button says so
@@ -69,7 +78,10 @@ pub enum Skipped {
 /// Work for a background thread; the answer comes back as the [`Event`] of the same name with the same `id`.
 #[derive(Clone, Debug)]
 pub enum Job {
-    Lyrics { id: u64, cancel: Cancel, track: Track, convert: bool, bypass_cache: bool, captions: bool },
+    /// `picked`: chosen by the user, so nobody is asked.
+    Lyrics { id: u64, cancel: Cancel, track: Track, convert: bool, bypass_cache: bool, captions: bool, picked: Option<Value> },
+    Versions { id: u64, cancel: Cancel, track: Track },
+    Import { id: u64, file: PathBuf },
     Words { id: u64, cancel: Cancel, track: Track, base: Option<Lyrics>, convert: bool, bypass_cache: bool },
     Sync { id: u64, cancel: Cancel, track: Track, lyrics: Lyrics, bypass_cache: bool },
     UpdateCheck { by: AskedBy },
@@ -93,6 +105,8 @@ pub enum Event {
     Track(Option<Track>),
     Fullscreen(bool),
     Lyrics { id: u64, result: Result<Option<Lyrics>, Error> },
+    Versions { id: u64, result: Result<Vec<Value>, Error> },
+    Imported { id: u64, result: Result<Value, lrc_file::Problem> },
     Words { id: u64, result: Result<Option<WordLyrics>, Error> },
     Sync { id: u64, result: Result<Option<SyncMap>, Error> },
     UpdateCheck { by: AskedBy, result: Result<UpdateInfo, Error> },
@@ -198,14 +212,18 @@ pub struct App {
     pub settings: Settings,
     storage: Storage,
     offsets: Object,
+    /// The lyrics the user chose for single recordings.
+    picks: Object,
     system_locale: String,
     now: f64,
     effects: Vec<Effect>,
     last_id: u64,
 
     current: Option<Track>,
+    /// Lyrics the user looks at while nothing is playing, with what they are made of.
     manual: Option<Track>,
-    /// Identity of the song that was playing when the user searched by hand.
+    preview: Option<Value>,
+    /// Identity of the song that was playing at that time: its player is one to be ignored.
     manual_locked_key: String,
     current_key: String,
     /// The video `current_key` was looked up for. The next one can be the same song, with another intro and length.
@@ -213,6 +231,15 @@ pub struct App {
     skipped: Option<Skipped>,
     /// Video the user looked up by hand although it was skipped as not being music.
     forced_key: Option<String>,
+    /// The one of `picks` that is shown.
+    picked_key: Option<String>,
+    /// Another number whenever something begins to play, also the same song or another version of it.
+    play: u64,
+    /// The `play` in which it was decided what `picked_key` is, also when that is `None`: it stays when the player leaves
+    /// out the length for a moment.
+    decided_in: Option<u64>,
+    /// The `play` in which the user chose it. A length that changes after that is a corrected one, not another version.
+    chosen_in: Option<u64>,
 
     status: LyricsStatus,
     lyrics: Option<Lyrics>,
@@ -251,6 +278,14 @@ pub struct App {
 
     pub engine: Engine,
     updates: updates::Updates,
+    /// `None` when the search window is closed.
+    picking: Option<picking::Picking>,
+    /// Another number for every song it is about.
+    picking_serial: u64,
+    picking_revision: u64,
+    picking_message: (u64, String, bool),
+    /// `picks` is on the disk as it is.
+    are_picks_saved: bool,
 }
 
 impl App {
@@ -261,17 +296,23 @@ impl App {
         };
         let offsets = storage.read(TRACK_OFFSETS).unwrap_or_default();
         Self {
+            picks: storage.read(PICKED_LYRICS).unwrap_or_default(),
             settings, storage, offsets, now,
             system_locale: system_locale.into(),
             effects: Vec::new(),
             last_id: 0,
             current: None,
             manual: None,
+            preview: None,
             manual_locked_key: String::new(),
             current_key: String::new(),
             current_video: Default::default(),
             skipped: None,
             forced_key: None,
+            picked_key: None,
+            play: 0,
+            decided_in: None,
+            chosen_in: None,
             status: LyricsStatus::Idle,
             lyrics: None,
             lyrics_revision: 0,
@@ -298,6 +339,11 @@ impl App {
             media_control: None,
             engine: Engine::default(),
             updates: updates::Updates::default(),
+            picking: None,
+            picking_serial: 0,
+            picking_revision: 0,
+            picking_message: Default::default(),
+            are_picks_saved: true,
         }
     }
 
@@ -433,6 +479,8 @@ impl App {
                 self.update_visibility();
             }
             Event::Lyrics { id, result } => self.on_lyrics(id, result),
+            Event::Versions { id, result } => self.on_versions(id, result),
+            Event::Imported { id, result } => self.on_imported(id, result),
             Event::Words { id, result } => self.on_words(id, result),
             Event::Sync { id, result } => self.on_sync(id, result),
             // Another song is noticed like one the player goes on to by itself
@@ -455,7 +503,7 @@ impl App {
         match action {
             Action::Press(button) => self.begin(Job::Press(button)),
             Action::OpenSettings => self.effects.push(Effect::OpenSettings { first_run: false }),
-            Action::OpenSearch => self.effects.push(Effect::OpenSearch),
+            Action::OpenSearch => self.open_search(),
             Action::ToggleVisible => self.toggle_visible(),
             Action::ToggleDrag => self.toggle_drag(),
             Action::ClearManual => self.clear_manual(),
@@ -729,13 +777,18 @@ impl App {
         self.stop_lookup();
         self.cancel_sync();
         self.current_key = key;
+        self.picked_key = None;
+        self.decided_in = None;
         self.skipped = Some(why);
         self.show_lyrics(LyricsStatus::Idle, None);
         self.update_visibility();
     }
 
     fn on_track(&mut self, track: Option<Track>) {
-        self.current = track.clone();
+        let before = std::mem::replace(&mut self.current, track.clone());
+        if !before.zip(track.clone()).is_some_and(|(before, now)| goes_on(&before, &now, self.now)) {
+            self.play += 1;
+        }
         let key = identity(track.as_ref());
         if self.manual.is_some() {
             // Manual lyrics stay for the song they were searched for; the next song is detected automatically again
@@ -743,12 +796,14 @@ impl App {
                 return;
             }
             self.manual = None;
+            self.preview = None;
             self.current_key.clear();
         }
         let Some(track) = track else {
             self.stop_lookup();
             self.cancel_sync();
             self.current_key.clear();
+            self.picked_key = None;
             self.skipped = None;
             self.show_lyrics(LyricsStatus::Idle, None);
             return self.update_visibility();
@@ -761,7 +816,12 @@ impl App {
         if self.forced_key.as_ref() != Some(&key) {
             self.forced_key = None;
         }
-        if self.settings.filter_non_music && self.forced_key.is_none() {
+        let is_new = key != self.current_key || self.skipped.is_some();
+        if is_new {
+            self.decided_in = None;
+        }
+        let pick = self.pick_of(&track);
+        if self.settings.filter_non_music && self.forced_key.is_none() && pick.is_none() {
             let or = |raw: &str, clean: &str| if raw.is_empty() { clean.to_string() } else { raw.to_string() };
             if is_likely_non_music(&or(&track.raw_title, &track.title), &or(&track.raw_artist, &track.artist), track.duration, &track.source) {
                 return self.skip(Skipped::NonMusic, key);
@@ -775,11 +835,19 @@ impl App {
             return;
         }
 
-        let is_new = key != self.current_key || self.skipped.is_some();
         let is_other_video = self.current_video != video_of(&track);
         self.skipped = None;
         let length = track.duration.filter(|d| *d > 0.0);
         let is_same_length = |other: Option<f64>| matches!((other, length), (Some(a), Some(b)) if (a - b).abs() <= SAME_LENGTH_SEC);
+        // Chosen while the length was missing or wrong
+        let is_corrected = pick.is_some() && length.is_some() && picks::find(&self.picks, &track).is_none();
+        let pick = if is_corrected { self.move_pick(&track) } else { pick };
+        let is_other_pick = pick != self.picked_key;
+        let is_picked = pick.is_some() || self.picked_key.is_some();
+        if (is_new || is_other_pick) && pick.as_ref().is_some_and(|key| picks::is_without_length(key)) {
+            self.chosen_in = Some(self.play); // and goes with the length when that comes
+        }
+        (self.picked_key, self.decided_in) = (pick, Some(self.play));
         if is_new || is_other_video {
             self.current_key = key;
             self.current_video = video_of(&track);
@@ -788,14 +856,17 @@ impl App {
             // The lyrics stay when they fit the next video as well. Its intro is another one in any case, and captions are
             // timed by their own video alone.
             let fits = self.lyrics.as_ref().is_some_and(|l| !l.from_youtube_cc && (length.is_none() || is_same_length(l.duration)));
-            if !is_new && self.status == LyricsStatus::Synced && fits {
+            if !is_new && !is_picked && self.status == LyricsStatus::Synced && fits {
                 self.lookup_length = length.or(self.lookup_length);
                 self.resolve_sync(&track, false);
                 self.update_visibility();
             } else {
                 self.load_lyrics(&track, false);
             }
-        } else if length.is_some() && self.length_corrections < MAX_LENGTH_CORRECTIONS && !is_same_length(self.lookup_length) {
+        } else if is_other_pick || (is_picked && length.is_some() && self.lookup.is_some() && self.lookup_length.is_none()) {
+            // What the user chose is for one recording. This is another one with the same name, or its length comes now
+            self.load_lyrics(&track, false);
+        } else if !is_picked && length.is_some() && self.length_corrections < MAX_LENGTH_CORRECTIONS && !is_same_length(self.lookup_length) {
             // Browsers may report the length a moment after the title, or that of the previous video first. It decides
             // which recording fits and whether the video needs MV sync, so what was found without it is checked now.
             self.length_corrections += 1;
@@ -818,43 +889,6 @@ impl App {
         }
     }
 
-    /// False when no title was given.
-    pub fn search_by_hand(&mut self, title: &str, artist: &str, now: f64) -> bool {
-        self.now = now;
-        let parsed = parse_track_metadata(title, artist, true);
-        if parsed.title.is_empty() {
-            return false;
-        }
-        let manual = Track {
-            is_manual: true,
-            raw_title: title.into(),
-            raw_artist: artist.into(),
-            title: parsed.title,
-            artist: parsed.artist,
-            alternates: parsed.alternates,
-            elapsed_time: Some(0.0),
-            is_playing: true,
-            playback_rate: 1.0,
-            source: self.t("manualSource"),
-            captured_at: now,
-            ..Track::default()
-        };
-        self.lookup_retries = 0;
-        self.manual_locked_key = identity(self.current.as_ref());
-        self.current_key = format!("manual::{}::{}", manual.artist, manual.title);
-        self.manual = Some(manual.clone());
-        self.settings.is_visible = true;
-        self.save_settings();
-        self.load_lyrics(&manual, true);
-        true
-    }
-
-    fn clear_manual(&mut self) {
-        self.manual = None;
-        self.current_key.clear();
-        self.on_track(self.current.clone());
-    }
-
     /// Also works for a song that was skipped as not being music.
     fn refetch(&mut self) {
         let Some(track) = self.track().cloned() else { return };
@@ -864,8 +898,12 @@ impl App {
         self.current_video = video_of(&track);
         if self.manual.is_none() {
             self.forced_key = Some(self.current_key.clone());
+            self.picked_key = self.pick_of(&track);
         }
         self.load_lyrics(&track, true);
+        if self.picked_key.is_some() {
+            self.notice(self.t("pickStays")); // the button would seem to do nothing
+        }
     }
 
     // ---- Lyrics ----
@@ -894,11 +932,12 @@ impl App {
         self.lookup_length = track.duration.filter(|d| *d > 0.0);
         self.show_lyrics(LyricsStatus::Searching, None);
         self.update_visibility();
+        let picked = self.shown_pick().cloned();
         let run = self.new_run(bypass_cache);
         let (id, cancel) = (run.id, run.cancel.clone());
         self.lookup = Some((run, track.clone()));
         let captions = self.settings.auto_mv_sync && self.manual.is_none();
-        self.begin(Job::Lyrics { id, cancel, track: track.clone(), convert: self.settings.convert_traditional, bypass_cache, captions });
+        self.begin(Job::Lyrics { id, cancel, track: track.clone(), convert: self.settings.convert_traditional, bypass_cache, captions, picked });
     }
 
     fn on_lyrics(&mut self, id: u64, result: Result<Option<Lyrics>, Error>) {
@@ -942,8 +981,9 @@ impl App {
             return;
         }
         let Some(base) = self.lyrics.clone() else { return };
-        // The captions of a video are timed by the video itself, words of the song would not fit
-        if base.has_word_timing || base.from_youtube_cc {
+        // The captions of a video are timed by the video itself, words of the song would not fit. And to a text without
+        // times that the user chose nothing shows which words would.
+        if base.has_word_timing || base.from_youtube_cc || (base.is_picked && is_plain) {
             return;
         }
         if !track.has_accurate_timestamp {
@@ -976,7 +1016,16 @@ impl App {
         };
         let was_plain = self.status == LyricsStatus::Plain;
         let Some(base) = self.lyrics.clone() else { return };
-        self.show_lyrics(LyricsStatus::Synced, Some(Lyrics { synced_lines: words.lines, word_credit: words.credit, has_word_timing: true, ..base }));
+        let mut synced_lines = words.lines;
+        if base.is_picked {
+            let credit = synced_lines.pop_if(|last| words.credit.as_ref().is_some_and(|credit| credit.text == last.text));
+            synced_lines = with_words(&base.synced_lines, &synced_lines);
+            if synced_lines == base.synced_lines {
+                return; // they are for other lines than those the user chose
+            }
+            synced_lines.extend(credit);
+        }
+        self.show_lyrics(LyricsStatus::Synced, Some(Lyrics { synced_lines, word_credit: words.credit, has_word_timing: true, ..base }));
         if was_plain {
             self.resolve_sync(&track, bypass_cache);
         }
@@ -1065,6 +1114,12 @@ fn source_name(source: &str) -> &str {
 /// Title and channel as the player tells them, without what a browser adds and changes.
 fn video_of(track: &Track) -> (String, String) {
     (strip_platform_suffix(&track.raw_title), track.raw_artist.clone())
+}
+
+/// The same recording plays on. Versions of a song may have the same names, but the next one starts at the beginning.
+fn goes_on(before: &Track, now: &Track, at: f64) -> bool {
+    let is_restarted = player_position(before, at).zip(player_position(now, at)).map(|(before, now)| now + RESTARTED_SEC < before);
+    picks::is_same_song(before, now) && !is_restarted.unwrap_or(!picks::is_same_recording(before, now))
 }
 
 fn has_length(track: &Track) -> bool {

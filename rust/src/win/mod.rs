@@ -2,6 +2,7 @@
 //! others, which send an [`Event`] when they are done.
 
 mod bar;
+pub mod charset;
 mod hotkeys;
 pub mod letters;
 mod media;
@@ -183,6 +184,7 @@ impl Program {
             settings.update(&self.app, &mut self.letters);
         }
         if let Some(search) = &mut self.search {
+            self.app.follow_song(search.is_untouched());
             search.update(&self.app, &mut self.letters);
         }
         self.tray.set_tip(self.app.tooltip());
@@ -406,7 +408,7 @@ fn try_run(dir: PathBuf) -> Result<()> {
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             // Tab, Enter and Esc between the fields of the search window
             let search = read(|p| p.search.as_ref().map(|s| s.window)).flatten();
-            if search.is_some_and(|search| IsDialogMessageW(search, &message).as_bool()) {
+            if search.is_some_and(|search| search_window::take(search, &message)) {
                 continue;
             }
             let _ = TranslateMessage(&message);

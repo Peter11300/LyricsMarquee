@@ -101,7 +101,8 @@ impl App {
             },
             _ => String::new(),
         };
-        format!("{source} ｜ {}{}", self.t(key), if key == "statusSynced" { sync } else { String::new() })
+        let picked = if self.picked_key.is_some() && key != "statusSearching" { self.t("statusPicked") } else { String::new() };
+        format!("{source} ｜ {}{picked}{}", self.t(key), if key == "statusSynced" { sync } else { String::new() })
     }
 
     fn command_key(command: Command) -> &'static str {
@@ -161,7 +162,7 @@ impl App {
             Item::Separator,
             entry(self.t("trayManualSearch"), Action::OpenSearch),
         ]);
-        if self.manual.is_some() {
+        if self.manual.is_some() || self.picked_key.is_some() {
             menu.push(entry(self.t("trayClearManual"), Action::ClearManual));
         }
         let offset = self.manual_offset();

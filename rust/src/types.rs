@@ -72,6 +72,8 @@ pub struct Lyrics {
     pub from_description: bool,
     /// Replaced by word-by-word lyrics (which may still have single lines without words).
     pub has_word_timing: bool,
+    /// The user chose them, so nothing else may take their place.
+    pub is_picked: bool,
     pub word_credit: Option<Credit>,
 }
 

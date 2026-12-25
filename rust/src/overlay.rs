@@ -6,7 +6,7 @@ use crate::geometry::Rect;
 use crate::paint::{mix_colors, paint, scaled_area, Area, Canvas, Mask, Paint, Stage};
 use crate::settings::{DisplayMode, Lines, Settings, Speed, VisualStyle};
 use crate::text::{Fit, Font, Shaped, Shaper};
-use crate::timeline::{find_active_line, map_mv_to_song, sung_position};
+use crate::timeline::{find_active_line, map_mv_to_song, player_position, sung_position};
 use crate::types::{Line, Lyrics, SyncMap, Track, Word};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -37,17 +37,6 @@ fn ease(t: f64) -> f64 {
 /// 0..=1. When the clock was set back in between, the movement is over.
 fn progress(since: f64, now: f64, duration: f64) -> f64 {
     if now < since { 1.0 } else { ((now - since) / duration).min(1.0) }
-}
-
-/// Where the player is now, in seconds; it only reports now and then.
-fn player_position(track: &Track, now: f64) -> Option<f64> {
-    let reported = track.elapsed_time?;
-    if !track.is_playing || track.playback_rate == 0.0 {
-        return Some(reported.max(0.0));
-    }
-    let position = reported + ((now - track.captured_at) / 1000.0).max(0.0) * track.playback_rate;
-    let end = track.duration.filter(|d| *d > 0.0).unwrap_or(f64::INFINITY);
-    Some(position.min(end).max(0.0))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
