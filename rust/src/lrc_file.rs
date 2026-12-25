@@ -10,6 +10,8 @@ use std::path::Path;
 /// Word-by-word files of long songs have about a tenth of it.
 const MAX_BYTES: usize = 512 * 1024;
 const MAX_NAME: usize = 120;
+const SAME_TIME_SEC: f64 = 0.05;
+const MAX_JOINED: usize = 3; // a line, how it is pronounced and what it means
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -44,37 +46,45 @@ fn parse(bytes: &[u8], name: &str) -> Result<Value, Problem> {
     // In milliseconds; above zero the lyrics come sooner
     let sooner = tag("offset").and_then(|value| value.parse::<i32>().ok()).filter(|ms| ms.abs() < 600_000).unwrap_or(0) as f64 / 1000.0;
 
-    let sung: Vec<&Row> = rows.iter().filter(|row| !is_note(row)).collect();
+    let mut sung: Vec<Row> = rows.iter().filter(|row| !is_note(row)).cloned().collect();
+    let untimed = sung.iter().filter(|row| row.times.is_empty()).count();
+    let follow_every_line = have_translations(&sung);
+    if follow_every_line {
+        // They get the time of their line
+        for i in 1..sung.len() {
+            if sung[i].times.is_empty() {
+                sung[i].times = sung[i - 1].times.clone();
+            }
+        }
+    }
     let timed = parse_lrc(&sung.iter().filter(|row| !row.times.is_empty()).map(|row| format!("{}{}\n", row.times, row.text)).collect::<String>());
     if rows.len() > MAX_LINES || timed.len() >= MAX_LINES {
         return Err(Problem::TooLarge);
     }
-    // Some programs write [00:00.00] in front of every line, others only in front of the names of the makers. A
-    // translation without a time below every line is common, and left out.
-    let after_the_last = sung.iter().rev().take_while(|row| row.times.is_empty()).count();
+    // Some programs write [00:00.00] in front of every line, others only in front of the names of the makers or of the
+    // first line of a verse: better all of the text than a part of it with times
     let is_spread = timed.last().zip(timed.first()).is_some_and(|(last, first)| last.time - first.time > 1.0);
-    let has_times = is_spread && after_the_last * 2 < sung.len() && timed.iter().any(|line| !line.text.is_empty());
+    let has_times = is_spread && (follow_every_line || timed.iter().filter(|line| !line.text.is_empty()).count() > untimed);
     let (kind, lyrics, is_japanese): (&str, Vec<String>, bool) = if has_times {
         // A translation with the same time as the line would hide it: they become one line
-        let (mut lines, mut originals): (Vec<(f64, String)>, Vec<String>) = Default::default();
-        for line in timed {
-            match lines.last_mut() {
-                Some((time, text)) if line.time - *time < 0.01 && !text.is_empty() => {
-                    if !line.text.is_empty() && *text != line.text {
-                        *text += &format!(" / {}", line.text);
-                    }
-                }
-                _ => {
-                    originals.push(line.text.clone());
-                    lines.push((line.time, line.text));
-                }
+        let (mut lines, mut firsts, mut others): (Vec<(f64, String)>, Vec<String>, Vec<String>) = Default::default();
+        for same_time in timed.chunk_by(|a, b| b.time - a.time < SAME_TIME_SEC) {
+            // The names of all makers are often at 0:00
+            if same_time.len() > MAX_JOINED {
+                lines.extend(same_time.iter().map(|line| (line.time, line.text.clone())));
+                continue;
             }
+            let mut texts: Vec<&str> = same_time.iter().map(|line| line.text.as_str()).filter(|text| !text.is_empty()).collect();
+            texts.dedup();
+            lines.push((same_time[0].time, texts.join(" / ")));
+            firsts.extend(texts.first().map(|text| text.to_string()));
+            others.extend(texts.iter().skip(1).map(|text| text.to_string()));
         }
         let write = |(time, text): (f64, String)| {
             let ms = ((time - sooner).max(0.0) * 1000.0).round() as u64;
             format!("[{:02}:{:02}.{:03}]{text}", ms / 60_000, ms / 1000 % 60, ms % 1000)
         };
-        ("syncedLyrics", lines.into_iter().map(write).collect(), is_japanese(&originals.join("\n")))
+        ("syncedLyrics", lines.into_iter().map(write).collect(), is_japanese(&firsts.join("\n")) || is_japanese(&others.join("\n")))
     } else {
         ("plainLyrics", sung.iter().map(|row| row.text.clone()).filter(|text| !text.is_empty()).collect(), false)
     };
@@ -85,6 +95,7 @@ fn parse(bytes: &[u8], name: &str) -> Result<Value, Problem> {
     Ok(json!({ "fileName": name, "trackName": name_in("ti"), "artistName": name_in("ar"), "duration": length, "isJapanese": is_japanese, kind: lyrics.join("\n") }))
 }
 
+#[derive(Clone)]
 struct Row {
     /// The tags in front, "" = none
     times: String,
@@ -94,10 +105,28 @@ struct Row {
 impl Row {
     /// Times further back belong to single words, or tell where the line ends.
     fn read(row: &str) -> Self {
-        let in_front = regex!(r"^(?:\[[0-9]{1,3}:[0-9]{2}(?:[.:][0-9]{1,3})?\]\s*)*").find(row).map_or(0, |m| m.end());
-        let text = regex!(r"\[[0-9]{1,3}:[0-9]{2}(?:[.:][0-9]{1,3})?\]").replace_all(&row[in_front..], "");
-        Self { times: row[..in_front].into(), text: js_trim(&text).into() }
+        let tag = regex!(r"\[[0-9]{1,3}:[0-9]{2}(?:[.:][0-9]{1,3})?\]");
+        let in_front = regex!(r"^(?:\[[0-9]{1,3}:[0-9]{2}(?:[.:][0-9]{1,3})?\]\s*)+").find(row).map_or("", |m| m.as_str());
+        let mut tags = tag.find_iter(row);
+        // A single one counts wherever it is: "男：[00:12.00]…"
+        let only = tags.next().filter(|_| in_front.is_empty() && tags.next().is_none()).map_or("", |m| m.as_str());
+        let text = tag.replace_all(&row[in_front.len()..], "");
+        Self { times: format!("{in_front}{only}"), text: js_trim(&text).into() }
     }
+}
+
+/// One or two rows without a time below every line that has one.
+fn have_translations(rows: &[Row]) -> bool {
+    let mut below: Vec<usize> = Vec::new();
+    for row in rows {
+        match below.last_mut() {
+            _ if !row.times.is_empty() && row.text.is_empty() => {}
+            _ if !row.times.is_empty() => below.push(0),
+            Some(count) => *count += 1,
+            None => {} // the name of the song above everything
+        }
+    }
+    [1, 2].iter().any(|usual| below.iter().filter(|count| *count == usual).count() * 10 >= below.len() * 8 && below.len() > 2)
 }
 
 // ---- What the bytes mean ----
@@ -166,12 +195,24 @@ use crate::win::charset::character;
 #[cfg(target_os = "macos")]
 use crate::mac::charset::character;
 
+/// "don’t", "é" and "…" stand alone between plain letters. Chinese and Japanese are two bytes for each letter, with others
+/// next to it or a sign in front.
+fn is_western(bytes: &[u8]) -> bool {
+    let is_usual = |b: &u8| matches!(b, 0x85 | 0x91..=0x94 | 0x96 | 0x97 | 0xa0 | 0xb4 | 0xbf..=0xff);
+    let is_letter = |at: Option<usize>| at.and_then(|at| bytes.get(at)).is_some_and(u8::is_ascii_alphabetic);
+    let mut at = 0;
+    bytes.split(u8::is_ascii).all(|run| {
+        let (start, end) = (at, at + run.len());
+        at = end + 1;
+        let stands_alone = matches!(run, [0x85 | 0x96 | 0x97 | 0xa0]);
+        run.is_empty() || (run.len() < 3 && run.iter().all(is_usual) && (stands_alone || is_letter(start.checked_sub(1)) || is_letter(Some(end))))
+    })
+}
+
 // ponytail: Korean (EUC-KR) cannot be told from GBK this way and comes out as Chinese; counting letters would tell
 fn from_old_encoding(bytes: &[u8]) -> Option<String> {
     let all = [OldEncoding::Big5, OldEncoding::Gbk, OldEncoding::ShiftJis];
-    // "don’t" and "é" stand alone between plain letters, Chinese words do not
-    let count = |is_it: fn(&u8) -> bool| bytes.iter().filter(|b| is_it(b)).count();
-    let is_western = bytes.split(u8::is_ascii).all(|run| run.len() < 3) && count(|b| !b.is_ascii()) * 4 <= count(u8::is_ascii_alphabetic);
+    let is_western = is_western(bytes);
     let (encoding, plausibility) = if is_western {
         (OldEncoding::Western, 1.0)
     } else {
@@ -203,7 +244,7 @@ fn decode(bytes: &[u8]) -> Option<String> {
     };
     let is_letter = |c: char| !c.is_control() || matches!(c, '\n' | '\r' | '\t');
     let odd = text.chars().filter(|c| !is_letter(*c) || *c == char::REPLACEMENT_CHARACTER).count();
-    (odd * 20 <= text.chars().count()).then(|| text.chars().filter(|c| is_letter(*c)).collect())
+    (odd * 20 <= text.chars().count()).then(|| text.chars().filter(|c| is_letter(*c) && !matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}' | '\u{feff}')).collect()) // may stand in front of the times
 }
 
 #[cfg(test)]
@@ -261,6 +302,12 @@ mod tests {
             (OldEncoding::ShiftJis, "[00:01.00]カタカナ ソ 表 です\n[00:05.00]Hello"),
         ];
         assert_eq!(decode(b"[00:01.00]I don\x92t know why I love you\n[00:05.00]d\xe9j\xe0 vu \x85").as_deref(), Some("[00:01.00]I don’t know why I love you\n[00:05.00]déjà vu …"));
+        // Mostly English, with a name or a word
+        let english = "\n[00:05.00]Hello from the other side\n[00:09.00]I must have called a thousand times";
+        for (encoding, text) in [(OldEncoding::Big5, "[ar:Eason 陳]"), (OldEncoding::Gbk, "[ar:陈奕迅]"), (OldEncoding::ShiftJis, "[ar:アイ]"), (OldEncoding::ShiftJis, "[ar:嵐]"), (OldEncoding::ShiftJis, "I love you ドア を baby")] {
+            assert_eq!(decode(&encoded(&(text.to_string() + english), encoding)), Some(text.to_string() + english));
+        }
+        assert_eq!(decode(b"[00:01.00]\x93Hello\x85\x94 she said, el ni\xf1o est\xe1 \x97 no").as_deref(), Some("[00:01.00]“Hello…” she said, el niño está — no"));
         for (encoding, text) in texts {
             assert_eq!(decode(&encoded(text, encoding)).as_deref(), Some(text), "{encoding:?}");
         }
@@ -301,13 +348,34 @@ mod tests {
     #[test]
     fn a_translation_does_not_hide_the_song() {
         let read = |text: &str| lines(text.as_bytes()).into_iter().map(|(_, text)| text).collect::<Vec<_>>();
-        assert_eq!(read("[00:01.00]a\n譯一\n[00:05.00]b\n譯二\n[00:09.00]c\n譯三"), ["a", "b", "c"], "without times: below every line");
+        assert_eq!(read("[00:01.00]a\n譯一\n[00:05.00]b\n譯二\n[00:09.00]c\n譯三"), ["a / 譯一", "b / 譯二", "c / 譯三"], "without times: below every line");
         assert_eq!(read("[00:01.00]a\n[00:05.00]b\n[00:01.00]譯一\n[00:05.00]譯二\n[00:09.00]b\n[00:09.00]b"), ["a / 譯一", "b / 譯二", "b"], "with the same times");
+        let late: String = (0..12).map(|i| format!("[00:{:02}.{:02}]l{i}\n[00:{:02}.{:02}]譯{i}\n", i * 4, i * 7, i * 4, i * 7 + 1)).collect();
+        assert_eq!(read(&late), (0..12).map(|i| format!("l{i} / 譯{i}")).collect::<Vec<_>>(), "a moment later");
+        assert_eq!(read("歌名\n[00:10.00]a\nra\n譯a\n[00:15.00]b\nrb\n譯b\n[00:20.00]c\nrc\n譯c\n[00:25.00]"), ["a / ra / 譯a", "b / rb / 譯b", "c / rc / 譯c", ""]);
+        let makers: String = (0..5).map(|i| format!("[00:00.00]製作人員{i}\n")).collect();
+        assert_eq!(read(&(makers + "[00:10.00]a\n[00:15.00]b")).len(), 7, "not one very long line");
         // Characters that both languages have are Japanese here
         let song = "[00:01.00]声が聞こえる\n[00:01.00]聽見聲音\n[00:05.00]国境 永遠\n[00:05.00]国境永远\n[00:09.00]会いたい\n[00:09.00]好想見你\n[00:12.00]声\n[00:12.00]聲音\n[00:15.00]君の名は\n[00:15.00]你的名字\n[00:18.00]さよなら\n[00:18.00]再見\n[00:21.00]ありがとう\n[00:21.00]謝謝";
         let shown = crate::lyrics_service::present_picked(&parse(song.as_bytes(), "a.lrc").unwrap(), &Default::default(), true);
         let shown: Vec<&str> = shown.synced_lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(shown[..5], ["声が聞こえる / 聽見聲音", "国境 永遠 / 國境永遠", "会いたい / 好想見你", "声 / 聲音", "君の名は / 你的名字"]);
+    }
+
+    #[test]
+    fn times_for_a_part_of_the_text_hide_none_of_it() {
+        let makers = "[00:00.00]作詞：x\n[00:01.00]作曲：y\n第一句\n第二句\n第三句\n第四句\n第五句\n[04:00.00]";
+        assert_eq!([makers.to_string(), makers.to_string() + "End"].map(|text| plain(&text).len()), [7, 8]);
+        assert_eq!(plain("[00:10.00]一1\n一2\n一3\n一4\n[00:40.00]二1\n二2\n二3\n二4\n[01:10.00]三1\n三2\n三3\n三4").len(), 12, "only the first line of a verse");
+        assert_eq!(plain("[00:10.00]a\n[00:15.00]b\nc\nd\ne\nf").len(), 6, "not finished");
+    }
+
+    #[test]
+    fn a_time_counts_wherever_it_stands() {
+        let read = |text: &str| lines(text.as_bytes()).into_iter().map(|(time, text)| format!("{time} {text}")).collect::<Vec<_>>();
+        assert_eq!(read("\u{200b}[00:01.00]a\n\u{200e}[00:05.00]b"), ["1 a", "5 b"]);
+        assert_eq!(read("男：[00:01.00]a\n女：[00:05.00]b"), ["1 男：a", "5 女：b"]);
+        assert_eq!(read("a[00:01.00]\nb [00:05.00]"), ["1 a", "5 b"]);
     }
 
     #[test]

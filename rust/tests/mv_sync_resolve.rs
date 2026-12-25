@@ -684,6 +684,9 @@ fn a_file_that_does_not_say_how_long_the_song_is_is_matched_to_videos_only() {
     let find = |lyrics: &Lyrics| working().service(&TempDir::new()).resolve(&audio("Chrome"), lyrics, &Cancel::new(), false).unwrap();
     assert_found_by_sound(find(&file));
     let sung_until = |time: f64| Lyrics { synced_lines: file.synced_lines.iter().cloned().chain([Line { time, text: "the last line of a longer version".into(), ..Line::default() }]).collect(), ..file.clone() };
-    assert_found_by_sound(find(&sung_until(239.0)));
-    assert_eq!(find(&sung_until(241.0)), None, "that record is another version");
+    assert_found_by_sound(find(&sung_until(241.0)));
+    assert_eq!(find(&sung_until(245.0)), None, "that record is another version");
+    let empty_end = Line { time: 300.0, ..Line::default() };
+    assert_found_by_sound(find(&Lyrics { synced_lines: file.synced_lines.iter().cloned().chain([empty_end]).collect(), ..file.clone() }));
+    assert!(!MvSync::should_analyze(&Track { album: "B".into(), ..audio("Chrome") }, &file), "a web page for music");
 }

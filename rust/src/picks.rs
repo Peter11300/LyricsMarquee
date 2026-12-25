@@ -20,7 +20,7 @@ fn name_of(track: &Track) -> String {
     format!("{}::{}::", strip_platform_suffix(&or(&track.raw_title, &track.title)), or(&track.raw_artist, &track.artist)).to_lowercase()
 }
 
-fn length_of(track: &Track) -> Option<f64> {
+pub fn length_of(track: &Track) -> Option<f64> {
     track.duration.filter(|d| *d > 0.0)
 }
 
@@ -65,11 +65,16 @@ pub fn is_without_length(key: &str) -> bool {
     key.ends_with("::0.0s")
 }
 
+/// What was once chosen for the song while its length was not known: a later choice for a known one counts instead.
+fn vague_key(track: &Track) -> String {
+    key_of(&Track { duration: None, ..track.clone() })
+}
+
 /// The one chosen last comes last; the oldest are dropped when there are too many.
 pub fn with(picks: &Object, track: &Track, record: Value) -> Object {
     let old = find(picks, track);
-    let new = key_of(track);
-    let mut entries: Vec<_> = picks.iter().filter(|(key, _)| **key != new && Some(*key) != old.as_ref()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let (new, vague) = (key_of(track), vague_key(track));
+    let mut entries: Vec<_> = picks.iter().filter(|(key, _)| **key != new && **key != vague && Some(*key) != old.as_ref()).map(|(k, v)| (k.clone(), v.clone())).collect();
     entries.push((new, record));
     let extra = entries.len().saturating_sub(MAX_STORED);
     entries.into_iter().skip(extra).collect()
@@ -78,6 +83,7 @@ pub fn with(picks: &Object, track: &Track, record: Value) -> Object {
 /// Back to what is found by itself. `shown` is the key of what can be seen now, which the length may not show.
 pub fn without(picks: &Object, track: &Track, shown: Option<&str>) -> Object {
     let mut rest = picks.clone();
+    rest.shift_remove(&vague_key(track));
     let mut next = shown.map(String::from);
     while let Some(key) = next.or_else(|| find(&rest, track)) {
         rest.shift_remove(&key);

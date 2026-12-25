@@ -85,10 +85,10 @@ fn duration_difference(track: &Track, lyrics: &Lyrics) -> f64 {
     }
 }
 
-/// Files of the user seldom say how long the song is. In a browser it may be a video of any length; what other players
-/// play is mostly the song itself, and the video that would be found for it says nothing about that.
+/// Files of the user seldom say how long the song is. In a browser it may be a video of any length; other players, and web
+/// pages that name an album, mostly play the song itself, and the video that would be found says nothing about that.
 fn is_of_unknown_length(track: &Track, lyrics: &Lyrics) -> bool {
-    lyrics.is_picked && number(lyrics.duration) == 0.0 && BROWSERS.is_match(&track.source)
+    lyrics.is_picked && number(lyrics.duration) == 0.0 && track.album.is_empty() && BROWSERS.is_match(&track.source)
 }
 
 fn cache_key(track: &Track, lyrics: &Lyrics) -> String {
@@ -308,13 +308,13 @@ impl MvSync {
             let song = number(lyrics.duration);
             // The record may be much shorter than the video, but not than its lyrics
             let is_unknown = is_of_unknown_length(track, lyrics);
-            let sung_until = lyrics.synced_lines.last().map_or(0.0, |line| line.time);
+            let sung_until = lyrics.synced_lines.iter().rfind(|line| !line.text.is_empty()).map_or(0.0, |line| line.time);
             let found = steps.ask(|| {
                 let name = first_non_empty(&lyrics.track_name, &track.title);
                 let singer = first_non_empty(&lyrics.artist_name, &track.artist);
                 self.find_studio_track(name, singer, if song != 0.0 || is_unknown { song } else { duration }, cancel)
             })?;
-            let is_long_enough = |length: Option<f64>| !is_unknown || length.is_none_or(|d| d >= sung_until);
+            let is_long_enough = |length: Option<f64>| !is_unknown || length.is_none_or(|d| d + 3.0 >= sung_until);
             if let Some(studio) = found.flatten().filter(|studio| studio.id != video.id && is_long_enough(studio.duration)) {
                 let length = studio.duration.filter(|d| *d != 0.0).unwrap_or(song);
                 let by_sound = steps.ask(|| self.align_by_audio(&video.id, &studio.id, duration, length, cancel))?.flatten();

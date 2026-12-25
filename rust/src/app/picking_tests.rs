@@ -46,11 +46,19 @@ fn use_version(b: &mut Bench, row: usize) {
     b.collect();
     settle(b);
 }
+/// The player tells that it is at this second now.
+fn plays_at(b: &Bench, track: Track, sec: f64) -> Track {
+    Track { elapsed_time: Some(sec), captured_at: b.now, ..track }
+}
+fn goes_to(b: &mut Bench, track: Track, sec: f64) {
+    let track = plays_at(b, track, sec);
+    b.play(Some(track));
+    settle(b);
+}
 /// It begins to play now. Until then a while has passed.
 fn starts(b: &mut Bench, track: Track) {
     b.now += 10_000.0;
-    b.play(Some(Track { elapsed_time: Some(0.0), captured_at: b.now, ..track }));
-    settle(b);
+    goes_to(b, track, 0.0);
 }
 /// The same recording 120 seconds longer.
 fn long() -> Track {
@@ -477,7 +485,7 @@ fn a_missing_or_wrong_length_loses_no_choice() {
     starts(&mut b, without_length(mv()));
     b.play(Some(mv()));
     settle(&mut b);
-    assert_eq!((singer(&b), keys(&b)), ("new", vec!["0.0s", "200.0s"]));
+    assert_eq!((singer(&b), keys(&b)), ("new", vec!["200.0s"]));
 
     // Nor that of another version
     let mut b = Bench::new();
@@ -638,6 +646,8 @@ fn nobody_is_told_that_a_choice_is_remembered_when_it_is_not() {
     search(&mut b, Ok(vec![record("A", "chosen")]));
     use_version(&mut b, 1);
     assert_eq!((singer(&b), says(&b, "pickNotSaved")), ("chosen", true));
+    use_version(&mut b, 1);
+    assert!(says(&b, "pickNotSaved"), "a second click changes nothing about that");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "{}", "and what is in the file stays");
 }
 
@@ -688,11 +698,11 @@ fn random_orders_against_a_model_of_what_the_user_wants() {
         let mut wanted: HashMap<(String, i64), String> = HashMap::new();
         let mut log = vec![];
         for step in 0..14 {
-            let what = next(12.99) as usize;
+            let what = next(16.99) as usize;
             log.push(what);
+            b.now += 3000.0 + next(20_000.0);
             let play = |b: &mut Bench, track: &Track, is_late: bool| {
-                b.now += 10_000.0;
-                let track = Track { elapsed_time: Some(0.0), captured_at: b.now, ..track.clone() };
+                let track = plays_at(b, track.clone(), 0.0);
                 if is_late {
                     b.play(Some(without_length(track.clone())));
                 }
@@ -705,6 +715,7 @@ fn random_orders_against_a_model_of_what_the_user_wants() {
                     let name = format!("{round}/{step}");
                     search(&mut b, Ok(vec![record("A", "x"), record("A", &name)]));
                     if what == 6 {
+                        b.now += 3000.0;
                         play(&mut b, &tracks[next(4.99) as usize], next(1.0) < 0.3);
                     }
                     let song = b.app.picking_for().cloned();
@@ -729,7 +740,23 @@ fn random_orders_against_a_model_of_what_the_user_wants() {
                 9 => b.act(Action::Refetch),
                 10 => b.act(Action::ToggleVisible),
                 11 => b.app.close_picking(),
-                _ => b.act(Action::Set(Change::Traditional(!b.app.settings.convert_traditional))),
+                12 => b.act(Action::Set(Change::Traditional(!b.app.settings.convert_traditional))),
+                _ => {
+                    let Some(track) = b.playing.clone() else { continue };
+                    match what {
+                        // Somewhere else in the song, pause / go on, the length left out for a moment
+                        13 => b.play(Some(plays_at(&b, track, next(190.0)))),
+                        14 => {
+                            let position = crate::timeline::player_position(&track, b.now).unwrap();
+                            b.play(Some(Track { is_playing: !track.is_playing, ..plays_at(&b, track, position) }));
+                        }
+                        15 => {
+                            b.play(Some(without_length(track.clone())));
+                            b.play(Some(track));
+                        }
+                        _ => b.poll(),
+                    }
+                }
             }
             if next(1.0) < 0.6 {
                 settle(&mut b);
@@ -748,4 +775,121 @@ fn random_orders_against_a_model_of_what_the_user_wants() {
         }
     }
     assert!(checked > 5000, "{checked}");
+}
+
+/// Some players never tell the length. Going back, playing it again or a pause with an old position is no other song.
+#[test]
+fn a_song_without_a_length_can_be_chosen_for_at_any_time() {
+    let song = || without_length(mv());
+    let changes: [fn(&mut Bench, Track); 3] = [
+        |b, track| goes_to(b, track, 30.0),
+        |b, track| goes_to(b, track, 0.0),
+        |b, track| {
+            let old = Track { is_playing: false, elapsed_time: Some(0.0), captured_at: b.now - 60_000.0, ..track };
+            b.play(Some(old));
+        },
+    ];
+    for change in changes {
+        let dir = TempDir::new();
+        let mut b = Bench::with(Storage::new(dir.0.clone()));
+        starts(&mut b, song());
+        b.act(Action::OpenSearch);
+        b.now += 60_000.0;
+        change(&mut b, song());
+        search(&mut b, Ok(vec![record("A", "chosen")]));
+        use_version(&mut b, 1);
+        assert_eq!((singer(&b), says(&b, "pickUsed"), used(&b)), ("chosen", true, vec![1]));
+        change(&mut b, song());
+        settle(&mut b);
+        assert_eq!(singer(&b), "chosen");
+    }
+}
+
+#[test]
+fn a_choice_without_a_length_goes_only_with_the_length_of_the_same_play() {
+    let begin = || {
+        let mut b = Bench::new();
+        starts(&mut b, without_length(mv()));
+        choose_named(&mut b, "chosen");
+        b.now += 200_000.0;
+        b
+    };
+    let mut b = begin();
+    starts(&mut b, long());
+    assert_eq!((b.app.lyrics().unwrap().is_picked, keys(&b)), (false, vec!["0.0s"]), "another version, which begins anew");
+    // The next video, whose title comes last
+    let mut b = begin();
+    goes_to(&mut b, Track { duration: Some(150.0), ..mv() }, 0.0);
+    goes_to(&mut b, other_song(), 0.1);
+    starts(&mut b, without_length(mv()));
+    assert_eq!((singer(&b), keys(&b)), ("chosen", vec!["0.0s"]));
+    // A later choice for a known length counts instead of it, also "automatic"
+    starts(&mut b, other_song());
+    starts(&mut b, mv());
+    choose_named(&mut b, "new");
+    b.act(Action::ClearManual);
+    starts(&mut b, other_song());
+    starts(&mut b, without_length(mv()));
+    assert!(!b.app.lyrics().unwrap().is_picked);
+    goes_to(&mut b, mv(), 0.3);
+    assert!(!b.app.lyrics().unwrap().is_picked && b.app.picks.is_empty());
+}
+
+#[test]
+fn the_next_version_is_not_shown_what_was_chosen_for_the_last_one() {
+    let mut b = Bench::new();
+    starts(&mut b, mv());
+    choose_named(&mut b, "studio");
+    b.now += 200_000.0;
+    starts(&mut b, without_length(long()));
+    assert!(!b.app.lyrics().unwrap().is_picked);
+    b.act(Action::ClearManual);
+    assert_eq!(keys(&b), ["200.0s"]);
+}
+
+#[test]
+fn a_live_stream_keeps_what_was_chosen_when_it_is_looked_up_again() {
+    for action in [Action::Refetch, Action::Set(Change::Traditional(false))] {
+        let mut b = Bench::new();
+        let grown = |length: f64| Track { duration: Some(length), ..mv() };
+        goes_to(&mut b, grown(300.0), 290.0);
+        choose_named(&mut b, "chosen");
+        for second in 1..=30 {
+            b.now += 1000.0;
+            goes_to(&mut b, grown(300.0 + second as f64), 290.0 + second as f64);
+        }
+        b.act(action);
+        settle(&mut b);
+        assert_eq!(singer(&b), "chosen");
+    }
+}
+
+#[test]
+fn going_back_in_the_next_song_leaves_the_window_as_it_is() {
+    let mut b = Bench::new();
+    starts(&mut b, mv());
+    b.act(Action::OpenSearch);
+    search(&mut b, Ok(vec![record("A", "x"), record("A", "y")]));
+    starts(&mut b, other_song());
+    use_version(&mut b, 1);
+    b.now += 60_000.0;
+    goes_to(&mut b, other_song(), 60.0);
+    goes_to(&mut b, other_song(), 20.0);
+    assert_eq!((b.app.picking_rows().len(), b.app.picking_message().1.is_empty()), (3, false));
+}
+
+#[test]
+fn automatic_also_ends_a_preview() {
+    let mut b = Bench::new();
+    starts(&mut b, mv());
+    b.act(Action::ToggleSource("Chrome".into()));
+    b.act(Action::OpenSearch);
+    search(&mut b, Ok(vec![record("P", "preview")]));
+    use_version(&mut b, 1);
+    b.act(Action::ToggleSource("Chrome".into())); // the player counts again
+    b.poll();
+    settle(&mut b);
+    assert!(b.app.manual.is_some());
+    use_version(&mut b, 0);
+    assert!(b.app.manual.is_none() && b.app.lyrics().unwrap().track_name == "A");
 }
