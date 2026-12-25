@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 pub const SETTINGS: &str = "settings.json";
 pub const TRACK_OFFSETS: &str = "track-offsets.json";
+pub const PICKED_LYRICS: &str = "picked-lyrics.json";
 const ERROR_LOG: &str = "app-error.log";
 const MAX_LOG_BYTES: u64 = 1024 * 1024;
 
@@ -28,7 +29,7 @@ impl Storage {
     /// Keeps nothing.
     #[cfg(test)]
     pub fn nowhere() -> Self {
-        Self { dir: if cfg!(windows) { "nul/nowhere" } else { "/dev/null/nowhere" }.into(), unsaved: BTreeMap::new(), unreadable: HashSet::from([SETTINGS, TRACK_OFFSETS]), missing: HashSet::new() }
+        Self { dir: if cfg!(windows) { "nul/nowhere" } else { "/dev/null/nowhere" }.into(), unsaved: BTreeMap::new(), unreadable: HashSet::from([SETTINGS, TRACK_OFFSETS, PICKED_LYRICS]), missing: HashSet::new() }
     }
 
     pub fn dir(&self) -> &std::path::Path {

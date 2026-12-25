@@ -387,3 +387,63 @@ fn a_japanese_song_keeps_its_own_characters() {
     assert_eq!(song.track_name, "櫻花");
     assert_eq!(song.synced_lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["聲音裡的國家", "声が聞こえる", "我們"]);
 }
+
+fn versions_of(service: &LyricsService, track: &Track) -> Vec<(String, String, Option<f64>)> {
+    service.versions(track, &Cancel::new()).unwrap().iter().map(|r| (text_of(r, "trackName").into(), text_of(r, "artistName").into(), duration_of(r))).collect()
+}
+
+#[test]
+fn all_versions_are_offered_the_one_that_fits_first() {
+    let record = |name: &str, artist: &str, album: &str, duration: f64, kind: &str| json!({ "id": 1, "trackName": name, "artistName": artist, "albumName": album, "duration": duration, kind: LRC, "lyricsfile": "long" });
+    let all = json!([
+        record("晴天 (Live)", "周杰倫", "演唱會", 320.0, "syncedLyrics"),
+        record("晴天", "別人", "x", 240.0, "syncedLyrics"),
+        record("晴天", "周杰倫", "葉惠美", 269.0, "syncedLyrics"),
+        record("晴天", "周杰伦", "精選", 269.2, "syncedLyrics"), // the same lyrics again
+        record("晴天", "周杰倫", "x", 200.0, "plainLyrics"),
+        { "trackName": "晴天", "artistName": "周杰倫", "duration": 1.0, "syncedLyrics": null, "plainLyrics": " " },
+        { "trackName": "晴天 (伴奏)", "artistName": "周杰倫", "duration": 269.0, "instrumental": true },
+        { "trackName": "太長", "artistName": "周杰倫", "plainLyrics": "x".repeat(MAX_PICKED_BYTES + 1) },
+    ]).to_string();
+    let http = FakeHttp::new(move |_| answer(200, all.clone()));
+    let typed = Track { is_manual: true, title: "晴天".into(), artist: "周杰倫".into(), raw_title: "晴天".into(), raw_artist: "周杰倫".into(), duration: Some(269.0), ..Track::default() };
+    let svc = service(&http, None);
+    let found = versions_of(&svc, &typed);
+    assert_eq!(found[0], ("晴天".into(), "周杰倫".into(), Some(269.0)));
+    // Also those that would never be used without being asked for
+    assert_eq!(found.len(), 5, "{found:?}");
+    assert!(found.iter().any(|(_, artist, _)| artist == "別人") && found.iter().any(|(name, ..)| name == "晴天 (伴奏)"));
+    assert!(http.count("") <= 4 && http.count("/get?") == 0);
+    let first = &svc.versions(&typed, &Cancel::new()).unwrap()[0];
+    assert!(first.get("lyricsfile").is_none() && first.get("plainLyrics").is_none(), "only what is shown is kept");
+    let live = Track { duration: Some(320.0), ..typed };
+    assert_eq!(versions_of(&svc, &live)[0].2, Some(320.0), "the length of the song that is playing counts");
+}
+
+#[test]
+fn no_version_is_not_the_same_as_no_answer() {
+    let typed = Track { is_manual: true, title: "晴天 Sunny".into(), artist: "周杰倫".into(), ..Track::default() };
+    let nothing = FakeHttp::new(|_| answer(200, "[]"));
+    assert_eq!(service(&nothing, None).versions(&typed, &Cancel::new()), Ok(vec![]));
+    assert!(nothing.calls.lock().unwrap().iter().any(|url| url.contains(&crate::util::encode_component("晴天")) && !url.contains(&crate::util::encode_component("周杰"))), "asked with the title alone");
+    let down = FakeHttp::new(|_| network_down());
+    assert_eq!(service(&down, None).versions(&typed, &Cancel::new()), Err(Error::Unavailable));
+    let strange = FakeHttp::new(|_| answer(200, r#"{"a": 1}"#));
+    assert_eq!(service(&strange, None).versions(&typed, &Cancel::new()), Ok(vec![]));
+    let stopped = Cancel::new();
+    stopped.cancel();
+    assert_eq!(service(&nothing, None).versions(&typed, &stopped), Err(Error::Cancelled));
+}
+
+#[test]
+fn what_was_chosen_is_shown_like_what_was_found() {
+    let track = parsed("周杰倫 - 晴天 (Official MV)", "周杰倫", 269.0);
+    let record = json!({ "trackName": "晴天", "artistName": "周杰伦", "duration": 269.0, "syncedLyrics": "[00:01.00]从前从前\n[00:05.00]有个人" });
+    let lines = |lyrics: &Lyrics| lyrics.synced_lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>();
+    let shown = present_picked(&record, &track, true);
+    assert_eq!((lines(&shown), shown.is_picked), (vec!["從前從前".to_string(), "有個人".into()], true));
+    assert_eq!(lines(&present_picked(&record, &track, false))[0], "从前从前");
+    let japanese = json!({ "trackName": "声", "artistName": "国", "plainLyrics": "声が聞こえる\n会いたい\n国境 永遠\n桜の下で" });
+    let shown = present_picked(&japanese, &track, true);
+    assert_eq!((shown.plain_lines[0].as_str(), shown.plain_lines[2].as_str()), ("声が聞こえる", "国境 永遠"));
+}

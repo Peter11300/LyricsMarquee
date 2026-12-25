@@ -2,6 +2,7 @@
 //! others, which send an [`Event`] when they are done.
 
 mod bar;
+pub mod charset;
 pub mod letters;
 mod media;
 mod old_version;
@@ -177,6 +178,7 @@ impl Program {
             settings.update(&self.app, &mut self.letters);
         }
         if let Some(search) = &mut self.search {
+            self.app.follow_song(search.is_untouched());
             search.update(&self.app);
         }
         self.tray.set_tip(self.app.tooltip(), self.mtm);

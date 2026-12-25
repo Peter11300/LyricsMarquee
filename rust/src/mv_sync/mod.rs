@@ -84,10 +84,13 @@ fn duration_difference(track: &Track, lyrics: &Lyrics) -> f64 {
     }
 }
 
-fn cache_key(track: &Track) -> String {
+fn cache_key(track: &Track, lyrics: &Lyrics) -> String {
     let title = first_non_empty(&track.raw_title, &track.title).to_lowercase();
     let seconds = js_round(number(track.duration)) as i64;
-    sha1_hex(&format!("mv-sync-v1::{title}::{seconds}"))
+    // The version the user chose may be timed in another way than the one that was found
+    let times = || lyrics.synced_lines.iter().map(|line| format!("::{}", line.time)).collect::<String>();
+    let version = if lyrics.is_picked { format!("::{}{}", number(lyrics.duration), times()) } else { String::new() };
+    sha1_hex(&format!("mv-sync-v1::{title}::{seconds}{version}"))
 }
 
 /// Whether the sound had a say in what is stored: it gave the answer, or nothing was found.
@@ -244,7 +247,7 @@ impl MvSync {
         if !Self::should_analyze(track, lyrics) {
             return Ok(None);
         }
-        let key = cache_key(track);
+        let key = cache_key(track, lyrics);
         if !bypass_cache {
             if let Some(known) = self.read_cache(&key) {
                 return Ok(known);

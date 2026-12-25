@@ -4,6 +4,9 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 
 ## [Unreleased]
 ### Added
+- **Choose the lyrics yourself**: "Manual Search" now lists the versions LRCLIB has, with title, singer, length and whether they follow the song. Click one and it is on the lyrics bar at once; it stays with this song and is used every time it plays, matched to the video like any other. "Automatic", the first entry of the list, goes back; so does the menu. Until now the search took one version by itself, did not follow the song, and was forgotten with the next one.
+- **Import a `.lrc` file**, or a text without times, in the same window. The program keeps a copy. UTF-8, UTF-16, Big5, GBK and Shift-JIS are understood.
+- What you chose belongs to one recording: a live version with the same name is looked up as before. "Look up again" does not replace it.
 - **MV sync keeps working when YouTube changes** (Windows): yt-dlp, the program that gets the sound and the words of a video, was downloaded once and never again. It is now compared with the newest one every week in the background, and every day while it gets nothing. A download must have the checksum that its makers publish, and must run, before it takes the place of the old one.
 - The settings say so when MV sync got nothing from three videos in a row, with a button to update it (on macOS the command for Homebrew). They said "✓ Active" before, also with a broken file.
 

@@ -648,3 +648,19 @@ fn of_a_long_video_the_beginning_is_enough() {
     let (service, _cache, _) = with_sound(move |_| Err(RunError::TooMuchOutput(part.clone())));
     assert_found_by_sound(service.resolve(&track(), &lyrics(), &Cancel::new(), false).unwrap());
 }
+
+#[test]
+fn a_version_the_user_chose_is_matched_by_its_own_times() {
+    let cache = TempDir::new();
+    assert_found_by_sound(working().resolve(&cache));
+    let service = |world: World| world.service(&cache);
+    let chosen = |by: f64| Lyrics { is_picked: true, synced_lines: lyrics().synced_lines.into_iter().map(|l| Line { time: l.time + by, ..l }).collect(), ..lyrics() };
+    let captions: Vec<(u64, &str)> = LINES.iter().enumerate().map(|(i, text)| (21_000 + i as u64 * 5000, *text)).collect();
+    let with_captions = || World { captions: captions.clone(), ..World::default() };
+    let shift = |world: World, by: f64| service(world).resolve(&track(), &chosen(by), &Cancel::new(), false).unwrap().map(|map| map.summary_offset_sec);
+    // What was found for other lyrics of this video says nothing about these
+    assert_eq!(shift(with_captions(), 0.0), Some(20.0));
+    assert_eq!(shift(with_captions(), 20.0), Some(0.0));
+    assert_eq!(shift(World::default(), 0.0), Some(20.0), "remembered");
+    assert_found_by_sound(World::default().resolve(&cache));
+}

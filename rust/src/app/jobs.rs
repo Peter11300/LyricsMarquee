@@ -3,6 +3,8 @@
 use super::lookup::Sources;
 use super::{Event, Job};
 use crate::http::Internet;
+use crate::lrc_file;
+use crate::lyrics_service::present_picked;
 use crate::mv_sync::EngineError;
 use crate::types::Error;
 use crate::update;
@@ -14,9 +16,12 @@ pub fn start(job: Job, sources: Arc<Sources>, send: fn(Event)) {
     std::thread::spawn(move || {
         let may_ask_video = matches!(job, Job::Lyrics { .. } | Job::Sync { .. });
         send(match job {
-            Job::Lyrics { id, cancel, track, convert, bypass_cache, captions } => Event::Lyrics { id, result: guarded(|| sources.find_lyrics(&track, convert, bypass_cache, captions, &cancel)) },
+            Job::Lyrics { id, track, convert, picked: Some(record), .. } => Event::Lyrics { id, result: guarded(|| Ok(Some(present_picked(&record, &track, convert)))) },
+            Job::Lyrics { id, cancel, track, convert, bypass_cache, captions, picked: None } => Event::Lyrics { id, result: guarded(|| sources.find_lyrics(&track, convert, bypass_cache, captions, &cancel)) },
             Job::Words { id, cancel, track, base, convert, bypass_cache } => Event::Words { id, result: guarded(|| sources.find_words(&track, base.as_ref(), convert, bypass_cache, &cancel)) },
             Job::Sync { id, cancel, track, lyrics, bypass_cache } => Event::Sync { id, result: guarded(|| sources.mv.resolve(&track, &lyrics, &cancel, bypass_cache)) },
+            Job::Versions { id, cancel, track } => Event::Versions { id, result: guarded(|| sources.find_versions(&track, &cancel)) },
+            Job::Import { id, file } => Event::Imported { id, result: guarded(|| Ok(lrc_file::read(&file))).unwrap_or(Err(lrc_file::Problem::Unreadable)) },
             Job::UpdateCheck { by } => Event::UpdateCheck { by, result: guarded(|| update::check(&Internet::default(), update::CURRENT_VERSION)) },
             Job::Download(installer) => {
                 let folder = std::env::temp_dir();

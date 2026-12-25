@@ -4,11 +4,12 @@
 
 use crate::chinese::{is_japanese, to_simplified, to_traditional_chars, to_traditional_in};
 use crate::http::{Http, Request};
+use crate::picks::has_lyrics;
 use crate::title_cleaner::strip_noise;
 use crate::track_parser::{artist_variants, is_cover_title, is_label_channel, name_variants};
 use crate::types::{Cancel, Error, Line, Lyrics, Reading, Track};
 use crate::util::{first_chars, js_len, js_round, js_trim, now_ms, query_string, sha1_hex};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -29,6 +30,8 @@ const MIN_SCORE: f64 = 30.0;
 /// Far more than any song has. Anybody can send lyrics to LRCLIB.
 pub(crate) const MAX_LINES: usize = 2000;
 const MAX_LINE_CHARS: usize = 500;
+const MAX_VERSIONS: usize = 20; // for the user to choose from
+const MAX_PICKED_BYTES: usize = 512 * 1024;
 
 macro_rules! regex {
     ($pattern:expr) => {{
@@ -323,6 +326,29 @@ pub fn format_lyrics(record: &Value, convert: Convert) -> Lyrics {
     }
 }
 
+fn present(record: &Value, query: &Query, convert_traditional: bool) -> Lyrics {
+    // The names of a Japanese song do not show that they are Japanese
+    let is_japanese = ["syncedLyrics", "plainLyrics"].iter().any(|key| is_japanese(text_of(record, key)));
+    let convert: Convert = &|s| if convert_traditional { to_traditional_in(s, is_japanese) } else { s.to_string() };
+    Lyrics { reading: correct_reading(record, query, convert), ..format_lyrics(record, convert) }
+}
+
+/// What the user chose for this song, a version of `versions` or a file.
+pub fn present_picked(record: &Value, track: &Track, convert_traditional: bool) -> Lyrics {
+    Lyrics { is_picked: true, ..present(record, &Query::new(track), convert_traditional) }
+}
+
+/// Only what is needed to show it, as it is kept when the user chooses it. `None` when there is nothing to show.
+fn reduced(record: &Value) -> Option<Value> {
+    let has_times = !parse_lrc(text_of(record, "syncedLyrics")).is_empty();
+    let lyrics = if has_times { "syncedLyrics" } else { "plainLyrics" };
+    let small = json!({
+        "id": record["id"], "trackName": record["trackName"], "artistName": record["artistName"], "albumName": record["albumName"],
+        "duration": record["duration"], "instrumental": record["instrumental"].as_bool().unwrap_or(false), lyrics: text_of(record, lyrics),
+    });
+    (has_lyrics(&small) && text_of(record, lyrics).len() <= MAX_PICKED_BYTES).then_some(small)
+}
+
 /// LRCLIB itself. Shared by everything that asks it, because it limits how often one computer may ask.
 pub struct Lrclib {
     http: Arc<dyn Http>,
@@ -516,12 +542,7 @@ impl LyricsService {
     /// down or refused, so it is worth asking again later.
     pub fn fetch(&self, track: &Track, convert_traditional: bool, bypass_cache: bool, cancel: &Cancel) -> Result<Option<Lyrics>, Error> {
         let query = Query::new(track);
-        let present = |record: &Value| {
-            // The names of a Japanese song do not show that they are Japanese
-            let is_japanese = ["syncedLyrics", "plainLyrics"].iter().any(|key| is_japanese(text_of(record, key)));
-            let convert: Convert = &|s| if convert_traditional { to_traditional_in(s, is_japanese) } else { s.to_string() };
-            Lyrics { reading: correct_reading(record, &query, convert), ..format_lyrics(record, convert) }
-        };
+        let present = |record: &Value| present(record, &query, convert_traditional);
         let key = Self::cache_key(track);
         if !bypass_cache {
             if self.not_found.lock().unwrap().contains(&key) {
@@ -552,6 +573,39 @@ impl LyricsService {
             }
         }
         Ok(Some(present(&record)))
+    }
+
+    /// What LRCLIB has under these names, the most likely first, for the user to choose from. Not judged as strictly as
+    /// in `fetch`: the user sees the names. `Error::Unavailable` when nothing was found and LRCLIB could not be asked.
+    pub fn versions(&self, track: &Track, cancel: &Cancel) -> Result<Vec<Value>, Error> {
+        let query = Query::new(track);
+        let pairs = distinct(query.pairs());
+        let mut seen = HashSet::new();
+        let as_written = search_texts(&pairs[..pairs.len().min(QUICK_PAIRS)], &mut seen);
+        let mut short = short_pairs(&pairs);
+        short.push(Reading { artist: String::new(), title: query.title.clone() });
+        let (mut found, mut is_complete) = (Vec::new(), true);
+        for texts in [as_written, search_texts(&short, &mut seen)] {
+            for answer in ask_all(&self.lrclib, &texts[..texts.len().min(LRCLIB_AT_ONCE)], cancel) {
+                match answer {
+                    Ok(records) => found.extend(records.iter().filter_map(Value::as_array).flatten().filter_map(reduced)),
+                    Err(_) => is_complete = false,
+                }
+            }
+            cancel.check()?;
+            if !found.is_empty() {
+                break;
+            }
+        }
+        if found.is_empty() && !is_complete {
+            return Err(Error::Unavailable);
+        }
+        let mut ranked: Vec<(f64, Value)> = found.into_iter().map(|record| (score_candidate(&Candidate::from_record(&record), &query), record)).collect();
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // Many records only differ in the name of the album
+        let mut known = HashSet::new();
+        let same = |r: &Value| (js_round(duration_of(r).unwrap_or(0.0)) as i64, text_of(r, "syncedLyrics").to_string(), text_of(r, "plainLyrics").to_string(), r["instrumental"] == true);
+        Ok(ranked.into_iter().map(|(_, record)| record).filter(|record| known.insert(same(record))).take(MAX_VERSIONS).collect())
     }
 }
 

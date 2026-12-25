@@ -2,6 +2,7 @@
 
 整個程式用 Rust 重寫：歌詞、設定、搜尋視窗都是原生繪製，沒有 HTML／JavaScript，也不帶瀏覽器引擎。
 設定檔、歌詞快取、逐首時間微調沿用 Electron 版的同一個資料夾與格式（Windows：`%APPDATA%\lyrics-marquee`；macOS：`~/Library/Application Support/lyrics-marquee`），兩版可以互相切換（先結束其中一版再開另一版）。
+使用者選的歌詞連內容存在同一個資料夾的 `picked-lyrics.json`（標題＋頻道＋長度對到一份），不是快取，刪掉就沒了。
 macOS 版需要 macOS 13 以上，設計說明在 [`docs/2026-12-22-macos.md`](docs/2026-12-22-macos.md)。
 推送 `v*` 標籤時由 `release.yml` 一起發佈兩個平台，版本號共用，標籤和 `Cargo.toml` 的版本號不同會中止。發佈後會自動更新 `homebrew-tap` 的版本與校驗碼。
 
@@ -58,6 +59,7 @@ macOS 的在 `.github/workflows/rust-mac.yml`：全部測試、兩種處理器�
 | `src/track_parser.rs`、`src/title_cleaner.rs` | 從影片標題認出歌名與歌手 |
 | `src/lyrics_service.rs`、`src/word_lyrics/` | 找歌詞、找逐字時間 |
 | `src/mv_sync/` | MV 對時 |
+| `src/app/picking.rs`、`src/picks.rs`、`src/lrc_file.rs` | 使用者自己選的歌詞：搜尋視窗的清單、記住哪首歌用哪一份、讀 `.lrc` 檔 |
 
 ## 已知答案的測試
 
@@ -70,5 +72,6 @@ MV 對時的答案（`mv_sync.json`）是數值計算的結果，沒有自動更
 
 - 多螢幕插拔、不同縮放比例之間移動、實際的螢幕報讀軟體
 - MSVC 工具鏈
+- macOS：選歌詞版本與匯入 `.lrc` 的視窗只檢查過編譯，還沒在真機上打開過
 - macOS：真的 Spotify／Apple Music／瀏覽器、用滑鼠拖曳歌詞列、實際按下全域快捷鍵、多螢幕、Intel 實機、登入時啟動；選單列與 Dock 都設成自動隱藏時，放到最大的視窗會被當成全螢幕
 - macOS：沒有開發者憑證，下載後第一次開啟要到「系統設定 → 隱私權與安全性」按「仍要打開」
