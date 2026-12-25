@@ -245,12 +245,8 @@ impl App {
         }
         let run = self.new_run(true);
         let (id, cancel) = (run.id, run.cancel.clone());
-        let used = self.used_version().cloned();
         let p = self.picking.get_or_insert_with(Picking::default);
         (p.is_begun, p.is_done) = (true, false);
-        if let Some(used) = used.filter(|used| p.found.contains(used) && !p.own.contains(used)) {
-            p.own.insert(0, used); // or there would be no way back to it
-        }
         p.found.clear();
         if let Some(before) = p.search.replace(run) {
             before.cancel.cancel();

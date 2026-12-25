@@ -847,7 +847,7 @@
   "pickForNone": "Nothing is playing: what you choose is shown, but not remembered.",
   "searchVersionsLabel": "Versions of the lyrics",
   "versionAuto": "Automatic",
-  "versionAutoHint": "Found by the program; what you chose before is no longer used",
+  "versionAutoHint": "Found by the program; your choice is dropped",
   "versionTimed": "Follows the song",
   "versionPlain": "Text only, does not follow the song",
   "versionFile": "Imported file",

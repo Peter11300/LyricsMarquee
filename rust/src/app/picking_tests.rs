@@ -304,6 +304,12 @@ fn a_file_is_used_at_once_and_stays_in_the_list() {
         assert!(says(&b, key) && b.app.picking_message().2);
         assert_eq!(used(&b), [0], "nothing else has changed");
     }
+    // Another one was asked for meanwhile
+    b.app.import_lyrics("first.lrc".into());
+    let first = b.app.take_effects().into_iter().find_map(|effect| if let Effect::Start(Job::Import { id, .. }) = effect { Some(id) } else { None }).unwrap();
+    b.app.import_lyrics("second.lrc".into());
+    b.handle(Event::Imported { id: first, result: Ok(file()) });
+    assert_eq!(used(&b), [0]);
     // Closed before the file was read
     b.app.import_lyrics("a.lrc".into());
     b.app.close_picking();
@@ -323,10 +329,12 @@ fn the_window_says_how_the_search_ended() {
     assert!(b.app.search_versions("A", "", b.now) && says(&b, "searchSearching") && b.app.is_searching_versions());
     let job = b.app.take_effects().into_iter().find_map(|effect| if let Effect::Start(Job::Versions { id, cancel, track }) = effect { Some((id, cancel, track)) } else { None }).unwrap();
     assert_eq!((job.2.duration, job.2.is_manual), (Some(200.0), true), "the version of this length goes first");
-    // Asked again before the answer came: the old one must not count
+    // Asked again before the answer came: the old one must not count, neither before nor after the new one
+    assert!(b.app.search_versions("B", "", b.now) && job.1.is_cancelled());
+    b.handle(Event::Versions { id: job.0, result: Ok(vec![]) });
+    assert!(b.app.is_searching_versions() && says(&b, "searchSearching"));
     search(&mut b, Ok(vec![record("A", "new")]));
     b.handle(Event::Versions { id: job.0, result: Ok(vec![]) });
-    assert!(job.1.is_cancelled());
     assert_eq!((b.app.picking_message().1.clone(), b.app.picking_rows().len()), (b.app.tr("searchFound", &[("n", "1")]), 2));
     let number = b.app.picking_message().0;
     search(&mut b, Ok(vec![record("A", "new")]));
@@ -339,7 +347,9 @@ fn the_window_says_how_the_search_ended() {
     assert!(b.app.picks.is_empty(), "there is no such entry");
     // The window is closed while it looks
     b.app.search_versions("A", "", b.now);
+    let cancel = b.app.take_effects().into_iter().find_map(|effect| if let Effect::Start(Job::Versions { cancel, .. }) = effect { Some(cancel) } else { None }).unwrap();
     b.app.close_picking();
+    assert!(cancel.is_cancelled());
     b.act(Action::OpenSearch);
     assert!(!b.app.is_searching_versions() && b.app.picking_message().1.is_empty());
 }
@@ -410,6 +420,17 @@ fn the_menu_shows_that_lyrics_were_chosen_and_the_way_back() {
     b.act(Action::ClearManual);
     b.found();
     assert!(!has_entry(&b) && used(&b) == [0], "also in the window");
+    // Nothing that was chosen is to be seen
+    b.choose();
+    settle(&mut b);
+    assert!(has_entry(&b));
+    b.act(Action::ToggleSource("Chrome".into()));
+    assert!(!has_entry(&b) && !is_marked(&b));
+    b.act(Action::ToggleSource("Chrome".into()));
+    settle(&mut b);
+    assert!(has_entry(&b));
+    b.play(None);
+    assert!(!has_entry(&b));
 }
 
 #[test]
@@ -445,6 +466,15 @@ fn the_fields_begin_with_the_song_and_leave_alone_what_was_typed() {
     }
     b.play(Some(video("歌手 - B", "B", Some(200.0))));
     assert_eq!(fields.refill(&b.app, &names("甲 live")), Some(names("B")));
+    // Looked for with the names as they were: they stay, though the lyrics come only now and know better
+    let mut b = Bench::new();
+    let mut fields = Fields::default();
+    b.play(Some(mv()));
+    b.act(Action::OpenSearch);
+    fields.refill(&b.app, &Default::default());
+    search(&mut b, Ok(vec![record("A", "x")]));
+    b.answer(|track| Ok(Some(Lyrics { reading: Some(crate::types::Reading { artist: "歌手".into(), title: "甲".into() }), ..lyrics_for(track) })));
+    assert_eq!((b.app.shown_track().unwrap().title.as_str(), fields.refill(&b.app, &names("A"))), ("甲", None));
     // Nothing is playing
     let mut b = Bench::new();
     b.act(Action::OpenSearch);
@@ -513,7 +543,15 @@ fn a_missing_or_wrong_length_loses_no_choice() {
     settle(&mut b);
     assert_eq!((b.app.lyrics().unwrap().is_picked, keys(&b)), (false, vec!["320.0s"]));
     // Chosen in such a moment
+    b.act(Action::OpenSearch);
     b.play(Some(without_length(mv())));
+    search(&mut b, Ok(vec![record("A", "at once")]));
+    use_version(&mut b, 1);
+    assert_eq!((singer(&b), keys(&b)), ("at once", vec!["320.0s", "200.0s"]));
+    assert_eq!(b.app.current.as_ref().unwrap().duration, None, "what the player tells stays what it is");
+    b.app.close_picking();
+    b.act(Action::ClearManual);
+    settle(&mut b);
     b.act(Action::OpenSearch);
     choose_named(&mut b, "studio");
     b.act(Action::Refetch);
@@ -563,7 +601,9 @@ fn the_next_version_with_the_same_name_is_not_the_one_the_user_chooses_for() {
     starts(&mut b, mv());
     b.app.close_picking();
     b.act(Action::OpenSearch);
-    starts(&mut b, long());
+    starts(&mut b, without_length(long()));
+    assert!(b.app.picking_song().ends_with("3:20"), "it may be the same one once more");
+    b.play(Some(long()));
     assert!(b.app.picking_song().ends_with("5:20"));
     search(&mut b, Ok(vec![]));
     starts(&mut b, mv());
@@ -605,6 +645,19 @@ fn a_second_click_at_the_same_place_hits_the_same_entry() {
         use_version(&mut b, row);
         assert_eq!((texts(&b), used(&b)), (before.clone(), vec![row]));
     }
+}
+
+#[test]
+fn there_is_a_way_back_to_what_was_chosen_some_time_ago() {
+    let mut b = Bench::new();
+    starts(&mut b, mv());
+    choose_named(&mut b, "old");
+    b.act(Action::OpenSearch);
+    search(&mut b, Ok(vec![record("A", "x"), record("A", "y")]));
+    use_version(&mut b, 2);
+    assert_eq!(singer(&b), "x");
+    use_version(&mut b, 1);
+    assert_eq!((singer(&b), b.app.picking_rows().len()), ("old", 4));
 }
 
 #[test]

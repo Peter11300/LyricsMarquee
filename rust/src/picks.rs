@@ -146,6 +146,7 @@ mod tests {
         let both = with(&with(&Object::new(), &song("A", "x", 320.0), record("live")), &song("A", "x", 0.0), record("a"));
         assert_eq!(both.keys().collect::<Vec<_>>(), ["a::x::320.0s", "a::x::0.0s"]);
         assert_eq!(without(&both, &song("A", "x", 0.0), None).keys().collect::<Vec<_>>(), ["a::x::320.0s"]);
+        assert!(without(&both, &song("A", "x", 320.0), None).is_empty(), "or that comes back when the length is late");
         assert!(is_for_song("a::x::0.0s", &song("A", "x", 200.0)) && !is_for_song("a::x::y::0.0s", &song("A", "x", 200.0)));
         assert!(is_without_length("a::x::0.0s") && !is_without_length("a::x::200.0s"));
         assert!(is_same_recording(&song("A", "x", 0.0), &song("a", "x", 200.0)));

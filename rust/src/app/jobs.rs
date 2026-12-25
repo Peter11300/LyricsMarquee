@@ -50,6 +50,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_the_user_chose_or_imports_is_asked_of_nobody() {
+        use crate::testing::FakeHttp;
+        use crate::types::{Cancel, Track};
+        static HEARD: std::sync::Mutex<Vec<Event>> = std::sync::Mutex::new(Vec::new());
+        let dir = crate::user_file::tests::TempDir::new();
+        let http = FakeHttp::new(|_| Err(Error::Failed("asked".into())));
+        let sources = Arc::new(Sources::new(http.clone(), &dir.0));
+        let file = dir.0.join("a.lrc");
+        std::fs::write(&file, "a\nb").unwrap();
+        let record = lrc_file::read(&file).unwrap();
+        let track = Track { title: "A".into(), artist: "B".into(), duration: Some(200.0), ..Track::default() };
+        let chosen = Job::Lyrics { id: 1, cancel: Cancel::new(), track, convert: true, bypass_cache: true, captions: true, picked: Some(record.clone()) };
+        for job in [chosen, Job::Import { id: 2, file }] {
+            start(job, sources.clone(), |event| if matches!(event, Event::Lyrics { .. } | Event::Imported { .. }) { HEARD.lock().unwrap().push(event) });
+        }
+        let started = std::time::Instant::now();
+        while HEARD.lock().unwrap().len() < 2 {
+            assert!(started.elapsed().as_secs() < 20, "no answer");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for event in HEARD.lock().unwrap().iter() {
+            match event {
+                Event::Lyrics { id: 1, result: Ok(Some(lyrics)) } => assert!(lyrics.is_picked && lyrics.plain_lines == ["a", "b"]),
+                Event::Imported { id: 2, result: Ok(imported) } => assert_eq!(*imported, record),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(http.count(""), 0);
+    }
+
+    #[test]
     fn a_lookup_that_breaks_down_ends_as_a_failure() {
         assert!(matches!(guarded(|| -> Result<(), Error> { panic!("on purpose") }), Err(Error::Failed(_))));
         assert_eq!(guarded(|| Ok(1)), Ok(1));

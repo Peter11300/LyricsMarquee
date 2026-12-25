@@ -235,7 +235,6 @@ fn decode(bytes: &[u8]) -> Option<String> {
         _ if zeros(1) * 8 > bytes.len() => wide(bytes, u16::from_le_bytes),
         _ if zeros(0) * 8 > bytes.len() => wide(bytes, u16::from_be_bytes),
         _ => {
-            let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
             let text = String::from_utf8_lossy(bytes);
             let (good, bad) = text.chars().filter(|c| !c.is_ascii()).fold((0, 0), |(good, bad), c| if c == char::REPLACEMENT_CHARACTER { (good, bad + 1) } else { (good + 1, bad) });
             // One damaged letter does not make it another encoding
@@ -244,7 +243,7 @@ fn decode(bytes: &[u8]) -> Option<String> {
     };
     let is_letter = |c: char| !c.is_control() || matches!(c, '\n' | '\r' | '\t');
     let odd = text.chars().filter(|c| !is_letter(*c) || *c == char::REPLACEMENT_CHARACTER).count();
-    (odd * 20 <= text.chars().count()).then(|| text.chars().filter(|c| is_letter(*c) && !matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}' | '\u{feff}')).collect()) // may stand in front of the times
+    (odd * 20 <= text.chars().count()).then(|| text.chars().filter(|c| is_letter(*c) && !matches!(c, '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2060}')).collect()) // may stand unseen in front of the times
 }
 
 #[cfg(test)]

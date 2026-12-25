@@ -443,17 +443,8 @@ unsafe extern "system" fn handle_list(list: HWND, message: u32, w: WPARAM, l: LP
     // SAFETY: passes on what was received
     let result = unsafe { DefSubclassProc(list, message, w, l) };
     let is_chosen = match message {
-        WM_LBUTTONUP => {
-            // On an entry, not below the last one or outside
-            let y = (l.0 >> 16) as i16 as i32;
-            let mut entry = RECT::default();
-            // SAFETY: plain calls for our own window; the rectangle lives until the call returns
-            unsafe {
-                let nearest = SendMessageW(list, LB_ITEMFROMPOINT, None, Some(l)).0;
-                SendMessageW(list, LB_GETITEMRECT, Some(WPARAM(nearest as usize & 0xffff)), Some(LPARAM(&raw mut entry as isize)));
-                nearest >> 16 == 0 && (entry.top..entry.bottom).contains(&y)
-            }
-        }
+        // SAFETY: plain call for our own window. The upper half says whether it was outside or below the last entry
+        WM_LBUTTONUP => unsafe { SendMessageW(list, LB_ITEMFROMPOINT, None, Some(l)) }.0 >> 16 == 0,
         WM_KEYDOWN => w.0 == VK_SPACE.0 as usize,
         _ => false,
     };
