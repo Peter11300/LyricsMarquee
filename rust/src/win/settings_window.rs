@@ -27,6 +27,9 @@ const WM_PICK_FONT: u32 = WM_APP + 2;
 const WM_FONT_CLOSED: u32 = WM_APP + 5;
 const WM_PAINT_AGAIN: u32 = WM_APP + 6;
 const SAVE_TIMER: usize = 1;
+const KEYS_TIMER: usize = 2;
+/// Shorter than anybody holds down a key.
+const LOOK_AT_KEYS_MS: u32 = 20;
 const SAVE_DELAY_MS: u32 = 120; // a slider changes many times a second; the sample follows at once, saving waits
 const LINE: f64 = 48.0;
 
@@ -41,6 +44,9 @@ pub struct SettingsWindow {
     view: (f64, f64),
     fonts: Option<HWND>,
     has_focus: bool,
+    looks_at_keys: bool,
+    /// Where the last news were
+    news: Option<Rect>,
 }
 
 /// So that the title bar fits to the dark content.
@@ -73,12 +79,25 @@ impl SettingsWindow {
             window
         };
         darken(window);
-        Ok(Self { window, reader: Reader::new(window), panel: Panel::new(is_first_run, scale), surface: None, title: String::new(), scroll: 0.0, view: (0.0, 0.0), fonts: None, has_focus: false })
+        Ok(Self { window, reader: Reader::new(window), panel: Panel::new(is_first_run, scale), surface: None, title: String::new(), scroll: 0.0, view: (0.0, 0.0), fonts: None, has_focus: false, looks_at_keys: false, news: None })
     }
 
     /// While a shortcut is chosen.
     pub fn takes_all_keys(&mut self) -> bool {
-        self.panel.takes_all_keys(self.has_focus)
+        let takes_them = self.panel.takes_all_keys(self.has_focus);
+        let is_waiting = self.panel.recording.is_some();
+        if self.looks_at_keys != is_waiting {
+            self.looks_at_keys = is_waiting;
+            // SAFETY: plain calls for our own window
+            unsafe {
+                if is_waiting {
+                    SetTimer(Some(self.window), KEYS_TIMER, LOOK_AT_KEYS_MS, None);
+                } else {
+                    let _ = KillTimer(Some(self.window), KEYS_TIMER);
+                }
+            }
+        }
+        takes_them
     }
 
     /// Something changed: look at everything again.
@@ -91,6 +110,11 @@ impl SettingsWindow {
         }
         if self.panel.update(app, letters) {
             self.fit();
+            let news = self.panel.news();
+            if self.news != news {
+                self.news = news;
+                news.into_iter().for_each(|rect| self.reveal(rect));
+            }
             self.repaint();
         }
     }
@@ -153,13 +177,17 @@ impl SettingsWindow {
 
     /// The focus went somewhere: it has to be seen.
     fn show_focus(&mut self) {
-        if let Some(e) = self.panel.focus.as_ref().and_then(|f| self.panel.find(f)) {
-            let gap = 24.0 * self.panel.scale;
-            let (top, bottom) = (e.rect.y - gap, e.rect.bottom() + gap);
-            let scroll = if top < self.scroll { top } else { self.scroll.max(bottom - self.view.1) };
-            self.scroll_to(scroll);
+        if let Some(rect) = self.panel.focus.as_ref().and_then(|f| self.panel.find(f)).map(|e| e.rect) {
+            self.reveal(rect);
         }
         self.repaint();
+    }
+
+    fn reveal(&mut self, rect: Rect) {
+        let gap = 24.0 * self.panel.scale;
+        let (top, bottom) = (rect.y - gap, rect.bottom() + gap);
+        let scroll = if top < self.scroll { top } else { self.scroll.max(bottom - self.view.1) };
+        self.scroll_to(scroll);
     }
 
     fn draw(&mut self, letters: &mut Letters) {
@@ -349,6 +377,29 @@ fn shortcut_key(w: WPARAM, l: LPARAM) -> bool {
     true
 }
 
+/// Whether the key is down now, whichever program gets to know of it.
+fn is_down(key: u16) -> bool {
+    #[cfg(test)]
+    if let Some(is) = tests::KEYBOARD.with_borrow(|keys| keys.as_ref().map(|keys| keys.contains(&key))) {
+        return is;
+    }
+    // SAFETY: plain call
+    unsafe { GetAsyncKeyState(key.into()) < 0 }
+}
+
+/// See [`Panel::see_keys`].
+fn look_at_keys(is_leaving: bool) {
+    let mut has_news = false;
+    super::quietly(|p| {
+        let Some(s) = p.settings.as_mut().filter(|s| s.panel.recording.is_some()) else { return };
+        let held = Held { control: is_down(VK_CONTROL.0), alt: is_down(VK_MENU.0), shift: is_down(VK_SHIFT.0), command: is_down(VK_LWIN.0) || is_down(VK_RWIN.0) };
+        has_news = s.panel.see_keys(Keys::down(held, is_down), is_leaving, |keys| p.hotkeys.check(keys));
+    });
+    if has_news {
+        with(|_| {}); // shows it
+    }
+}
+
 fn is_choosing_shortcut() -> bool {
     read(|p| p.settings.as_ref().is_some_and(|s| s.panel.recording.is_some() || s.panel.are_keys_down)).unwrap_or(false)
 }
@@ -508,6 +559,7 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
         WM_KEYUP | WM_SYSKEYUP if is_choosing_shortcut() => here(|s, _| s.panel.are_keys_down = false),
         WM_SYSCHAR if is_choosing_shortcut() => {}
         WM_KEYDOWN => key(VIRTUAL_KEY(w.0 as u16)),
+        WM_TIMER if w.0 == KEYS_TIMER => look_at_keys(false),
         WM_TIMER => with(|p| {
             let Some(s) = &mut p.settings else { return };
             // SAFETY: plain call for our own window
@@ -529,10 +581,15 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
                 _ => {}
             }
         }
-        WM_SETFOCUS | WM_KILLFOCUS => here(move |s, _| {
-            s.has_focus = message == WM_SETFOCUS;
-            s.reader.window_has_focus(s.has_focus);
-        }),
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            if message == WM_KILLFOCUS {
+                look_at_keys(true); // they may have opened the window of the program they belong to
+            }
+            here(move |s, _| {
+                s.has_focus = message == WM_SETFOCUS;
+                s.reader.window_has_focus(s.has_focus);
+            });
+        }
         WM_GETOBJECT => {
             let mut answer = None;
             super::quietly(|p| answer = p.settings.as_mut().and_then(|s| s.reader.object(w, l, &s.panel, s.scroll, &s.title)));
@@ -590,6 +647,11 @@ mod tests {
     /// Goes the way of real messages, but only this window gets them: nobody's keyboard is touched, nothing is shown.
     struct Bench(HWND);
 
+    thread_local! {
+        /// What is held down on the keyboard on the desk. `None`: the real one.
+        pub static KEYBOARD: std::cell::RefCell<Option<Vec<u16>>> = const { std::cell::RefCell::new(None) };
+    }
+
     impl Bench {
         fn new() -> Self {
             with(|p| {
@@ -598,6 +660,7 @@ mod tests {
                 p.app.act(Action::Set(Change::Shortcut(Command::Next, Some(others(1)))), 0.0);
                 p.settings = Some(SettingsWindow::new(false).unwrap());
             });
+            KEYBOARD.set(Some(vec![]));
             let bench = Self(read(|p| p.settings.as_ref().unwrap().window).unwrap());
             bench.send(WM_SETFOCUS, VIRTUAL_KEY(0), 0);
             bench
@@ -622,6 +685,17 @@ mod tests {
         fn is_heard(&self, keys: Keys) -> bool {
             read(|p| p.hotkeys.check(keys)).unwrap().is_some()
         }
+        /// Another program gets these keys, and nobody tells this window.
+        fn hold_unseen(&self, keys: &[VIRTUAL_KEY]) {
+            KEYBOARD.set(Some(keys.iter().map(|key| key.0).collect()));
+        }
+        fn look(&self) {
+            self.send(WM_TIMER, VIRTUAL_KEY(KEYS_TIMER as u16), 0);
+        }
+        fn says(&self, key: &str) -> bool {
+            let news = |p: &Program| p.app.tr(key, &[("shortcut", &others(0).label())]);
+            read(|p| p.settings.as_ref().unwrap().panel.elements.iter().any(|e| e.name.trim_end_matches('\u{200b}') == news(p))).unwrap()
+        }
         fn is_waiting(&self) -> bool {
             is_choosing_shortcut()
         }
@@ -639,6 +713,8 @@ mod tests {
             assert!(b.is_heard(old));
             b.press(Msg::Record(Command::Next));
             assert!(b.is_waiting() && !b.is_heard(old), "it would be taken away from the window");
+            let (news, top, height) = read(|p| p.settings.as_ref().map(|s| (s.panel.news().unwrap(), s.scroll, s.view.1))).flatten().unwrap();
+            assert!(news.y >= top && news.bottom() <= top + height, "what to do is told out of sight");
 
             b.hold(&[VK_CONTROL]);
             b.send(WM_KEYDOWN, VK_CONTROL, 0);
@@ -707,13 +783,32 @@ mod tests {
                 RegisterHotKey(Some(other), 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT, others(0).code().into()).unwrap();
                 other
             };
+            let theirs = [VK_CONTROL, VK_SHIFT, VK_MENU, VIRTUAL_KEY(others(0).code())];
             b.press(Msg::Record(Command::Next));
-            b.hold(&[VK_CONTROL, VK_SHIFT, VK_MENU]);
-            b.send(WM_KEYDOWN, VIRTUAL_KEY(others(0).code()), 0);
+            // Windows tells only the other program of its keys
+            b.hold_unseen(&theirs[..3]);
+            b.look();
+            b.look();
+            b.hold_unseen(&theirs);
+            b.look();
+            assert!(!b.says("shortcutTakenNow"), "a message may be on its way");
+            b.look();
+            assert!(b.says("shortcutTakenNow") && b.is_waiting() && b.keys() == Some(others(1)));
+            // Free ones are only taken when this window is told
+            b.hold_unseen(&[VK_CONTROL, VK_SHIFT, VK_MENU, VIRTUAL_KEY(others(2).code())]);
+            (0..3).for_each(|_| b.look());
             assert_eq!((b.is_waiting(), b.keys()), (true, Some(others(1))));
+            b.hold_unseen(&[]);
             b.hold(&[]);
             b.send(WM_KEYDOWN, VK_ESCAPE, 0);
-            assert!(b.is_heard(others(1)));
+            assert!(b.is_heard(others(1)) && !b.says("shortcutTakenNow"));
+
+            // The other program comes to the front at once
+            b.press(Msg::Record(Command::Next));
+            b.hold_unseen(&theirs);
+            b.send(WM_KILLFOCUS, VIRTUAL_KEY(0), 0);
+            assert!(!b.is_waiting() && b.is_heard(others(1)));
+            assert!(b.says("shortcutTakenNow"), "read by whoever comes back");
             // SAFETY: plain call
             unsafe { DestroyWindow(other) }.unwrap();
         });

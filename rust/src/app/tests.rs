@@ -751,6 +751,10 @@ fn the_menu_shows_shortcuts_only_when_they_work() {
     // One the user does not want cannot be taken
     b.act(Action::Set(Change::Shortcut(Command::Next, None)));
     assert_eq!((b.app.taken_shortcuts().len(), shortcut(&b.app, Command::Next)), (1, String::new()));
+    // The warning was about the old keys
+    let keys = crate::shortcuts::tests::others(0);
+    b.act(Action::Set(Change::Shortcut(Command::Visible, Some(keys))));
+    assert_eq!((b.app.taken_shortcuts().len(), shortcut(&b.app, Command::Visible)), (0, keys.label()));
 }
 
 #[test]

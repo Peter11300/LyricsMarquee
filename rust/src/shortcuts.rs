@@ -91,9 +91,9 @@ const KEYS: [(&str, u16, u16); 59] = [
 const FIRST_MOVING: usize = 51;
 
 /// Used by the system, or in all programs while text is written. Windows refuses its own ones by itself.
-const RESERVED: [&str; 28] = [
+const RESERVED: [&str; 29] = [
     "Ctrl+Shift+V", "Ctrl+Shift+Z",
-    "⇧⌘V", "⇧⌘Z", // paste, redo
+    "⇧⌘V", "⌥⇧⌘V", "⇧⌘Z", // paste, redo
     "⇧⌘3", "⇧⌘4", "⇧⌘5", "⇧⌘6", "⌃⇧⌘3", "⌃⇧⌘4", "⌃⇧⌘6", // pictures of the screen
     "⇧⌘Q", "⌥⇧⌘Q", "⌃⌘Q", // log out, lock
     "⌃⌘F", "⌥⌘D", "⌥⌘H", "⌥⌘M", "⌥⌘W", "⌃⌘D", // windows, Dock, dictionary
@@ -141,6 +141,12 @@ impl Keys {
             return Err(Refused::Reserved(keys));
         }
         Ok(keys)
+    }
+
+    /// Those that are down right now, when they may be used.
+    pub fn down(held: Held, is_down: impl Fn(u16) -> bool) -> Option<Self> {
+        let code = KEYS.iter().map(|(_, windows, mac)| if IS_MAC { *mac } else { *windows }).find(|code| is_down(*code))?;
+        Self::pressed(code, held).ok()
     }
 
     /// As the system writes it, like "Ctrl+Shift+L" or "⇧⌘L".

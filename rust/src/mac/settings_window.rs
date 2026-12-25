@@ -20,6 +20,8 @@ use objc2_foundation::*;
 use objc2_quartz_core::CALayer;
 
 const SAVE_DELAY_MS: f64 = 120.0; // a slider changes many times a second; the sample follows at once, saving waits
+/// Shorter than anybody holds down a key.
+const LOOK_AT_KEYS_MS: f64 = 20.0;
 const LINE: f64 = 48.0;
 /// Around the window, at least.
 const ROOM: f64 = 60.0;
@@ -71,6 +73,7 @@ define_class!(
         }
         #[unsafe(method(windowDidResignKey:))]
         fn resigned_key(&self, _: &NSNotification) {
+            look_at_keys(true); // they may have opened the window of the program they belong to
             here(|s, _| {
                 s.has_focus = false;
                 s.reader.window_has_focus(false);
@@ -224,6 +227,10 @@ pub struct SettingsWindow {
     picking: Option<usize>,
     save: Option<Timer>,
     has_focus: bool,
+    /// There while keys are waited for
+    looks_at_keys: Option<Timer>,
+    /// Where the last news were
+    news: Option<Rect>,
 }
 
 /// So that the title bar fits to the dark content.
@@ -278,7 +285,7 @@ impl SettingsWindow {
         window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
         window.makeFirstResponder(Some(&view));
         let panel = Panel::new(is_first_run, window.backingScaleFactor());
-        Self { window, scroller, view, picture, surface: None, panel, reader, title: String::new(), is_placed: false, is_stale: true, picking: None, save: None, has_focus: false }
+        Self { window, scroller, view, picture, surface: None, panel, reader, title: String::new(), is_placed: false, is_stale: true, picking: None, save: None, has_focus: false, looks_at_keys: None, news: None }
     }
 
     pub fn tree(&self) -> accesskit::TreeUpdate {
@@ -287,7 +294,11 @@ impl SettingsWindow {
 
     /// While a shortcut is chosen.
     pub fn takes_all_keys(&mut self) -> bool {
-        self.panel.takes_all_keys(self.has_focus)
+        let takes_them = self.panel.takes_all_keys(self.has_focus);
+        if self.looks_at_keys.is_some() != self.panel.recording.is_some() {
+            self.looks_at_keys = self.panel.recording.map(|_| Timer::after(LOOK_AT_KEYS_MS, look_again));
+        }
+        takes_them
     }
 
     /// Something changed: look at everything again.
@@ -300,6 +311,11 @@ impl SettingsWindow {
         if self.panel.update(app, letters) {
             self.fit();
             self.is_stale = true;
+            let news = self.panel.news();
+            if self.news != news {
+                self.news = news;
+                news.into_iter().for_each(|rect| self.reveal(rect));
+            }
         }
         if std::mem::take(&mut self.is_stale) {
             self.reader.update(&self.panel, &self.title);
@@ -359,14 +375,18 @@ impl SettingsWindow {
 
     /// The focus went somewhere: it has to be seen.
     fn show_focus(&mut self) {
-        if let Some(e) = self.panel.focus.as_ref().and_then(|f| self.panel.find(f)) {
-            let k = self.panel.scale;
-            let seen = self.scroller.documentVisibleRect();
-            let (top, bottom) = (e.rect.y / k - LINE / 2.0, e.rect.bottom() / k + LINE / 2.0);
-            let scroll = if top < seen.origin.y { top } else { seen.origin.y.max(bottom - seen.size.height) };
-            self.scroll_to(scroll);
+        if let Some(rect) = self.panel.focus.as_ref().and_then(|f| self.panel.find(f)).map(|e| e.rect) {
+            self.reveal(rect);
         }
         self.is_stale = true;
+    }
+
+    fn reveal(&mut self, rect: Rect) {
+        let k = self.panel.scale;
+        let seen = self.scroller.documentVisibleRect();
+        let (top, bottom) = (rect.y / k - LINE / 2.0, rect.bottom() / k + LINE / 2.0);
+        let scroll = if top < seen.origin.y { top } else { seen.origin.y.max(bottom - seen.size.height) };
+        self.scroll_to(scroll);
     }
 
     fn msg_at(&self, x: f64, y: f64) -> Option<Msg> {
@@ -544,6 +564,33 @@ fn shortcut_key(event: &NSEvent) -> bool {
         });
     }
     is_ours
+}
+
+/// See [`Panel::see_keys`].
+fn look_at_keys(is_leaving: bool) {
+    let mut has_news = false;
+    super::quietly(|p| {
+        if let Some(s) = p.settings.as_mut().filter(|s| s.panel.recording.is_some()) {
+            has_news = s.panel.see_keys(shortcuts::down(), is_leaving, shortcuts::check);
+        }
+    });
+    if has_news {
+        with(|_| {}); // shows it
+    }
+}
+
+fn look_again() {
+    look_at_keys(false);
+    let mut is_done = false;
+    super::quietly(|p| {
+        if let Some(s) = &mut p.settings {
+            s.looks_at_keys = s.panel.recording.map(|_| Timer::after(LOOK_AT_KEYS_MS, look_again));
+        }
+        is_done = true;
+    });
+    if !is_done {
+        here(|s, _| s.looks_at_keys = None); // the program was busy; `takes_all_keys` starts it once more
+    }
 }
 
 fn keys_let_go() {

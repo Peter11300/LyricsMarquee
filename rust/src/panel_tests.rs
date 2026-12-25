@@ -261,7 +261,7 @@ fn name_of(panel: &Panel, msg: &Msg) -> String {
 }
 
 fn says(panel: &Panel) -> Vec<String> {
-    panel.elements.iter().filter(|e| e.role == Role::Status).map(|e| e.name.clone()).collect()
+    panel.elements.iter().filter(|e| e.role == Role::Status).map(|e| e.name.trim_end_matches('\u{200b}').to_string()).collect()
 }
 
 fn hold(keys: Keys) -> (u16, Held) {
@@ -343,6 +343,27 @@ fn keys_that_cannot_be_had_change_nothing_and_the_reason_is_told() {
     panel.press(&Msg::Custom, &app);
     panel.update(&app, &mut Squares);
     assert!(says(&panel).is_empty(), "no longer about what the user does");
+}
+
+/// The window is told nothing of keys that are the shortcut of another program.
+#[test]
+fn keys_only_another_program_is_told_of_are_noticed_once() {
+    let app = app("en");
+    let mut panel = everything_open();
+    let (theirs, checks) = (others(0), std::cell::Cell::new(0));
+    let check = |keys| { checks.set(checks.get() + 1); (keys == theirs).then_some(Refused::Taken(keys)) };
+    assert!(!panel.see_keys(Some(theirs), true, check) && checks.get() == 0, "nothing is waited for");
+    panel.press(&Msg::Record(Command::Next), &app);
+    let seen = [None, Some(theirs), Some(theirs), Some(theirs), None, Some(others(1)), Some(others(1)), Some(others(1)), Some(theirs), Some(theirs)].map(|down| panel.see_keys(down, false, check));
+    assert_eq!(seen, [false, false, true, false, false, false, false, false, false, true]);
+    assert_eq!(checks.get(), 3, "once for each time they are pressed");
+    panel.update(&app, &mut Squares);
+    assert_eq!(says(&panel), [app.tr("shortcutTakenNow", &[("shortcut", &theirs.label())])]);
+    // Gone before the second look, because the other program has come to the front
+    panel.press(&Msg::Record(Command::Previous), &app);
+    assert!(panel.see_keys(Some(theirs), true, check) && !panel.takes_all_keys(false));
+    panel.update(&app, &mut Squares);
+    assert_eq!(says(&panel).len(), 1, "the reason stays");
 }
 
 /// Whatever ends it, the shortcuts work again.

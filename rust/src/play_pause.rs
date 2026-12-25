@@ -25,8 +25,11 @@ pub type PausedByUs<P> = Option<(P, Instant)>;
 /// `current` is the player whose song is on the lyrics bar. False when nothing could be done.
 pub fn press<P: Player>(button: Button, current: Option<P>, is_playing: bool, paused_by_us: &mut PausedByUs<P>, now: Instant) -> bool {
     if button != Button::PlayPause {
-        *paused_by_us = None; // the user goes on with the one on the bar, so the next press is for that one as well
-        return current.is_some_and(|player| player.obey(button));
+        let worked = current.is_some_and(|player| player.obey(button));
+        if worked {
+            *paused_by_us = None; // the user goes on with the one on the bar, so the next press is for that one as well
+        }
+        return worked;
     }
     let undo = paused_by_us.take().filter(|(player, at)| now.duration_since(*at) < UNDO_PAUSE && player.is_paused()).map(|(player, _)| player);
     let is_undo = undo.is_some();
@@ -153,6 +156,14 @@ mod tests {
         assert_eq!(b.songs(), [0, 1]);
         b.press();
         assert_eq!(b.plays(), [false, false]);
+
+        // That one cannot do it, so nothing has happened since
+        let mut b = Bench::new([true, true]);
+        b.players[1].obeys = false;
+        b.press();
+        assert!(!b.push(Button::Next));
+        b.press();
+        assert_eq!(b.plays(), [true, true]);
 
         // Paused, another song, go on
         let mut b = Bench::new([true, false]);

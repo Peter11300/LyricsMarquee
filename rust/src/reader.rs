@@ -163,5 +163,8 @@ mod tests {
         panel.choose_keys(&app, Command::Next, Err(Refused::Unusable), |_| None);
         let refused = said(&mut panel);
         assert!(refused.len() == 1 && refused != waits, "another node, so it is told as new");
+        panel.choose_keys(&app, Command::Next, Err(Refused::Unusable), |_| None);
+        let again = said(&mut panel);
+        assert!(again.len() == 1 && again[0].0 != refused[0].0, "the same answer to other keys is news as well");
     }
 }

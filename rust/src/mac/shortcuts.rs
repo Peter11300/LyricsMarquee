@@ -1,6 +1,7 @@
 //! Shortcuts that work whatever program has the keyboard. Only Carbon has them without asking for more rights.
 
 use crate::shortcuts::{Command, Held, Keys, Refused, Shortcuts};
+use objc2_core_graphics::{CGEventFlags, CGEventSource, CGEventSourceStateID};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 
@@ -14,6 +15,8 @@ const COMMAND: u32 = 1 << 8;
 const SHIFT: u32 = 1 << 9;
 const OPTION: u32 = 1 << 11;
 const CONTROL: u32 = 1 << 12;
+/// Refused when another program has the same keys. Those registered without it work in all programs that have them.
+const EXCLUSIVE: u32 = 1;
 /// The numbers before it are those of the commands.
 const TRIAL: u32 = Command::ALL.len() as u32;
 
@@ -78,9 +81,9 @@ fn modifiers(held: Held) -> u32 {
 }
 
 impl Shortcut {
-    fn take(&mut self) -> bool {
+    fn take(&mut self, options: u32) -> bool {
         // SAFETY: plain call; the handle is only used to give the shortcut back
-        unsafe { RegisterEventHotKey(self.keys.code().into(), modifiers(self.keys.held()), HotKeyId { signature: OWN, id: self.id }, GetApplicationEventTarget(), 0, &mut self.handle) == 0 }
+        unsafe { RegisterEventHotKey(self.keys.code().into(), modifiers(self.keys.held()), HotKeyId { signature: OWN, id: self.id }, GetApplicationEventTarget(), options, &mut self.handle) == 0 }
     }
 
     fn give_back(&mut self) {
@@ -102,7 +105,7 @@ pub fn listen_for(wanted: Shortcuts) -> Option<[bool; 4]> {
             let Some(keys) = wanted.get(command) else { return true };
             let mut new = Shortcut { id: command as u32, keys, handle: std::ptr::null_mut() };
             // While a menu is open `resume` does the rest
-            let works = IS_PAUSED.get() || new.take();
+            let works = IS_PAUSED.get() || new.take(0);
             if works {
                 all.push(new);
             }
@@ -114,9 +117,22 @@ pub fn listen_for(wanted: Shortcuts) -> Option<[bool; 4]> {
 /// What only macOS knows against these keys, which are none of ours.
 pub fn check(keys: Keys) -> Option<Refused> {
     let mut trial = Shortcut { id: TRIAL, keys, handle: std::ptr::null_mut() };
-    let is_free = trial.take();
+    let is_free = trial.take(EXCLUSIVE);
     trial.give_back();
     (!is_free).then_some(Refused::Taken(keys))
+}
+
+/// Those that are down right now, whichever program gets to know of them.
+pub fn down() -> Option<Keys> {
+    let flags = CGEventSource::flags_state(CGEventSourceStateID::CombinedSessionState);
+    let is_held = |flag| flags.contains(flag);
+    let held = Held {
+        control: is_held(CGEventFlags::MaskControl),
+        alt: is_held(CGEventFlags::MaskAlternate),
+        shift: is_held(CGEventFlags::MaskShift),
+        command: is_held(CGEventFlags::MaskCommand),
+    };
+    Keys::down(held, |code| CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, code))
 }
 
 /// For the time a menu is open. The menu knows the same keys; a shortcut would wait until it is closed, and then undo
@@ -130,7 +146,7 @@ pub fn pause() {
 pub fn resume() -> Vec<u32> {
     IS_PAUSED.set(false);
     OURS.with_borrow_mut(|all| {
-        let lost: Vec<u32> = all.iter_mut().filter(|s| s.handle.is_null()).filter_map(|s| (!s.take()).then_some(s.id)).collect();
+        let lost: Vec<u32> = all.iter_mut().filter(|s| s.handle.is_null()).filter_map(|s| (!s.take(0)).then_some(s.id)).collect();
         all.retain(|s| !lost.contains(&s.id));
         lost
     })

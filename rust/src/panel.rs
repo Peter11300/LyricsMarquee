@@ -160,6 +160,9 @@ pub struct Panel {
     pub recording: Option<Command>,
     /// Of the keys chosen last
     refused: Option<(Command, Refused)>,
+    refusals: u32,
+    /// What was down when the keyboard was looked at, and whether that was dealt with.
+    down: (Option<Keys>, bool),
     /// The keys just chosen are still down, and would act at once if they were listened for already.
     pub are_keys_down: bool,
     letters: HashMap<String, Rc<Shaped>>,
@@ -706,7 +709,12 @@ impl Builder<'_> {
         };
         let top = bottom + self.k(5.0);
         let (_, height) = self.text(x, top, text, Font { line_height: 1.5, ..font(11.5, 400) }, Fit::Wrapped(width), color);
-        self.out.last_mut().expect("the text").role = Role::Status;
+        let is_every_second = self.panel.refusals % 2 == 1;
+        let e = self.out.last_mut().expect("the text");
+        e.role = Role::Status;
+        if is_every_second {
+            e.name.push('\u{200b}'); // not heard, but the same words once more are something new to a screen reader
+        }
         top + height
     }
 
@@ -790,6 +798,11 @@ impl Panel {
         self.elements.iter().rev().find(|e| e.msg.is_some() && e.is_enabled && e.rect.contains(x, y))
     }
 
+    /// Where something is told that must be seen, whatever part of the window is in sight.
+    pub fn news(&self) -> Option<Rect> {
+        self.elements.iter().find(|e| e.role == Role::Status).map(|e| e.rect)
+    }
+
     pub fn find(&self, msg: &Msg) -> Option<&Element> {
         self.elements.iter().find(|e| e.msg.as_ref() == Some(msg))
     }
@@ -849,16 +862,37 @@ impl Panel {
     /// work meanwhile, and work again as soon as the user has gone somewhere else.
     pub fn takes_all_keys(&mut self, has_focus: bool) -> bool {
         if !has_focus || self.recording.is_some_and(|c| self.focus != Some(Msg::Record(c))) {
-            self.stop_recording();
+            self.recording = None; // why the last keys were refused can still be read
             self.are_keys_down = false;
         }
         self.recording.is_some() || self.are_keys_down
     }
 
-    fn stop_recording(&mut self) {
-        if self.recording.take().is_some() {
-            self.refused = None;
+    /// Of keys that are the shortcut of another program this window is told nothing: that program gets them instead. So
+    /// while keys are waited for, the keyboard itself is looked at now and then. `down` is what [`Keys::down`] finds.
+    /// True when there is something to tell.
+    pub fn see_keys(&mut self, down: Option<Keys>, is_leaving: bool, check: impl FnOnce(Keys) -> Option<Refused>) -> bool {
+        let Some(command) = self.recording else { return false };
+        if self.down.0 != down {
+            self.down = (down, false);
+            if !is_leaving {
+                return false; // the window may be about to be told of them; next time it has been
+            }
         }
+        let Some(keys) = down.filter(|_| !self.down.1) else { return false };
+        self.down.1 = true;
+        match check(keys) {
+            Some(why @ Refused::Taken(_)) => {
+                self.refuse(command, why);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn refuse(&mut self, command: Command, why: Refused) {
+        self.refused = Some((command, why));
+        self.refusals += 1;
     }
 
     /// Whether [`Self::key_down`] wants to know about this key. Everything else does what it always does, also Tab: it
@@ -874,7 +908,7 @@ impl Panel {
     pub fn key_down(&mut self, app: &App, code: u16, held: Held, is_repeat: bool, check: impl FnOnce(Keys) -> Option<Refused>) -> Option<Action> {
         let command = self.recording.filter(|_| !is_repeat)?; // the key that began this may still be down as well
         if code == ESCAPE && held == Held::default() {
-            self.stop_recording();
+            (self.recording, self.refused) = (None, None);
             return None;
         }
         let action = self.choose_keys(app, command, Keys::pressed(code, held), check);
@@ -892,18 +926,18 @@ impl Panel {
                 _ => check(keys),
             },
         };
-        self.refused = refused.map(|why| (command, why));
-        if refused.is_some() {
+        if let Some(why) = refused {
+            self.refuse(command, why);
             return None;
         }
-        self.recording = None;
+        (self.recording, self.refused) = (None, None);
         Some(Action::Set(Change::Shortcut(command, keys.ok())))
     }
 
     pub fn press(&mut self, msg: &Msg, app: &App) -> Request {
         let s = &app.settings;
         let was_recording = self.recording.take();
-        self.refused = None;
+        (self.refused, self.down) = (None, (None, false));
         match msg {
             Msg::Act(action) => return Request::Act(action.clone()),
             Msg::Toggle(toggle) => {
