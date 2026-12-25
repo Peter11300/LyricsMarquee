@@ -4,13 +4,14 @@ use super::letters::Letters;
 use super::reader::Reader;
 use super::surface::{at_once, Surface};
 use super::timer::{later, Timer};
-use super::{read, shell, with, Program};
+use super::{read, shell, shortcuts, with, Program};
 use crate::app::{Action, App};
 use crate::appearance::{sanitize_font, Rgb};
 use crate::geometry::Rect;
 use crate::paint::Canvas;
 use crate::panel::{Msg, Panel, Request, Slider, WIDTH};
 use crate::reader::{self, Wish};
+use crate::shortcuts::Held;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
@@ -63,11 +64,17 @@ define_class!(
         }
         #[unsafe(method(windowDidBecomeKey:))]
         fn became_key(&self, _: &NSNotification) {
-            here(|s, _| s.reader.window_has_focus(true));
+            here(|s, _| {
+                s.has_focus = true;
+                s.reader.window_has_focus(true);
+            });
         }
         #[unsafe(method(windowDidResignKey:))]
         fn resigned_key(&self, _: &NSNotification) {
-            here(|s, _| s.reader.window_has_focus(false));
+            here(|s, _| {
+                s.has_focus = false;
+                s.reader.window_has_focus(false);
+            });
         }
     }
 
@@ -146,8 +153,30 @@ define_class!(
                 }
             });
         }
+        /// Comes before the menu gets the key: Cmd+Q cannot be chosen, but it must not end the program either.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn key_equivalent(&self, event: &NSEvent) -> bool {
+            // SAFETY: passes on what was received
+            shortcut_key(event) || unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+        /// While Command is held, this is all macOS tells when keys are let go.
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            keys_let_go();
+            // SAFETY: passes on what was received
+            unsafe { msg_send![super(self), flagsChanged: event] }
+        }
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, event: &NSEvent) {
+            keys_let_go();
+            // SAFETY: passes on what was received
+            unsafe { msg_send![super(self), keyUp: event] }
+        }
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            if shortcut_key(event) {
+                return;
+            }
             let is_ours = !event.modifierFlags().intersects(NSEventModifierFlags::Command | NSEventModifierFlags::Control);
             if !(is_ours && key(event.keyCode(), event.modifierFlags().contains(NSEventModifierFlags::Shift))) {
                 // SAFETY: passes on what was received
@@ -194,6 +223,7 @@ pub struct SettingsWindow {
     /// Which of the colours the colour window is for.
     picking: Option<usize>,
     save: Option<Timer>,
+    has_focus: bool,
 }
 
 /// So that the title bar fits to the dark content.
@@ -248,11 +278,16 @@ impl SettingsWindow {
         window.setDelegate(Some(ProtocolObject::from_ref(&*view)));
         window.makeFirstResponder(Some(&view));
         let panel = Panel::new(is_first_run, window.backingScaleFactor());
-        Self { window, scroller, view, picture, surface: None, panel, reader, title: String::new(), is_placed: false, is_stale: true, picking: None, save: None }
+        Self { window, scroller, view, picture, surface: None, panel, reader, title: String::new(), is_placed: false, is_stale: true, picking: None, save: None, has_focus: false }
     }
 
     pub fn tree(&self) -> accesskit::TreeUpdate {
         reader::tree(&self.panel, 0.0, &self.title)
+    }
+
+    /// While a shortcut is chosen.
+    pub fn takes_all_keys(&mut self) -> bool {
+        self.panel.takes_all_keys(self.has_focus)
     }
 
     /// Something changed: look at everything again.
@@ -416,6 +451,11 @@ fn press(p: &mut Program, msg: &Msg) {
         Request::Act(action) => p.act(action),
         Request::PickColor(i) => later(move || pick_color(i)),
         Request::PickFont => later(open_fonts),
+        Request::Keys(command, keys) => {
+            if let Some(action) = s.panel.choose_keys(&p.app, command, Ok(keys), shortcuts::check) {
+                p.act(action);
+            }
+        }
         Request::Close => {
             let window = s.window.clone();
             later(move || window.close());
@@ -482,6 +522,34 @@ pub fn set_font(name: String) {
         s.panel.set_font(app, name);
         s.save_soon();
     });
+}
+
+/// True when a key that goes down is for a shortcut that is being chosen, and nothing else may be done with it.
+fn shortcut_key(event: &NSEvent) -> bool {
+    let is_down = |flag| event.modifierFlags().contains(flag);
+    let held = Held {
+        control: is_down(NSEventModifierFlags::Control),
+        alt: is_down(NSEventModifierFlags::Option),
+        shift: is_down(NSEventModifierFlags::Shift),
+        command: is_down(NSEventModifierFlags::Command),
+    };
+    let (code, is_repeat) = (event.keyCode(), event.isARepeat());
+    let is_ours = read(|p| p.settings.as_ref().is_some_and(|s| s.panel.wants_key(code, held, is_repeat))).unwrap_or(false);
+    if is_ours {
+        with(move |p| {
+            let Some(s) = &mut p.settings else { return };
+            if let Some(action) = s.panel.key_down(&p.app, code, held, is_repeat, shortcuts::check) {
+                p.act(action);
+            }
+        });
+    }
+    is_ours
+}
+
+fn keys_let_go() {
+    if read(|p| p.settings.as_ref().is_some_and(|s| s.panel.are_keys_down)).unwrap_or(false) {
+        here(|s, _| s.panel.are_keys_down = false);
+    }
 }
 
 /// False when the key means nothing here.

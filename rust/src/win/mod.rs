@@ -2,6 +2,7 @@
 //! others, which send an [`Event`] when they are done.
 
 mod bar;
+mod hotkeys;
 pub mod letters;
 mod media;
 mod old_version;
@@ -13,10 +14,12 @@ mod shell;
 use crate::app::lookup::Sources;
 use crate::app::{jobs, Action, App, Effect, Event, Job};
 use crate::http::Internet;
+use crate::shortcuts::{Command, Shortcuts};
 use crate::storage::{log_error, Storage};
 use crate::update;
 use crate::util::now_ms;
 use bar::Bar;
+use hotkeys::Hotkeys;
 use letters::Letters;
 use search_window::SearchWindow;
 use settings_window::{bring_to_front, SettingsWindow};
@@ -32,15 +35,12 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_CLASS_ALREADY_EXIST
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: PCWSTR = w!("LyricsMarqueeMain");
 const WM_EVENT: u32 = WM_APP + 3;
 const WM_SHOW_SETTINGS: u32 = WM_APP + 4;
 const APP_TIMER: usize = 1;
-const HOTKEY_VISIBLE: i32 = 1;
-const HOTKEY_PLAY: i32 = 2;
 
 pub struct Program {
     app: App,
@@ -53,7 +53,8 @@ pub struct Program {
     settings: Option<SettingsWindow>,
     search: Option<SearchWindow>,
     sources: Arc<Sources>,
-    play_pause: Sender<media::Wake>,
+    hotkeys: Hotkeys,
+    players: Sender<media::Wake>,
 }
 
 type Task = Box<dyn FnOnce(&mut Program)>;
@@ -140,7 +141,7 @@ fn register_class(name: PCWSTR, handle: Handler, style: WNDCLASS_STYLES) -> Resu
 }
 
 impl Program {
-    fn new(app: App, window: HWND, play_pause: Sender<media::Wake>, dir: &std::path::Path) -> Result<Self> {
+    fn new(app: App, window: HWND, players: Sender<media::Wake>, dir: &std::path::Path) -> Result<Self> {
         Ok(Self {
             letters: Letters::new(app.lang())?,
             letters_for: app.lang(),
@@ -152,7 +153,8 @@ impl Program {
             settings: None,
             search: None,
             sources: Arc::new(Sources::new(Arc::new(Internet::default()), dir)),
-            play_pause,
+            hotkeys: Hotkeys::new(window),
+            players,
         })
     }
 
@@ -176,6 +178,7 @@ impl Program {
                 self.letters = letters;
             }
         }
+        self.listen_for_shortcuts();
         if let Some(settings) = &mut self.settings {
             settings.update(&self.app, &mut self.letters);
         }
@@ -196,6 +199,15 @@ impl Program {
         }
         // Last, as it has the most to do: if something breaks down here, everything else is up to date
         self.bar.update(&self.app, &mut self.letters);
+    }
+
+    /// For those in the settings, but not while the settings window wants every key for itself.
+    fn listen_for_shortcuts(&mut self) {
+        let is_choosing = self.settings.as_mut().is_some_and(SettingsWindow::takes_all_keys);
+        let works = self.hotkeys.listen(if is_choosing { Shortcuts::NONE } else { self.app.settings.shortcuts });
+        if let Some(works) = works.filter(|_| !is_choosing) {
+            self.app.shortcuts_ok = works;
+        }
     }
 
     fn run(&mut self, effect: Effect) {
@@ -261,8 +273,8 @@ impl Program {
     }
 
     fn start(&self, job: Job) {
-        if let Job::PlayPause = job {
-            let _ = self.play_pause.send(media::Wake::PlayPause);
+        if let Job::Press(button) = job {
+            let _ = self.players.send(media::Wake::Press(button));
             return;
         }
         jobs::start(job, self.sources.clone(), send);
@@ -282,7 +294,11 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
             let at = POINT { x: w.0 as i16 as i32, y: (w.0 >> 16) as i16 as i32 };
             shell::open_menu(window, at)
         }
-        WM_HOTKEY => with(move |p| p.act(if w.0 as i32 == HOTKEY_PLAY { Action::PlayPause } else { Action::ToggleVisible })),
+        WM_HOTKEY => with(move |p| {
+            if let Some(command) = Command::ALL.get(w.0) {
+                p.act(command.action());
+            }
+        }),
         WM_SHOW_SETTINGS => with(|p| p.act(Action::OpenSettings)),
         WM_DISPLAYCHANGE => with(|p| {
             p.bar.forget_picture();
@@ -371,11 +387,6 @@ fn try_run(dir: PathBuf) -> Result<()> {
 
     let mut app = App::new(Storage::new(dir.clone()), &shell::locale(), now_ms());
     app.auto_launch = shell::starts_with_windows(shell::STARTUP);
-    // SAFETY: plain calls for our own window
-    unsafe {
-        app.shortcut_ok = RegisterHotKey(Some(window), HOTKEY_VISIBLE, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'L' as u32).is_ok();
-        app.play_shortcut_ok = RegisterHotKey(Some(window), HOTKEY_PLAY, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'P' as u32).is_ok();
-    }
     let wakes = channel();
     let program = Program::new(app, window, wakes.0.clone(), &dir)?;
     PROGRAM.with_borrow_mut(|p| *p = Some(program));

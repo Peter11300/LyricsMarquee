@@ -1,9 +1,11 @@
 //! A player without sound, to try the program out: `fake_player <title> <artist> <length> <start> <seconds to run>`.
 //! More songs may follow, each `<title> <length> <seconds to run>`; it prints when each of them begins.
-//! Windows shows it like any other; it understands play / pause.
+//! Windows shows it like any other; it understands play / pause, and "next" as long as more songs follow. It never has a
+//! "previous" button, like a video in a browser.
 
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use windows::core::{factory, w, HSTRING};
@@ -50,7 +52,14 @@ fn main() -> windows::core::Result<()> {
     };
     let tell = Arc::new(tell);
     let (shared, answer) = (state.clone(), tell.clone());
-    controls.ButtonPressed(&TypedEventHandler::new(move |controls: windows::core::Ref<SystemMediaTransportControls>, _| {
+    let is_skipped = Arc::new(AtomicBool::new(false));
+    let skip = is_skipped.clone();
+    controls.ButtonPressed(&TypedEventHandler::new(move |controls: windows::core::Ref<SystemMediaTransportControls>, pressed: windows::core::Ref<SystemMediaTransportControlsButtonPressedEventArgs>| {
+        if pressed.ok()?.Button()? == SystemMediaTransportControlsButton::Next {
+            println!("next");
+            skip.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
         let mut s = shared.lock().unwrap();
         *s = (s.0 + if s.2 { s.1.elapsed().as_secs_f64() } else { 0.0 }, Instant::now(), !s.2);
         println!("{}", if s.2 { "play" } else { "pause" });
@@ -61,7 +70,8 @@ fn main() -> windows::core::Result<()> {
     let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
     println!("{} {}", now(), args.first().map_or("晴天", |a| a));
     loop {
-        if Instant::now() >= end {
+        controls.SetIsNextEnabled(args.len() >= next + 3)?;
+        if is_skipped.swap(false, Ordering::Relaxed) || Instant::now() >= end {
             if args.len() < next + 3 {
                 break;
             }

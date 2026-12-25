@@ -2,6 +2,7 @@
 
 use crate::appearance::{number, Appearance};
 use crate::geometry::{Place, Shape};
+use crate::shortcuts::Shortcuts;
 use crate::user_file::Object;
 use serde_json::{json, Value};
 
@@ -89,6 +90,7 @@ pub struct Settings {
     pub custom_bounds: Option<(f64, f64)>,
     /// Set by pulling the side handles of the lyrics bar; `None` = automatic.
     pub custom_width: Option<f64>,
+    pub shortcuts: Shortcuts,
     /// Everything as it was stored, with what this version does not know.
     stored: Object,
 }
@@ -139,6 +141,7 @@ impl Settings {
             lyric_offset_sec: num("lyricOffsetSec", 0.0),
             custom_bounds,
             custom_width: get("customWidth").and_then(number).filter(|w| *w > 0.0),
+            shortcuts: Shortcuts::read(get("shortcuts")),
             stored,
         }
     }
@@ -174,6 +177,7 @@ impl Settings {
             "lyricOffsetSec": self.lyric_offset_sec,
             "customBounds": self.custom_bounds.map(|(x, y)| json!({ "x": whole(x), "y": whole(y) })),
             "customWidth": self.custom_width.map(whole),
+            "shortcuts": self.shortcuts.to_json(),
         });
         let mut all = self.stored.clone();
         all.extend(known.as_object().expect("written above").clone());
@@ -216,6 +220,7 @@ fn whole(n: f64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shortcuts::{Command, Keys};
 
     fn object(value: Value) -> Object {
         value.as_object().unwrap().clone()
@@ -231,6 +236,7 @@ mod tests {
 
     #[test]
     fn what_is_written_is_read_back_with_everything_unknown() {
+        let keys = |n| crate::shortcuts::tests::others(n).label();
         let stored = object(json!({
             "language": "ja", "isVisible": false, "displayMode": "continuousTicker", "visualStyle": "transparentText", "position": "custom", "visibleLines": "fullscreen",
             "fontSize": 32, "opacity": 0.55, "marqueeSpeed": "fast", "convertTraditional": false, "showTrackBadge": false, "showNextLine": false, "wordByWord": false,
@@ -238,6 +244,7 @@ mod tests {
             "dismissedUpdateVersion": "1.9.0", "dismissedUpdateAt": 1766000000000i64, "hasSeenWelcome": true, "engineAutoInstallTries": 2, "engineCheckedAt": 1766000000001i64, "ignoredSources": ["Edge", "系統播放"],
             "lyricOffsetSec": -1.5, "customBounds": { "x": -300, "y": 40 }, "customWidth": 777, "fromTheFuture": [1, 2],
             "appearance": { "activeColor": "#112233", "textColor": "#445566", "accentColor": "#778899", "bgColor": "#aabbcc", "radius": 7, "weight": 800, "fontFamily": "Noto Sans" },
+            "shortcuts": { "visible": keys(0), "playPause": "", "previous": keys(1), "next": keys(2) },
         }));
         let settings = Settings::read(stored.clone());
         assert_eq!(settings.to_object(), stored);
@@ -248,10 +255,20 @@ mod tests {
 
     #[test]
     fn damaged_values_do_not_reach_the_screen() {
-        let bad = json!({ "fontSize": -4, "opacity": 7, "visibleLines": 5000, "position": 3, "customBounds": { "x": "a" }, "customWidth": -1, "ignoredSources": "Edge", "language": null, "isVisible": "no" });
+        let bad = json!({ "fontSize": -4, "opacity": 7, "visibleLines": 5000, "position": 3, "customBounds": { "x": "a" }, "customWidth": -1, "ignoredSources": "Edge", "language": null, "isVisible": "no", "shortcuts": 7 });
         let s = Settings::read(object(bad));
         assert_eq!((s.font_size, s.opacity, s.visible_lines, s.position), (12.0, 1.0, Lines::Count(5), Position::Bottom));
         assert!(s.custom_bounds.is_none() && s.custom_width.is_none() && s.ignored_sources.is_empty() && s.is_visible);
-        assert_eq!(s.language, "auto");
+        assert_eq!((s.language.as_str(), s.shortcuts), ("auto", Shortcuts::default()));
+    }
+
+    /// Written before the shortcuts could be chosen.
+    #[test]
+    fn older_settings_keep_the_shortcuts_they_had() {
+        let mut old = Settings::new("en").to_object();
+        assert!(old.remove("shortcuts").is_some());
+        let label = |command| Settings::read(old.clone()).shortcuts.get(command).map(Keys::label);
+        let (visible, play) = if cfg!(target_os = "macos") { ("⇧⌘L", "⌥⌘P") } else { ("Ctrl+Shift+L", "Ctrl+Alt+P") };
+        assert_eq!((label(Command::Visible).as_deref(), label(Command::PlayPause).as_deref()), (Some(visible), Some(play)));
     }
 }

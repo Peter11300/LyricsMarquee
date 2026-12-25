@@ -18,7 +18,9 @@ use crate::appearance::Appearance;
 use crate::i18n;
 use crate::mv_sync::{EngineError, MvSync};
 use crate::offsets::{get_offset, with_offset};
+use crate::play_pause::Button;
 use crate::settings::{DisplayMode, Lines, Position, Settings, Speed, VisualStyle};
+use crate::shortcuts::{Command, Keys};
 use crate::storage::{Storage, SETTINGS, TRACK_OFFSETS};
 use crate::title_cleaner::strip_platform_suffix;
 use crate::track_parser::{is_likely_non_music, manual_lock_released, parse_track_metadata};
@@ -39,8 +41,6 @@ pub const NOTICE_MS: f64 = 1800.0;
 
 /// The name of every player that is not one of the well-known ones; also what the settings file calls them.
 pub const SYSTEM_SOURCE: &str = "系統播放";
-const SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⇧⌘L" } else { "Ctrl+Shift+L" };
-const PLAY_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌥⌘P" } else { "Ctrl+Alt+P" };
 /// Every Mac program has these two; on Windows there is nothing like it.
 const SETTINGS_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘," } else { "" };
 const QUIT_SHORTCUT_LABEL: &str = if cfg!(target_os = "macos") { "⌘Q" } else { "" };
@@ -77,7 +77,8 @@ pub enum Job {
     EngineStatus,
     /// Also when there is one already, to see whether it is the newest.
     EngineInstall { even_beside_others: bool },
-    PlayPause,
+    /// In the player whose song is on the bar.
+    Press(Button),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +106,8 @@ pub enum Event {
     /// True: there is another one now.
     EngineInstalled(Result<bool, EngineError>),
     EngineTrouble(Option<String>),
-    PlayPause(bool),
+    /// False: the player did not do it.
+    Pressed(Button, bool),
 }
 
 /// For whoever owns the windows.
@@ -132,7 +134,8 @@ pub enum Effect {
 /// What the user can do from the menu, the settings window or a shortcut.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    PlayPause,
+    /// In the player whose song is on the bar.
+    Press(Button),
     OpenSettings,
     OpenSearch,
     ToggleVisible,
@@ -173,6 +176,7 @@ pub enum Change {
     HideFullscreen(bool),
     AutoMvSync(bool),
     AutoUpdates(bool),
+    Shortcut(Command, Option<Keys>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -239,9 +243,8 @@ pub struct App {
     notice_until: Option<f64>,
     copied_until: Option<f64>,
 
-    /// False when another program already owns the shortcut.
-    pub shortcut_ok: bool,
-    pub play_shortcut_ok: bool,
+    /// For each [`Command`]: false when another program already owns its shortcut.
+    pub shortcuts_ok: [bool; 4],
     pub auto_launch: bool,
     /// macOS: whether media-control was found. `None` where it is not needed.
     pub media_control: Option<bool>,
@@ -290,8 +293,7 @@ impl App {
             pause_hide_at: None,
             notice_until: None,
             copied_until: None,
-            shortcut_ok: true,
-            play_shortcut_ok: true,
+            shortcuts_ok: [true; 4],
             auto_launch: false,
             media_control: None,
             engine: Engine::default(),
@@ -433,11 +435,9 @@ impl App {
             Event::Lyrics { id, result } => self.on_lyrics(id, result),
             Event::Words { id, result } => self.on_words(id, result),
             Event::Sync { id, result } => self.on_sync(id, result),
-            Event::PlayPause(worked) => {
-                if !worked {
-                    self.notice(self.t("playPauseFailed"));
-                }
-            }
+            // Another song is noticed like one the player goes on to by itself
+            Event::Pressed(_, true) => {}
+            Event::Pressed(button, false) => self.notice(self.t(if button == Button::PlayPause { "playPauseFailed" } else { "skipFailed" })),
             Event::EngineReady(is_ready) => self.on_engine_ready(is_ready),
             Event::EngineProgress(percent) => self.engine.progress = Some(percent),
             Event::EngineInstalled(result) => self.on_engine_installed(result),
@@ -453,7 +453,7 @@ impl App {
     pub fn act(&mut self, action: Action, now: f64) {
         self.now = now;
         match action {
-            Action::PlayPause => self.begin(Job::PlayPause),
+            Action::Press(button) => self.begin(Job::Press(button)),
             Action::OpenSettings => self.effects.push(Effect::OpenSettings { first_run: false }),
             Action::OpenSearch => self.effects.push(Effect::OpenSearch),
             Action::ToggleVisible => self.toggle_visible(),
@@ -544,6 +544,10 @@ impl App {
             Change::HideFullscreen(on) => s.hide_when_fullscreen = on,
             Change::AutoMvSync(on) => s.auto_mv_sync = on,
             Change::AutoUpdates(on) => s.auto_check_updates = on,
+            Change::Shortcut(command, keys) => {
+                s.shortcuts.set(command, keys);
+                self.shortcuts_ok[command as usize] = true; // until the system says otherwise
+            }
         }
         self.save_settings();
         match change {
@@ -570,7 +574,8 @@ impl App {
                 self.cancel_sync();
             }
             Change::AutoUpdates(_) => self.schedule_update_checks(),
-            Change::Language(_) | Change::Opacity(_) | Change::Look(..) | Change::Speed(_) | Change::NextLine(_) => {}
+            // The windows listen for whatever shortcuts are in the settings
+            Change::Shortcut(..) | Change::Language(_) | Change::Opacity(_) | Change::Look(..) | Change::Speed(_) | Change::NextLine(_) => {}
         }
     }
 

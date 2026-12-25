@@ -9,7 +9,7 @@ use crate::update;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
-/// Not for [`Job::PlayPause`]: that belongs to whoever talks to the players.
+/// Not for [`Job::Press`]: that belongs to whoever talks to the players.
 pub fn start(job: Job, sources: Arc<Sources>, send: fn(Event)) {
     std::thread::spawn(move || {
         let may_ask_video = matches!(job, Job::Lyrics { .. } | Job::Sync { .. });
@@ -27,7 +27,7 @@ pub fn start(job: Job, sources: Arc<Sources>, send: fn(Event)) {
                 let result = guarded(|| Ok(sources.mv.install_engine(even_beside_others, &mut |percent| send(Event::EngineProgress(percent)))));
                 Event::EngineInstalled(result.unwrap_or_else(|err| Err(EngineError { message: err.to_string(), is_unusable: false })))
             }
-            Job::PlayPause => return,
+            Job::Press(_) => return,
         });
         if may_ask_video {
             send(Event::EngineTrouble(sources.mv.engine_trouble()));

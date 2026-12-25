@@ -17,6 +17,8 @@ mod timer;
 use crate::app::lookup::Sources;
 use crate::app::{jobs, Action, App, Effect, Event, Job};
 use crate::http::Internet;
+use crate::play_pause::Button;
+use crate::shortcuts::{Command, Shortcuts};
 use crate::storage::{log_error, Storage};
 use crate::update;
 use crate::util::{now_ms, sha1_hex};
@@ -40,8 +42,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use timer::{later, Timer};
 
-const SHORTCUT_VISIBLE: u32 = 1;
-const SHORTCUT_PLAY: u32 = 2;
 /// How a second start tells the first one to show its settings.
 const SHOW: &str = "com.lyricsmarquee.app.show";
 
@@ -55,7 +55,7 @@ pub struct Program {
     settings: Option<SettingsWindow>,
     search: Option<SearchWindow>,
     sources: Arc<Sources>,
-    play_pause: Sender<()>,
+    players: Sender<Button>,
     /// With the time it is for.
     deadline: Option<(f64, Timer)>,
 }
@@ -140,7 +140,7 @@ fn draw_bar() {
 }
 
 impl Program {
-    fn new(app: App, play_pause: Sender<()>, dir: &Path, mtm: MainThreadMarker) -> Self {
+    fn new(app: App, players: Sender<Button>, dir: &Path, mtm: MainThreadMarker) -> Self {
         Self {
             letters: Letters::new(app.lang()),
             letters_for: app.lang(),
@@ -150,7 +150,7 @@ impl Program {
             settings: None,
             search: None,
             sources: Arc::new(Sources::new(Arc::new(Internet::default()), dir)),
-            play_pause,
+            players,
             deadline: None,
         }
     }
@@ -173,6 +173,7 @@ impl Program {
             // Chinese and Japanese share characters that look different
             self.letters = Letters::new(self.letters_for);
         }
+        self.listen_for_shortcuts();
         if let Some(settings) = &mut self.settings {
             settings.update(&self.app, &mut self.letters);
         }
@@ -188,10 +189,19 @@ impl Program {
         self.bar.update(&self.app, &mut self.letters);
     }
 
+    /// For those in the settings, but not while the settings window wants every key for itself.
+    fn listen_for_shortcuts(&mut self) {
+        let is_choosing = self.settings.as_mut().is_some_and(SettingsWindow::takes_all_keys);
+        let works = shortcuts::listen_for(if is_choosing { Shortcuts::NONE } else { self.app.settings.shortcuts });
+        if let Some(works) = works.filter(|_| !is_choosing) {
+            self.app.shortcuts_ok = works;
+        }
+    }
+
     fn run(&mut self, effect: Effect) {
         match effect {
-            Effect::Start(Job::PlayPause) => {
-                let _ = self.play_pause.send(()); // that thread lives as long as the program
+            Effect::Start(Job::Press(button)) => {
+                let _ = self.players.send(button); // that thread lives as long as the program
             }
             Effect::Start(job) => jobs::start(job, self.sources.clone(), send),
             Effect::Layout => {} // `settle` looks at the place every time
@@ -248,11 +258,13 @@ fn tick() {
 }
 
 fn shortcut(id: u32) {
-    with(move |p| p.act(if id == SHORTCUT_PLAY { Action::PlayPause } else { Action::ToggleVisible }));
+    if let Some(command) = Command::ALL.get(id as usize) {
+        with(|p| p.act(command.action()));
+    }
 }
 
 fn shortcut_lost(id: u32) {
-    with(move |p| *(if id == SHORTCUT_PLAY { &mut p.app.play_shortcut_ok } else { &mut p.app.shortcut_ok }) = false);
+    with(move |p| p.app.shortcuts_ok[id as usize] = false);
 }
 
 define_class!(
@@ -357,14 +369,14 @@ fn on_its_own(work: impl Fn() + Send + 'static) {
     });
 }
 
-/// Returns what presses play / pause.
-fn watch_players() -> Sender<()> {
+/// Returns what presses the buttons of the players.
+fn watch_players() -> Sender<Button> {
     let ((wake, wakes), (press, presses)) = (channel(), channel());
     let heard = media::listen_always(wake.clone());
     let last = media::Last::default();
     let seen = last.clone();
     on_its_own(move || media::watch(&wakes, &heard, &seen, send));
-    on_its_own(move || media::play_and_pause(&presses, &last, &wake, send));
+    on_its_own(move || media::obey_presses(&presses, &last, &wake, send));
     press
 }
 
@@ -389,8 +401,6 @@ fn run_with(dir: &Path, mtm: MainThreadMarker) {
     app.auto_launch = shell::launches_at_login();
     app.media_control = Some(media::media_control().is_some());
     shortcuts::listen(shortcut);
-    app.shortcut_ok = shortcuts::register(SHORTCUT_VISIBLE, shortcuts::KEY_L, shortcuts::COMMAND | shortcuts::SHIFT);
-    app.play_shortcut_ok = shortcuts::register(SHORTCUT_PLAY, shortcuts::KEY_P, shortcuts::COMMAND | shortcuts::OPTION);
     let program = Program::new(app, watch_players(), dir, mtm);
     PROGRAM.with_borrow_mut(|p| *p = Some(program));
     with(|p| p.app.start());

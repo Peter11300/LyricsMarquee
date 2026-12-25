@@ -11,9 +11,10 @@ pub mod offsets;
 pub mod overlay;
 pub mod paint;
 pub mod panel;
-mod play_pause;
+pub mod play_pause;
 pub mod reader;
 pub mod settings;
+pub mod shortcuts;
 pub mod storage;
 #[cfg(test)]
 mod testing;

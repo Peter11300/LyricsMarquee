@@ -158,19 +158,31 @@ fn add_choice(choice: Choice) -> usize {
     })
 }
 
+/// Those that write nothing have characters of their own in menus.
+fn menu_key(name: &str) -> String {
+    let named = [
+        ("↑", 0xf700), ("↓", 0xf701), ("←", 0xf702), ("→", 0xf703), ("Home", 0xf729), ("End", 0xf72b), ("PageUp", 0xf72c), ("PageDown", 0xf72d), ("Space", 0x20),
+    ];
+    let special = named.into_iter().find(|(n, _)| *n == name).map(|(_, code)| code);
+    let code = special.or_else(|| name.strip_prefix('F')?.parse::<u32>().ok().map(|n| 0xf703 + n));
+    code.and_then(char::from_u32).map_or_else(|| name.to_lowercase(), String::from) // a capital letter would mean Shift once more
+}
+
 /// "⇧⌘L" as macOS wants it. It draws them at the right end of the menu.
 fn keys_of(shortcut: &str) -> (String, NSEventModifierFlags) {
     let mut modifiers = NSEventModifierFlags::empty();
-    let mut key = String::new();
-    for c in shortcut.chars() {
-        match c {
-            '⌘' => modifiers |= NSEventModifierFlags::Command,
-            '⇧' => modifiers |= NSEventModifierFlags::Shift,
-            '⌥' => modifiers |= NSEventModifierFlags::Option,
-            _ => key.extend(c.to_lowercase()), // a capital letter would mean Shift once more
-        }
-    }
-    (key, modifiers)
+    let key = shortcut.trim_start_matches(|c| {
+        let modifier = match c {
+            '⌘' => NSEventModifierFlags::Command,
+            '⇧' => NSEventModifierFlags::Shift,
+            '⌥' => NSEventModifierFlags::Option,
+            '⌃' => NSEventModifierFlags::Control,
+            _ => return false,
+        };
+        modifiers |= modifier;
+        true
+    });
+    (menu_key(key), modifiers)
 }
 
 fn fill(menu: &NSMenu, items: Vec<Item>) {
@@ -192,7 +204,7 @@ fn fill(menu: &NSMenu, items: Vec<Item>) {
             }
             Item::Entry { text, shortcut, mark, is_enabled, action } => {
                 let item = entry(&text, Some(add_choice(Choice::Act(action))), mtm);
-                let (key, modifiers) = keys_of(shortcut);
+                let (key, modifiers) = keys_of(&shortcut);
                 item.setKeyEquivalent(&NSString::from_str(&key));
                 item.setKeyEquivalentModifierMask(modifiers);
                 item.setEnabled(is_enabled);
@@ -434,6 +446,9 @@ mod tests {
         assert_eq!(keys_of("⇧⌘L"), ("l".into(), Keys::Shift | Keys::Command));
         assert_eq!(keys_of("⌥⌘P"), ("p".into(), Keys::Option | Keys::Command));
         assert_eq!(keys_of("⌘,"), (",".into(), Keys::Command));
+        assert_eq!(keys_of("⌃⌥F9"), ("\u{f70c}".into(), Keys::Control | Keys::Option));
+        assert_eq!(keys_of("⌃⌥F"), ("f".into(), Keys::Control | Keys::Option));
+        assert_eq!((keys_of("⌥⌘PageDown").0, keys_of("⌥⌘←").0), ("\u{f72d}".into(), "\u{f702}".into()));
         assert_eq!(keys_of(""), (String::new(), Keys::empty()));
     }
 

@@ -8,6 +8,7 @@ use crate::appearance::{sanitize_font, Rgb};
 use crate::geometry::Rect;
 use crate::paint::Canvas;
 use crate::panel::{Msg, Panel, Request, Slider, WIDTH};
+use crate::shortcuts::{Held, Keys};
 use windows::core::{w, Result, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
@@ -15,6 +16,7 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, InvalidateRect
 use windows::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
 use windows::Win32::UI::Controls::{GetComboBoxInfo, SetScrollInfo, COMBOBOXINFO, SetWindowTheme, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetSystemMetricsForDpi};
+use windows::Win32::UI::Input::Ime::{ImmAssociateContext, HIMC};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -38,6 +40,7 @@ pub struct SettingsWindow {
     /// Of the visible part, in pixels
     view: (f64, f64),
     fonts: Option<HWND>,
+    has_focus: bool,
 }
 
 /// So that the title bar fits to the dark content.
@@ -64,10 +67,18 @@ impl SettingsWindow {
         let window = unsafe {
             let window = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("LyricsMarquee"), STYLE | WS_VSCROLL, 0, 0, 0, 0, None, None, None, None)?;
             let _ = SetWindowTheme(window, w!("DarkMode_Explorer"), None);
+            // Nothing is written here, and an input method would keep keys for itself that are to become a shortcut. The
+            // other windows have their own as before.
+            ImmAssociateContext(window, HIMC::default());
             window
         };
         darken(window);
-        Ok(Self { window, reader: Reader::new(window), panel: Panel::new(is_first_run, scale), surface: None, title: String::new(), scroll: 0.0, view: (0.0, 0.0), fonts: None })
+        Ok(Self { window, reader: Reader::new(window), panel: Panel::new(is_first_run, scale), surface: None, title: String::new(), scroll: 0.0, view: (0.0, 0.0), fonts: None, has_focus: false })
+    }
+
+    /// While a shortcut is chosen.
+    pub fn takes_all_keys(&mut self) -> bool {
+        self.panel.takes_all_keys(self.has_focus)
     }
 
     /// Something changed: look at everything again.
@@ -212,6 +223,11 @@ fn press(p: &mut Program, msg: &Msg) {
         Request::Act(action) => p.act(action),
         Request::PickColor(i) => post(WM_PICK_COLOR, i),
         Request::PickFont => post(WM_PICK_FONT, 0),
+        Request::Keys(command, keys) => {
+            if let Some(action) = s.panel.choose_keys(&p.app, command, Ok(keys), |keys| p.hotkeys.check(keys)) {
+                p.act(action);
+            }
+        }
         Request::Close => post(WM_CLOSE, 0),
         Request::Nothing => {}
     }
@@ -302,6 +318,39 @@ fn font_was_chosen(list: HWND) {
         s.panel.set_font(app, name);
         s.save_soon();
     });
+}
+
+/// The key of a message about it, also when an input method has taken it.
+fn code_of(w: WPARAM, l: LPARAM) -> VIRTUAL_KEY {
+    match VIRTUAL_KEY(w.0 as u16) {
+        // SAFETY: plain call
+        VK_PROCESSKEY => VIRTUAL_KEY(unsafe { MapVirtualKeyW((l.0 >> 16 & 0xff) as u32, MAPVK_VSC_TO_VK) } as u16),
+        code => code,
+    }
+}
+
+/// True when a key that goes down is for a shortcut that is being chosen, and nothing else may be done with it.
+fn shortcut_key(w: WPARAM, l: LPARAM) -> bool {
+    // SAFETY: plain calls
+    let is_down = |keys: &[VIRTUAL_KEY]| keys.iter().any(|key| unsafe { GetKeyState(key.0.into()) } < 0);
+    let held = Held { control: is_down(&[VK_CONTROL]), alt: is_down(&[VK_MENU]), shift: is_down(&[VK_SHIFT]), command: is_down(&[VK_LWIN, VK_RWIN]) };
+    let (code, is_repeat) = (code_of(w, l), l.0 >> 30 & 1 == 1);
+    if !read(|p| p.settings.as_ref().is_some_and(|s| s.panel.wants_key(code.0, held, is_repeat))).unwrap_or(false) {
+        return false;
+    }
+    if ![VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].contains(&code) {
+        with(move |p| {
+            let Some(s) = &mut p.settings else { return };
+            if let Some(action) = s.panel.key_down(&p.app, code.0, held, is_repeat, |keys: Keys| p.hotkeys.check(keys)) {
+                p.act(action);
+            }
+        });
+    }
+    true
+}
+
+fn is_choosing_shortcut() -> bool {
+    read(|p| p.settings.as_ref().is_some_and(|s| s.panel.recording.is_some() || s.panel.are_keys_down)).unwrap_or(false)
 }
 
 fn key(code: VIRTUAL_KEY) {
@@ -454,6 +503,10 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
                 });
             });
         }
+        // Also those with Alt, which Windows would look for in a menu
+        WM_KEYDOWN | WM_SYSKEYDOWN if shortcut_key(w, l) => {}
+        WM_KEYUP | WM_SYSKEYUP if is_choosing_shortcut() => here(|s, _| s.panel.are_keys_down = false),
+        WM_SYSCHAR if is_choosing_shortcut() => {}
         WM_KEYDOWN => key(VIRTUAL_KEY(w.0 as u16)),
         WM_TIMER => with(|p| {
             let Some(s) = &mut p.settings else { return };
@@ -476,7 +529,10 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
                 _ => {}
             }
         }
-        WM_SETFOCUS | WM_KILLFOCUS => here(move |s, _| s.reader.window_has_focus(message == WM_SETFOCUS)),
+        WM_SETFOCUS | WM_KILLFOCUS => here(move |s, _| {
+            s.has_focus = message == WM_SETFOCUS;
+            s.reader.window_has_focus(s.has_focus);
+        }),
         WM_GETOBJECT => {
             let mut answer = None;
             super::quietly(|p| answer = p.settings.as_mut().and_then(|s| s.reader.object(w, l, &s.panel, s.scroll, &s.title)));
@@ -522,4 +578,144 @@ unsafe extern "system" fn handle(window: HWND, message: u32, w: WPARAM, l: LPARA
         _ => return unsafe { DefWindowProcW(window, message, w, l) },
     }
     LRESULT(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{hotkeys::tests::my_turn, tests::with_program, PROGRAM};
+    use super::*;
+    use crate::app::{Action, Change};
+    use crate::shortcuts::{tests::others, Command, Shortcuts};
+
+    /// Goes the way of real messages, but only this window gets them: nobody's keyboard is touched, nothing is shown.
+    struct Bench(HWND);
+
+    impl Bench {
+        fn new() -> Self {
+            with(|p| {
+                // Those of a program that may be running are left alone
+                p.app.settings.shortcuts = Shortcuts::NONE;
+                p.app.act(Action::Set(Change::Shortcut(Command::Next, Some(others(1)))), 0.0);
+                p.settings = Some(SettingsWindow::new(false).unwrap());
+            });
+            let bench = Self(read(|p| p.settings.as_ref().unwrap().window).unwrap());
+            bench.send(WM_SETFOCUS, VIRTUAL_KEY(0), 0);
+            bench
+        }
+        fn send(&self, message: u32, key: VIRTUAL_KEY, l: isize) {
+            // SAFETY: a message to our own window, on its thread
+            unsafe { SendMessageW(self.0, message, Some(WPARAM(key.0 as usize)), Some(LPARAM(l))) };
+        }
+        fn hold(&self, keys: &[VIRTUAL_KEY]) {
+            let mut state = [0u8; 256];
+            keys.iter().for_each(|key| state[key.0 as usize] = 0x80);
+            // SAFETY: what this thread takes for the state of the keyboard, not that of anybody else
+            unsafe { SetKeyboardState(&state) }.unwrap();
+        }
+        fn press(&self, msg: Msg) {
+            with(move |p| press(p, &msg));
+        }
+        fn keys(&self) -> Option<Keys> {
+            read(|p| p.app.settings.shortcuts.get(Command::Next)).unwrap()
+        }
+        /// Whether Windows would tell us of these keys: then nobody else can have them.
+        fn is_heard(&self, keys: Keys) -> bool {
+            read(|p| p.hotkeys.check(keys)).unwrap().is_some()
+        }
+        fn is_waiting(&self) -> bool {
+            is_choosing_shortcut()
+        }
+    }
+
+    const REPEAT: isize = 1 << 30;
+
+    #[test]
+    fn new_keys_are_pressed_in_the_window_and_heard_when_they_are_let_go() {
+        let _turn = my_turn();
+        let dir = crate::user_file::tests::TempDir::new();
+        with_program(&dir.0, || {
+            let b = Bench::new();
+            let (old, new) = (others(1), others(2));
+            assert!(b.is_heard(old));
+            b.press(Msg::Record(Command::Next));
+            assert!(b.is_waiting() && !b.is_heard(old), "it would be taken away from the window");
+
+            b.hold(&[VK_CONTROL]);
+            b.send(WM_KEYDOWN, VK_CONTROL, 0);
+            b.hold(&[VK_CONTROL, VK_SHIFT]);
+            b.send(WM_KEYDOWN, VK_SHIFT, 0);
+            b.hold(&[VK_CONTROL, VK_SHIFT, VK_MENU]);
+            b.send(WM_SYSKEYDOWN, VK_MENU, 0);
+            assert_eq!((b.is_waiting(), b.keys()), (true, Some(old)));
+            // An input method has taken the key; the place on the keyboard is still told
+            // SAFETY: plain call
+            let place = unsafe { MapVirtualKeyW(new.code().into(), MAPVK_VK_TO_VSC) } as isize;
+            b.send(WM_KEYDOWN, VK_PROCESSKEY, place << 16);
+            assert_eq!(b.keys(), Some(new));
+            assert!(!b.is_heard(new) && !b.is_heard(old), "still held down");
+            b.send(WM_KEYDOWN, VIRTUAL_KEY(new.code()), REPEAT);
+            assert!(!b.is_heard(new));
+            b.send(WM_KEYUP, VIRTUAL_KEY(new.code()), 0);
+            assert!(b.is_heard(new) && !b.is_heard(old) && !b.is_waiting());
+            assert!(read(|p| p.app.shortcuts_ok).unwrap()[Command::Next as usize]);
+
+            // Without Ctrl it is another message, the one that opens menus
+            b.press(Msg::Record(Command::Next));
+            b.hold(&[VK_MENU, VK_SHIFT]);
+            b.send(WM_SYSKEYDOWN, VK_F9, 0);
+            assert_eq!(b.keys().map(Keys::label).as_deref(), Some("Alt+Shift+F9"));
+            b.send(WM_SYSKEYUP, VK_F9, 0);
+            assert!(!b.is_waiting() && b.is_heard(b.keys().unwrap()));
+        });
+    }
+
+    #[test]
+    fn whatever_ends_the_choice_brings_the_shortcuts_back() {
+        let _turn = my_turn();
+        let dir = crate::user_file::tests::TempDir::new();
+        with_program(&dir.0, || {
+            let ends: [(&str, fn(&Bench)); 4] = [
+                ("Esc", |b| b.send(WM_KEYDOWN, VK_ESCAPE, 0)),
+                ("Tab", |b| b.send(WM_KEYDOWN, VK_TAB, 0)),
+                ("another window", |b| b.send(WM_KILLFOCUS, VIRTUAL_KEY(0), 0)),
+                // SAFETY: our own window
+                ("closing the window", |b| unsafe { DestroyWindow(b.0) }.unwrap()),
+            ];
+            let b = Bench::new();
+            b.hold(&[]);
+            for (what, end) in ends {
+                b.send(WM_SETFOCUS, VIRTUAL_KEY(0), 0);
+                b.press(Msg::Record(Command::Next));
+                assert!(b.is_waiting() && !b.is_heard(others(1)), "{what}");
+                end(&b);
+                assert!(!b.is_waiting() && b.is_heard(others(1)), "{what}");
+                assert_eq!(b.keys(), Some(others(1)), "{what}");
+            }
+            assert!(PROGRAM.with_borrow(|p| p.as_ref().unwrap().settings.is_none()));
+        });
+    }
+
+    #[test]
+    fn keys_another_program_has_leave_the_old_ones_working() {
+        let _turn = my_turn();
+        let dir = crate::user_file::tests::TempDir::new();
+        with_program(&dir.0, || {
+            let b = Bench::new();
+            // SAFETY: plain calls; another window stands in for another program
+            let other = unsafe {
+                let other = CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+                RegisterHotKey(Some(other), 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT, others(0).code().into()).unwrap();
+                other
+            };
+            b.press(Msg::Record(Command::Next));
+            b.hold(&[VK_CONTROL, VK_SHIFT, VK_MENU]);
+            b.send(WM_KEYDOWN, VIRTUAL_KEY(others(0).code()), 0);
+            assert_eq!((b.is_waiting(), b.keys()), (true, Some(others(1))));
+            b.hold(&[]);
+            b.send(WM_KEYDOWN, VK_ESCAPE, 0);
+            assert!(b.is_heard(others(1)));
+            // SAFETY: plain call
+            unsafe { DestroyWindow(other) }.unwrap();
+        });
+    }
 }

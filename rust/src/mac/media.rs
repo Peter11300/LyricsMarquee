@@ -7,7 +7,7 @@ use super::scripts;
 use crate::app::{Event, SYSTEM_SOURCE};
 use crate::geometry::Rect;
 use crate::mv_sync::{Programs, Run, RunError, SystemPrograms};
-use crate::play_pause::{self, press};
+use crate::play_pause::{self, press, Button};
 use crate::track_parser::{is_music_player, parse_track_metadata};
 use crate::types::Track;
 use crate::util::{now_ms, Told};
@@ -272,7 +272,7 @@ pub fn is_foreground_fullscreen() -> bool {
     is_fullscreen(&windows(), &screens(), std::process::id() as f64)
 }
 
-// ---- Play and pause ----
+// ---- The buttons of the player ----
 
 fn run(program: impl Into<PathBuf>, args: &[&str]) -> bool {
     SystemPrograms.run(&Run::new(program, args.iter().copied(), TOGGLE_WITHIN), &|| false).is_ok()
@@ -297,11 +297,15 @@ impl Player {
 }
 
 impl play_pause::Player for Player {
-    fn toggle(&self) -> bool {
+    fn obey(&self, button: Button) -> bool {
         match self {
-            // "is running": telling a closed program anything would start it
-            Self::App(name) => run("/usr/bin/osascript", &["-e", &format!("if application \"{name}\" is running then tell application \"{name}\" to playpause")]),
-            Self::Current => media_control().is_some_and(|program| run(program, &["toggle-play-pause"])),
+            Self::App(name) => run("/usr/bin/osascript", &["-e", &scripts::press(name, button)]),
+            // It fails when the program that plays does not have the button
+            Self::Current => media_control().is_some_and(|program| run(program, &[match button {
+                Button::PlayPause => "toggle-play-pause",
+                Button::Previous => "previous-track",
+                Button::Next => "next-track",
+            }])),
         }
     }
     fn is_paused(&self) -> bool {
@@ -328,12 +332,12 @@ pub type Last = Arc<Mutex<Option<Track>>>;
 
 /// Runs until all senders of `presses` are gone. Not part of [`watch`]: a browser that does not answer holds that up for
 /// seconds.
-pub fn play_and_pause(presses: &Receiver<()>, last: &Last, wake: &Sender<()>, send: impl Fn(Event)) {
+pub fn obey_presses(presses: &Receiver<Button>, last: &Last, wake: &Sender<()>, send: impl Fn(Event)) {
     let mut paused_by_us = None;
-    while presses.recv().is_ok() {
+    while let Ok(button) = presses.recv() {
         let track = locked(last).clone();
         let is_playing = track.as_ref().is_some_and(|t| t.is_playing);
-        send(Event::PlayPause(autoreleasepool(|_| press(Some(Player::of(track.as_ref())), is_playing, &mut paused_by_us, Instant::now()))));
+        send(Event::Pressed(button, autoreleasepool(|_| press(button, Some(Player::of(track.as_ref())), is_playing, &mut paused_by_us, Instant::now()))));
         let _ = wake.send(());
     }
 }

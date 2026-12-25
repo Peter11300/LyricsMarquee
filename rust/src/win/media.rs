@@ -2,7 +2,7 @@
 
 use super::shell::class_name;
 use crate::app::{Event, SYSTEM_SOURCE};
-use crate::play_pause::{press, Player};
+use crate::play_pause::{press, Button, Player};
 use crate::track_parser::{is_music_player, parse_track_metadata};
 use crate::types::Track;
 use crate::util::{now_ms, Told};
@@ -68,7 +68,7 @@ pub enum Wake {
     Look,
     /// A player came or went.
     Players,
-    PlayPause,
+    Press(Button),
 }
 
 /// Hears from Windows when a player has something new.
@@ -127,15 +127,15 @@ fn next_wake(wakes: &Receiver<Wake>, longest: Duration, is_missed: &mut bool) ->
     let mut wake = match wakes.recv_timeout(longest) {
         Err(RecvTimeoutError::Timeout) => return Ok(Wake::Look),
         Err(gone) => return Err(gone),
-        Ok(Wake::PlayPause) => return Ok(Wake::PlayPause),
+        Ok(Wake::Press(button)) => return Ok(Wake::Press(button)),
         Ok(wake) => wake,
     };
     let start = Instant::now();
     while let Ok(more) = wakes.recv_timeout(SETTLE.saturating_sub(start.elapsed())) {
         match more {
-            Wake::PlayPause => {
+            Wake::Press(_) => {
                 *is_missed = wake == Wake::Players;
-                return Ok(Wake::PlayPause);
+                return Ok(more);
             }
             Wake::Players => wake = Wake::Players,
             Wake::Look => {}
@@ -170,8 +170,15 @@ impl Player for Session {
     fn is_paused(&self) -> bool {
         is_status(self, Status::Paused)
     }
-    fn toggle(&self) -> bool {
-        self.TryTogglePlayPauseAsync().and_then(wait_for).unwrap_or(false)
+    fn obey(&self, button: Button) -> bool {
+        let controls = || self.GetPlaybackInfo().and_then(|i| i.Controls());
+        match button {
+            Button::PlayPause => self.TryTogglePlayPauseAsync(),
+            // Windows says that it worked as well when the player has no such button
+            Button::Previous if controls().and_then(|c| c.IsPreviousEnabled()).unwrap_or(false) => self.TrySkipPreviousAsync(),
+            Button::Next if controls().and_then(|c| c.IsNextEnabled()).unwrap_or(false) => self.TrySkipNextAsync(),
+            _ => return false,
+        }.and_then(wait_for).unwrap_or(false)
     }
 }
 
@@ -278,9 +285,9 @@ pub fn watch(wakes: &(Sender<Wake>, Receiver<Wake>), send: impl Fn(Event)) {
             Err(_) => return,
             Ok(Wake::Look) => {}
             Ok(Wake::Players) => ears = None,
-            Ok(Wake::PlayPause) => {
+            Ok(Wake::Press(button)) => {
                 let is_playing = chosen.as_ref().is_some_and(|s| is_status(s, Status::Playing));
-                send(Event::PlayPause(press(chosen, is_playing, &mut paused_by_us, Instant::now())));
+                send(Event::Pressed(button, press(button, chosen, is_playing, &mut paused_by_us, Instant::now())));
             }
         }
     }
@@ -322,9 +329,11 @@ mod tests {
         [Wake::Look, Wake::Players, Wake::Look].into_iter().for_each(|w| tell.send(w).unwrap());
         assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(Wake::Players));
         assert_eq!(next_wake(&wakes, Duration::from_millis(20), &mut is_missed), Ok(Wake::Look), "time is up");
-        [Wake::Look, Wake::Players, Wake::PlayPause, Wake::Look].into_iter().for_each(|w| tell.send(w).unwrap());
-        assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(Wake::PlayPause));
+        let (next, toggle) = (Wake::Press(Button::Next), Wake::Press(Button::PlayPause));
+        [Wake::Look, Wake::Players, next, toggle, Wake::Look].into_iter().for_each(|w| tell.send(w).unwrap());
+        assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(next));
         assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(Wake::Players), "not forgotten");
+        assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(toggle), "nor is the second press");
         assert_eq!(next_wake(&wakes, LOOK_EVERY, &mut is_missed), Ok(Wake::Look));
         drop(tell);
         assert!(next_wake(&wakes, LOOK_EVERY, &mut is_missed).is_err());
@@ -346,6 +355,23 @@ mod tests {
             });
         });
         std::thread::sleep(Duration::from_secs(std::env::var("NOTICE_FOR").map_or(20, |s| s.parse().unwrap())));
+    }
+
+    /// Not a check: presses the buttons of `cargo run --example fake_player -- fake A 200 0 60 other 200 60` and of
+    /// nobody else.
+    #[test]
+    #[ignore]
+    fn presses() {
+        let manager = Manager::RequestAsync().and_then(wait_for).unwrap();
+        let title = |s: &Session| s.TryGetMediaPropertiesAsync().and_then(wait_for).and_then(|p| p.Title()).map(|t| t.to_string_lossy()).unwrap_or_default();
+        println!("playing: {}", manager.GetSessions().unwrap().into_iter().filter(|s| is_status(s, Status::Playing)).count());
+        let Some(fake) = manager.GetSessions().unwrap().into_iter().find(|s| title(s) == "fake") else { panic!("start it first") };
+        println!("previous, without our check: {:?}", fake.TrySkipPreviousAsync().and_then(wait_for));
+        for button in [Button::Previous, Button::PlayPause, Button::PlayPause, Button::Next, Button::Next] {
+            println!("{button:?}: {}", fake.obey(button));
+            std::thread::sleep(Duration::from_millis(500));
+            println!("  now {}, playing {}", title(&fake), is_status(&fake, Status::Playing));
+        }
     }
 
     #[test]

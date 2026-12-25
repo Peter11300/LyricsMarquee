@@ -48,6 +48,7 @@ pub fn tree(panel: &Panel, scroll: f64, title: &str) -> TreeUpdate {
             Role::Radio(_) => accesskit::Role::RadioButton,
             Role::Check(_) => accesskit::Role::CheckBox,
             Role::Slider => accesskit::Role::Slider,
+            Role::Status => accesskit::Role::Status,
         });
         if e.role == Role::Text {
             node.set_value(e.name.clone());
@@ -62,6 +63,7 @@ pub fn tree(panel: &Panel, scroll: f64, title: &str) -> TreeUpdate {
                 node.add_action(if is_open { Action::Collapse } else { Action::Expand });
             }
             Role::Radio(is_on) | Role::Check(is_on) => node.set_toggled(Toggled::from(is_on)),
+            Role::Status => node.set_live(accesskit::Live::Assertive),
             _ => {}
         }
         if let Some(value) = e.value() {
@@ -117,6 +119,7 @@ pub fn request(panel: &Panel, node: u64, wish: Wish) -> Option<Request> {
 mod tests {
     use super::*;
     use crate::app::App;
+    use crate::shortcuts::{Command, Refused};
     use crate::storage::Storage;
     use crate::text::tests::Squares;
 
@@ -142,5 +145,23 @@ mod tests {
         }
         assert_eq!(update.focus, id_of(panel.find(&usable[5]).unwrap()));
         assert!(request(&panel, 12345, Wish::Press).is_none());
+    }
+
+    #[test]
+    fn what_became_of_new_keys_is_read_aloud_at_once() {
+        let app = App::new(Storage::nowhere(), "en", 0.0);
+        let mut panel = Panel::new(false, 1.0);
+        let said = |panel: &mut Panel| {
+            panel.update(&app, &mut Squares);
+            tree(panel, 0.0, "").nodes.into_iter().filter(|(_, n)| n.live() == Some(accesskit::Live::Assertive)).filter_map(|(id, n)| Some((id, n.label()?.to_string()))).collect::<Vec<_>>()
+        };
+        assert!(said(&mut panel).is_empty());
+        panel.press(&Msg::Record(Command::Next), &app);
+        let waits = said(&mut panel);
+        assert!(matches!(&waits[..], [(_, text)] if *text == app.t("shortcutHint")));
+        assert_eq!(tree(&panel, 0.0, "").focus, id_of(panel.find(&Msg::Record(Command::Next)).unwrap()));
+        panel.choose_keys(&app, Command::Next, Err(Refused::Unusable), |_| None);
+        let refused = said(&mut panel);
+        assert!(refused.len() == 1 && refused != waits, "another node, so it is told as new");
     }
 }

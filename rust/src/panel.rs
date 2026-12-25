@@ -6,6 +6,7 @@ use crate::geometry::Rect;
 use crate::i18n::LANGUAGES;
 use crate::paint::{paint, Canvas, Paint, Stage};
 use crate::settings::{Lines, Position, Settings, VisualStyle};
+use crate::shortcuts::{Command, Held, Keys, Refused, ESCAPE, TAB};
 use crate::text::{Fit, Font, Shaped, Shaper};
 use crate::update::CURRENT_VERSION;
 use std::collections::HashMap;
@@ -56,6 +57,10 @@ pub enum Msg {
     Slide(Slider),
     PickColor(usize),
     PickFont,
+    /// Waits for new keys for this shortcut, or stops waiting.
+    Record(Command),
+    NoShortcut(Command),
+    DefaultShortcut(Command),
     Close,
 }
 
@@ -65,6 +70,8 @@ pub enum Request {
     Act(Action),
     PickColor(usize),
     PickFont,
+    /// Give them to [`Panel::choose_keys`], which has to know whether they are free.
+    Keys(Command, Keys),
     Close,
     Nothing,
 }
@@ -79,6 +86,8 @@ pub enum Role {
     Radio(bool),
     Check(bool),
     Slider,
+    /// A text that is read aloud as soon as it is there
+    Status,
 }
 
 /// Where the mouse is, seen from a part of the window.
@@ -147,6 +156,12 @@ pub struct Panel {
     pub hover: Option<Msg>,
     /// The mouse button went down on it and is still held.
     pub pressed: Option<Msg>,
+    /// The next keys that are pressed become the shortcut for this one.
+    pub recording: Option<Command>,
+    /// Of the keys chosen last
+    refused: Option<(Command, Refused)>,
+    /// The keys just chosen are still down, and would act at once if they were listened for already.
+    pub are_keys_down: bool,
     letters: HashMap<String, Rc<Shaped>>,
 }
 
@@ -349,7 +364,11 @@ impl Builder<'_> {
         let (px, py) = (self.k(14.0), self.k(10.0));
         let index = self.out.len();
         self.push(Rect::default(), Look::Box { fill: paint(Rgb(0x60, 0xdd, 0xce), 0.10), border: Some(paint(ACCENT, 0.22)), radius: 12.0 });
-        let (text, strong) = strong_parts(&self.t(if cfg!(target_os = "macos") { "guideMac" } else { "guideWin" }));
+        let shortcut = match self.app.shortcut(Command::Visible) {
+            none if none.is_empty() => none,
+            keys => self.app.tr("guideShortcut", &[("shortcut", &keys)]),
+        };
+        let (text, strong) = strong_parts(&self.app.tr(if cfg!(target_os = "macos") { "guideMac" } else { "guideWin" }, &[("shortcut", &shortcut)]));
         let wide = Font { line_height: 1.55, ..font(12.0, 400) };
         let (_, h) = self.text(x + px, self.y + py, text, wide.clone(), Fit::Wrapped(width - 2.0 * px), paint(Rgb(0xdb, 0xea, 0xfe), 1.0));
         if let Look::Text { strong: s, .. } = &mut self.out.last_mut().expect("the text").look {
@@ -630,6 +649,67 @@ impl Builder<'_> {
         });
     }
 
+    fn shortcuts(&mut self) {
+        self.card("secShortcuts", |b, x, mut y, width| {
+            let text = b.t("shortcutIntro");
+            y += b.text(x, y, text, font(11.5, 400), Fit::Wrapped(width), MUTED).1;
+            for command in Command::ALL {
+                y = b.shortcut(command, x, y + b.k(9.0), width);
+            }
+            y
+        });
+    }
+
+    /// What it is for, its keys, and what became of the last attempt to choose others. Returns the lower end.
+    fn shortcut(&mut self, command: Command, x: f64, y: f64, width: f64) -> f64 {
+        let app = self.app;
+        let name = app.command_name(command);
+        let keys = app.settings.shortcuts.get(command);
+        let label = keys.map_or_else(|| self.t("shortcutNone"), Keys::label);
+        let is_recording = self.panel.recording == Some(command);
+
+        let (left, gap) = (x + self.k(136.0), self.k(6.0));
+        let (style, text) = if is_recording { (Style::Primary, self.t("shortcutPress")) } else { (Style::Normal, label.clone()) };
+        let said = format!("{name}: {label}") + &if is_recording { format!(". {text}") } else { String::new() };
+        let mut rect = self.button(left, y, None, style, text, Msg::Record(command), Role::Button);
+        rect.width = rect.width.max(self.k(150.0));
+        let e = self.out.last_mut().expect("the button");
+        (e.rect, e.name) = (rect, said);
+
+        let mut at = rect.right() + gap;
+        let others = [("shortcutClear", Msg::NoShortcut(command), keys.is_some()), ("shortcutDefault", Msg::DefaultShortcut(command), keys != command.default_keys())];
+        for (key, msg, _) in others.into_iter().filter(|(.., is_useful)| *is_useful && !is_recording) {
+            let text = self.t(key);
+            let said = format!("{name}: {text}");
+            let small = self.button(at, y, None, Style::Ghost, text, msg, Role::Button);
+            let e = self.out.last_mut().expect("the button");
+            (e.rect.y, e.name) = (y + ((rect.height - small.height) / 2.0).round(), said);
+            at = small.right() + gap;
+        }
+
+        let room = Fit::Wrapped(left - x - gap);
+        let height = self.shaper.size(&name, &self.scaled(font(12.5, 400)), room).1;
+        self.text(x, y + ((rect.height - height) / 2.0).round().max(0.0), name, font(12.5, 400), room, TEXT);
+        self.out.last_mut().expect("the label").name.clear(); // said by the buttons
+        let bottom = rect.bottom().max(y + height);
+
+        let hint = self.t("shortcutHint");
+        let (text, color) = match self.panel.refused.filter(|(c, _)| *c == command) {
+            Some((_, why)) => (match why {
+                Refused::Unusable => app.tr("shortcutUnusable", &[("hint", &hint)]),
+                Refused::Reserved(keys) => app.tr("shortcutReserved", &[("shortcut", &keys.label())]),
+                Refused::UsedBy(keys, other) => app.tr("shortcutUsedBy", &[("shortcut", &keys.label()), ("command", &app.command_name(other))]),
+                Refused::Taken(keys) => app.tr("shortcutTakenNow", &[("shortcut", &keys.label())]),
+            }, WARNING),
+            None if is_recording => (hint, SOFT),
+            None => return bottom,
+        };
+        let top = bottom + self.k(5.0);
+        let (_, height) = self.text(x, top, text, Font { line_height: 1.5, ..font(11.5, 400) }, Fit::Wrapped(width), color);
+        self.out.last_mut().expect("the text").role = Role::Status;
+        top + height
+    }
+
     fn footer(&mut self) {
         let (x, width) = self.column();
         let y = self.y + self.k(2.0);
@@ -690,6 +770,7 @@ impl Panel {
                 b.pills(x, y, width, items.into())
             });
             b.toggles(s);
+            b.shortcuts();
             b.card("secLanguage", |b, x, y, width| {
                 let set = |id| Msg::Act(Action::Set(Change::Language(id)));
                 let mut items = vec![(b.t("langAuto"), s.language == "auto", set("auto"))];
@@ -764,8 +845,65 @@ impl Panel {
         }
     }
 
+    /// Whether all keys are for this window: they are chosen here, or still down from that. The shortcuts must not
+    /// work meanwhile, and work again as soon as the user has gone somewhere else.
+    pub fn takes_all_keys(&mut self, has_focus: bool) -> bool {
+        if !has_focus || self.recording.is_some_and(|c| self.focus != Some(Msg::Record(c))) {
+            self.stop_recording();
+            self.are_keys_down = false;
+        }
+        self.recording.is_some() || self.are_keys_down
+    }
+
+    fn stop_recording(&mut self) {
+        if self.recording.take().is_some() {
+            self.refused = None;
+        }
+    }
+
+    /// Whether [`Self::key_down`] wants to know about this key. Everything else does what it always does, also Tab: it
+    /// goes on to the next part.
+    pub fn wants_key(&self, code: u16, held: Held, is_repeat: bool) -> bool {
+        match self.recording {
+            Some(_) => code != TAB || held.control || held.alt || held.command,
+            None => self.are_keys_down && is_repeat,
+        }
+    }
+
+    /// Not for Ctrl, Shift and their like, which are only held down for the key that comes after them.
+    pub fn key_down(&mut self, app: &App, code: u16, held: Held, is_repeat: bool, check: impl FnOnce(Keys) -> Option<Refused>) -> Option<Action> {
+        let command = self.recording.filter(|_| !is_repeat)?; // the key that began this may still be down as well
+        if code == ESCAPE && held == Held::default() {
+            self.stop_recording();
+            return None;
+        }
+        let action = self.choose_keys(app, command, Keys::pressed(code, held), check);
+        self.are_keys_down = action.is_some();
+        action
+    }
+
+    /// Changes nothing when they cannot be had: then the reason is shown, and what is waited for is still waited for.
+    /// `check` knows what only the system can tell.
+    pub fn choose_keys(&mut self, app: &App, command: Command, keys: Result<Keys, Refused>, check: impl FnOnce(Keys) -> Option<Refused>) -> Option<Action> {
+        let refused = match keys {
+            Err(why) => Some(why),
+            Ok(keys) => match app.settings.shortcuts.user_of(keys) {
+                Some(other) if other != command => Some(Refused::UsedBy(keys, other)),
+                _ => check(keys),
+            },
+        };
+        self.refused = refused.map(|why| (command, why));
+        if refused.is_some() {
+            return None;
+        }
+        self.recording = None;
+        Some(Action::Set(Change::Shortcut(command, keys.ok())))
+    }
+
     pub fn press(&mut self, msg: &Msg, app: &App) -> Request {
         let s = &app.settings;
+        let was_recording = self.recording.take();
+        self.refused = None;
         match msg {
             Msg::Act(action) => return Request::Act(action.clone()),
             Msg::Toggle(toggle) => {
@@ -784,6 +922,19 @@ impl Panel {
             Msg::ResetLook => self.change_look(app, |look, opacity| (*look, *opacity) = (Appearance::default(), Settings::new("en").opacity)),
             Msg::PickColor(i) => return Request::PickColor(*i),
             Msg::PickFont => return Request::PickFont,
+            Msg::Record(command) => {
+                self.recording = (was_recording != Some(*command)).then_some(*command);
+                self.focus = Some(msg.clone());
+            }
+            // The button goes away with this, but not the focus
+            Msg::NoShortcut(command) => {
+                self.focus = Some(Msg::Record(*command));
+                return Request::Act(Action::Set(Change::Shortcut(*command, None)));
+            }
+            Msg::DefaultShortcut(command) => {
+                self.focus = Some(Msg::Record(*command));
+                return command.default_keys().map_or(Request::Nothing, |keys| Request::Keys(*command, keys));
+            }
             Msg::Close => return Request::Close,
             Msg::Slide(_) => {}
         }

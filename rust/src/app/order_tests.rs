@@ -82,6 +82,16 @@ impl Bench {
         self.playing.clone_from(&track);
         self.handle(Event::Track(track));
     }
+    /// Between A and B. The player is looked at once more before it has the other song.
+    fn skip(&mut self, button: Button) {
+        self.act(Action::Press(button));
+        self.handle(Event::Pressed(button, self.playing.is_some()));
+        self.poll();
+        if let Some(now) = &self.playing {
+            let next = if now.title == "A" { video("歌手 - B MV", "B", Some(200.0)) } else { mv() };
+            self.play(Some(next));
+        }
+    }
     fn poll(&mut self) {
         self.play(self.playing.clone());
     }
@@ -137,7 +147,7 @@ fn turn(b: &mut Bench, change: impl FnOnce(&Settings) -> Change) {
     b.act(Action::Set(change));
 }
 
-const EVENTS: [(&str, fn(&mut Bench)); 27] = [
+const EVENTS: [(&str, fn(&mut Bench)); 29] = [
     ("the player is looked at again", |b| b.poll()),
     ("A", |b| b.play(Some(mv()))),
     ("A without length", |b| b.play(Some(without_length(mv())))),
@@ -164,7 +174,9 @@ const EVENTS: [(&str, fn(&mut Bench)); 27] = [
     ("half a minute", |b| b.wait(30_000.0)),
     ("full screen on / off", |b| b.handle(Event::Fullscreen(!b.app.is_fullscreen))),
     ("hide when paused on / off", |b| turn(b, |s| Change::HidePaused(!s.hide_when_paused))),
-    ("player cannot be controlled", |b| b.handle(Event::PlayPause(false))),
+    ("player cannot be controlled", |b| b.handle(Event::Pressed(Button::PlayPause, false))),
+    ("next song", |b| b.skip(Button::Next)),
+    ("the player has no such button", |b| b.handle(Event::Pressed(Button::Previous, false))),
 ];
 
 fn at(name: &str) -> usize {
@@ -434,10 +446,28 @@ fn the_button_says_that_the_command_was_copied() {
 }
 
 #[test]
+fn a_song_that_was_skipped_to_is_looked_up_once() {
+    let mut b = Bench::new();
+    b.play(Some(mv()));
+    b.found();
+    for title in ["B", "A", "B"] {
+        b.skip(Button::Next);
+        assert_eq!((b.lookups.len(), b.app.track().map(|t| t.title.as_str())), (1, Some(title)));
+        b.wait(2000.0);
+        assert_eq!(b.lookups.len(), 1, "not again when the player is looked at");
+        b.found();
+    }
+    // Faster than any answer: only the last one is still looked for
+    (0..3).for_each(|_| b.skip(Button::Next));
+    assert_eq!(b.lookups.iter().filter(|l| !l.1.is_cancelled()).map(|l| l.2.title.as_str()).collect::<Vec<_>>(), ["A"]);
+    assert_eq!((b.lookups.len(), b.notices), (3, 0));
+}
+
+#[test]
 fn a_player_that_cannot_be_controlled_is_told_about_even_when_the_bar_is_out_of_the_way() {
     let press = |b: &mut Bench| {
-        b.act(Action::PlayPause);
-        b.handle(Event::PlayPause(false));
+        b.act(Action::Press(Button::PlayPause));
+        b.handle(Event::Pressed(Button::PlayPause, false));
     };
     let mut b = Bench::new();
     press(&mut b);
@@ -502,6 +532,6 @@ fn a_player_that_cannot_be_controlled_is_told_about_even_when_the_bar_is_out_of_
     assert!(!b.app.shown);
     // It works: nothing to say
     let notices = b.notices;
-    b.handle(Event::PlayPause(true));
+    b.handle(Event::Pressed(Button::PlayPause, true));
     assert_eq!(b.notices, notices);
 }

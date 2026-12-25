@@ -725,10 +725,10 @@ fn entries(items: &[Item]) -> Vec<&Item> {
     items.iter().flat_map(|item| if let Item::Submenu { items, .. } = item { entries(items) } else { vec![item] }).collect()
 }
 
-fn shortcut(app: &App, wanted: Action) -> &'static str {
+fn shortcut(app: &App, wanted: Command) -> String {
     let menu = app.menu();
     let found = entries(&menu).into_iter().find_map(|item| match item {
-        Item::Entry { shortcut, action, .. } if *action == wanted => Some(*shortcut),
+        Item::Entry { shortcut, action, .. } if *action == wanted.action() => Some(shortcut.clone()),
         _ => None,
     });
     found.expect("in the menu")
@@ -737,14 +737,50 @@ fn shortcut(app: &App, wanted: Action) -> &'static str {
 #[test]
 fn the_menu_shows_shortcuts_only_when_they_work() {
     let mut b = Bench::new();
-    assert_eq!((shortcut(&b.app, Action::PlayPause), shortcut(&b.app, Action::ToggleVisible)), (PLAY_SHORTCUT_LABEL, SHORTCUT_LABEL));
-    b.app.shortcut_ok = false;
-    assert_eq!((shortcut(&b.app, Action::PlayPause), shortcut(&b.app, Action::ToggleVisible)), (PLAY_SHORTCUT_LABEL, ""));
+    let label = |c: Command| c.default_keys().unwrap().label();
+    for command in Command::ALL {
+        assert_eq!(shortcut(&b.app, command), label(command));
+    }
+    b.app.shortcuts_ok[Command::Visible as usize] = false;
+    assert_eq!((shortcut(&b.app, Command::PlayPause), shortcut(&b.app, Command::Visible)), (label(Command::PlayPause), String::new()));
     // The settings window names each one that does not
-    assert!(matches!(&b.app.taken_shortcuts()[..], [text] if text.contains(SHORTCUT_LABEL)));
-    b.app.play_shortcut_ok = false;
-    assert_eq!(shortcut(&b.app, Action::PlayPause), "");
-    assert!(matches!(&b.app.taken_shortcuts()[..], [_, text] if text.contains(PLAY_SHORTCUT_LABEL)));
+    assert!(matches!(&b.app.taken_shortcuts()[..], [text] if text.contains(&label(Command::Visible))));
+    b.app.shortcuts_ok[Command::Next as usize] = false;
+    assert_eq!(shortcut(&b.app, Command::Next), "");
+    assert!(matches!(&b.app.taken_shortcuts()[..], [_, text] if text.contains(&label(Command::Next)) && text.contains("下一首")));
+    // One the user does not want cannot be taken
+    b.act(Action::Set(Change::Shortcut(Command::Next, None)));
+    assert_eq!((b.app.taken_shortcuts().len(), shortcut(&b.app, Command::Next)), (1, String::new()));
+}
+
+#[test]
+fn another_shortcut_is_kept_and_shown() {
+    let dir = crate::user_file::tests::TempDir::new();
+    let keys = crate::shortcuts::tests::others(1);
+    let mut b = Bench::with(Storage::new(dir.0.clone()));
+    b.act(Action::Set(Change::Shortcut(Command::Previous, Some(keys))));
+    b.act(Action::Set(Change::Shortcut(Command::PlayPause, None)));
+    b.act(Action::Set(Change::Shortcut(Command::Next, Some(keys)))); // has an owner
+    let after = Bench::with(Storage::new(dir.0.clone()));
+    for app in [&b.app, &after.app] {
+        assert_eq!((shortcut(app, Command::Previous), shortcut(app, Command::PlayPause)), (keys.label(), String::new()));
+        assert_eq!(shortcut(app, Command::Next), Command::Next.default_keys().unwrap().label());
+    }
+}
+
+#[test]
+fn a_button_is_pressed_in_the_player_and_only_a_failure_is_told() {
+    let mut b = Bench::new();
+    b.play(song("A"));
+    for (button, failed) in [(Button::PlayPause, "playPauseFailed"), (Button::Previous, "skipFailed"), (Button::Next, "skipFailed")] {
+        b.seen.clear();
+        b.act(Action::Press(button));
+        assert!(matches!(&b.seen[..], [Effect::Start(Job::Press(which))] if *which == button));
+        b.handle(Event::Pressed(button, true));
+        assert_eq!(b.seen.len(), 1);
+        b.handle(Event::Pressed(button, false));
+        assert!(matches!(&b.seen[1..], [Effect::Notice(text)] if *text == b.app.t(failed)));
+    }
 }
 
 #[test]

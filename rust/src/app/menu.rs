@@ -1,8 +1,9 @@
 //! The menu of the tray icon, as data. It is made anew every time it is opened.
 
-use super::{source_name, Action, App, AskedBy, Change, LyricsStatus, Skipped, SyncStatus, PLAY_SHORTCUT_LABEL, QUIT_SHORTCUT_LABEL, SETTINGS_SHORTCUT_LABEL, SHORTCUT_LABEL, SYSTEM_SOURCE};
+use super::{source_name, Action, App, AskedBy, Change, LyricsStatus, Skipped, SyncStatus, QUIT_SHORTCUT_LABEL, SETTINGS_SHORTCUT_LABEL, SYSTEM_SOURCE};
 use crate::i18n::LANGUAGES;
 use crate::settings::{DisplayMode, Lines, Position, Speed, VisualStyle};
+use crate::shortcuts::{Command, Keys};
 use crate::update::CURRENT_VERSION;
 
 #[cfg(not(target_os = "macos"))]
@@ -23,15 +24,15 @@ pub enum Mark {
 pub enum Item {
     Separator,
     /// `shortcut` is what to press, "" = nothing.
-    Entry { text: String, shortcut: &'static str, mark: Mark, is_enabled: bool, action: Action },
+    Entry { text: String, shortcut: String, mark: Mark, is_enabled: bool, action: Action },
     Label(String),
     Submenu { text: String, items: Vec<Item> },
 }
 
 impl Item {
-    fn with_shortcut(mut self, label: &'static str) -> Self {
+    fn with_shortcut(mut self, label: impl Into<String>) -> Self {
         if let Item::Entry { shortcut, .. } = &mut self {
-            *shortcut = label;
+            *shortcut = label.into();
         }
         self
     }
@@ -48,11 +49,11 @@ fn entry(text: String, action: Action) -> Item {
 
 fn entry_if(is_enabled: bool, text: String, action: Action) -> Item {
     let text = if cfg!(target_os = "macos") { without_picture(&text).to_string() } else { text };
-    Item::Entry { text, shortcut: "", mark: Mark::None, is_enabled, action }
+    Item::Entry { text, shortcut: String::new(), mark: Mark::None, is_enabled, action }
 }
 
 fn check(text: String, is_on: bool, action: Action) -> Item {
-    Item::Entry { text, shortcut: "", mark: Mark::Check(is_on), is_enabled: true, action }
+    Item::Entry { text, shortcut: String::new(), mark: Mark::Check(is_on), is_enabled: true, action }
 }
 
 impl App {
@@ -103,16 +104,34 @@ impl App {
         format!("{source} ｜ {}{}", self.t(key), if key == "statusSynced" { sync } else { String::new() })
     }
 
+    fn command_key(command: Command) -> &'static str {
+        match command {
+            Command::Visible => "shortcutVisible",
+            Command::PlayPause => "trayPlayPause",
+            Command::Previous => "trayPrevious",
+            Command::Next => "trayNext",
+        }
+    }
+
+    pub fn command_name(&self, command: Command) -> String {
+        without_picture(&self.t(Self::command_key(command))).into()
+    }
+
+    /// What to press for it. "" when there is nothing, or another program has taken it.
+    pub fn shortcut(&self, command: Command) -> String {
+        self.settings.shortcuts.get(command).filter(|_| self.shortcuts_ok[command as usize]).map_or(String::new(), Keys::label)
+    }
+
     /// What the settings window says about shortcuts another program has taken.
     pub fn taken_shortcuts(&self) -> Vec<String> {
-        [(self.shortcut_ok, "shortcutTaken", SHORTCUT_LABEL), (self.play_shortcut_ok, "playShortcutTaken", PLAY_SHORTCUT_LABEL)]
-            .into_iter().filter(|(works, ..)| !works).map(|(_, key, shortcut)| self.tr(key, &[("shortcut", shortcut)])).collect()
+        let taken = Command::ALL.into_iter().filter(|c| !self.shortcuts_ok[*c as usize]);
+        taken.filter_map(|c| Some(self.tr("shortcutTaken", &[("shortcut", &self.settings.shortcuts.get(c)?.label()), ("command", &self.command_name(c))]))).collect()
     }
 
     /// One entry for each choice, the current one marked.
     fn choices<T: PartialEq>(&self, current: T, options: impl IntoIterator<Item = (T, &'static str)>, change: impl Fn(T) -> Change) -> Vec<Item> {
         options.into_iter().map(|(value, key)| {
-            Item::Entry { text: self.t(key), shortcut: "", mark: Mark::Radio(value == current), is_enabled: true, action: Action::Set(change(value)) }
+            Item::Entry { text: self.t(key), shortcut: String::new(), mark: Mark::Radio(value == current), is_enabled: true, action: Action::Set(change(value)) }
         }).collect()
     }
 
@@ -130,12 +149,14 @@ impl App {
             menu.push(entry(self.tr("trayUpdateAvailable", &[("version", &info.latest_version)]), Action::AskUpdate));
         }
         let show_or_hide = if s.is_visible { "trayHideOverlay" } else { "trayShowOverlay" };
-        let working = |label, works| if works { label } else { "" }; // another program may have taken it
+        let button = |command| entry_if(self.current.is_some(), self.t(Self::command_key(command)), command.action()).with_shortcut(self.shortcut(command));
         menu.extend([
             Item::Separator,
-            entry_if(self.current.is_some(), self.t("trayPlayPause"), Action::PlayPause).with_shortcut(working(PLAY_SHORTCUT_LABEL, self.play_shortcut_ok)),
+            button(Command::PlayPause),
+            button(Command::Previous),
+            button(Command::Next),
             entry(self.t("trayOpenControlCenter"), Action::OpenSettings).with_shortcut(SETTINGS_SHORTCUT_LABEL),
-            entry(self.t(show_or_hide), Action::ToggleVisible).with_shortcut(working(SHORTCUT_LABEL, self.shortcut_ok)),
+            entry(self.t(show_or_hide), Action::ToggleVisible).with_shortcut(self.shortcut(Command::Visible)),
             entry(self.t(if self.is_unlocked { "trayLockDrag" } else { "trayUnlockDrag" }), Action::ToggleDrag),
             Item::Separator,
             entry(self.t("trayManualSearch"), Action::OpenSearch),
@@ -188,7 +209,7 @@ impl App {
             *is_enabled = s.custom_bounds.is_some();
         }
         let sizes = [(17.0, "fontSmall"), (21.0, "fontMedium"), (26.0, "fontLarge"), (32.0, "fontXLarge"), (40.0, "fontHuge")];
-        let language = |code, text| Item::Entry { text, shortcut: "", mark: Mark::Radio(s.language == code), is_enabled: true, action: Action::Set(Change::Language(code)) };
+        let language = |code, text| Item::Entry { text, shortcut: String::new(), mark: Mark::Radio(s.language == code), is_enabled: true, action: Action::Set(Change::Language(code)) };
         let mut languages = vec![language("auto", self.t("langAuto")), Item::Separator];
         languages.extend(LANGUAGES.map(|(code, name)| language(code, name.into())));
 

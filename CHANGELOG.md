@@ -4,6 +4,8 @@ All notable changes to **LyricsMarquee** will be documented in this file.
 
 ## [Unreleased]
 ### Added
+- **Previous and next song**, in the menu of the icon and as shortcuts: Ctrl+Alt+PageUp and Ctrl+Alt+PageDown (macOS: ⌥⌘, and ⌥⌘.). Like play / pause they are for the player whose song is on the lyrics bar, and the bar says so when that player cannot do it, such as "previous" in a single YouTube video. On macOS browsers need `media-control`, as for play / pause.
+- **Shortcuts can be changed** in "More settings": press new keys, switch a shortcut off, or go back to the default. Keys that another program uses, that the system needs or that would get in the way of writing are refused with the reason, and the old ones go on working. Everybody's Ctrl+Shift+L and Ctrl+Alt+P (macOS: ⇧⌘L and ⌥⌘P) stay as they are until changed.
 - **MV sync keeps working when YouTube changes** (Windows): yt-dlp, the program that gets the sound and the words of a video, was downloaded once and never again. It is now compared with the newest one every week in the background, and every day while it gets nothing. A download must have the checksum that its makers publish, and must run, before it takes the place of the old one.
 - The settings say so when MV sync got nothing from three videos in a row, with a button to update it (on macOS the command for Homebrew). They said "✓ Active" before, also with a broken file.
 

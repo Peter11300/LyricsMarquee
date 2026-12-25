@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn the_menu_shows_the_shortcut_behind_the_text() {
-        let entry = |text: &str, shortcut| Item::Entry { text: text.into(), shortcut, mark: Mark::None, is_enabled: true, action: Action::Quit };
+        let entry = |text: &str, shortcut: &str| Item::Entry { text: text.into(), shortcut: String::from(shortcut), mark: Mark::None, is_enabled: true, action: Action::Quit };
         // SAFETY: plain calls for a menu that is never shown
         unsafe {
             let menu = CreatePopupMenu().unwrap();

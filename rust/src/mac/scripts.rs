@@ -1,6 +1,7 @@
 //! Asks players and browsers with AppleScript what they play. Only programs that run already: a question would start them.
 
 use crate::mv_sync::{Programs, Run, SystemPrograms};
+use crate::play_pause::Button;
 use crate::track_parser::parse_track_metadata;
 use crate::types::Track;
 use crate::util::now_ms;
@@ -50,6 +51,16 @@ fn only_if_running(app: &str, script: &str) -> String {
 /// "playing", "paused" or "stopped". `None` when it does not run.
 pub fn state_of(app: &str) -> Option<String> {
     ask(&format!("if application \"{app}\" is running then tell application \"{app}\" to return (player state as string)"))
+}
+
+/// "is running": telling a closed program anything would start it.
+pub fn press(app: &str, button: Button) -> String {
+    let command = match button {
+        Button::PlayPause => "playpause",
+        Button::Previous => "previous track",
+        Button::Next => "next track",
+    };
+    format!("if application \"{app}\" is running then tell application \"{app}\" to {command}")
 }
 
 fn player_script(app: &str) -> String {
@@ -219,7 +230,9 @@ mod tests {
         let dir = crate::user_file::tests::TempDir::new();
         // Only for programs that are there; the names in the script come from them
         let scripts = [("/System/Applications/Music.app", player_script("Music")), ("/Applications/Safari.app", browser_script(&BROWSERS[4])), ("/Applications/Google Chrome.app", browser_script(&BROWSERS[0])), ("/Applications/Spotify.app", player_script("Spotify"))];
-        for (app, script) in scripts.into_iter().filter(|(app, _)| std::path::Path::new(app).exists()) {
+        let buttons = [Button::PlayPause, Button::Previous, Button::Next];
+        let presses = buttons.into_iter().flat_map(|b| [("/System/Applications/Music.app", press("Music", b)), ("/Applications/Spotify.app", press("Spotify", b))]);
+        for (app, script) in scripts.into_iter().chain(presses).filter(|(app, _)| std::path::Path::new(app).exists()) {
             let out = std::process::Command::new("/usr/bin/osacompile").args(["-e", &script, "-o"]).arg(dir.0.join("test.scpt")).output().unwrap();
             assert!(out.status.success(), "{app}: {}", String::from_utf8_lossy(&out.stderr));
         }
