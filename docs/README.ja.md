@@ -29,7 +29,7 @@
 **[リリースページ（Releases）](https://github.com/Peter11300/LyricsMarquee/releases/latest)** からお使いの OS 用ファイルをダウンロードしてください：
 
 ### 🪟 Windows 10 / 11
-1. **`LyricsMarquee-Setup-2.3.1.exe`** をダウンロード（ワンクリックインストーラー推奨。ポータブル版は `LyricsMarquee-2.3.1-win.zip`）。
+1. **`LyricsMarquee-Setup-2.4.0.exe`** をダウンロード（ワンクリックインストーラー推奨。ポータブル版は `LyricsMarquee-2.4.0-win.zip`）。
 2. ダブルクリックで数秒で自動インストール（管理者権限不要）、デスクトップアイコンを作成し **「クイック設定センター」** が開きます。
 3. **「Windows によって PC が保護されました」と表示された場合**：個人の無料オープンソースソフトのため商用署名がありません。**「詳細情報」→「実行」** をクリックしてください。
 4. Spotify、Chrome / Edge（YouTube / YouTube Music）、Apple Music で曲を再生すると歌詞が自動表示されます！
@@ -38,8 +38,8 @@
 > macOS 11・12 では [2.0.0](https://github.com/Peter11300/LyricsMarquee/releases/tag/v2.0.0) をダウンロードしてください。
 
 1. Mac のチップに合わせてダウンロード（Homebrew なら `brew install --cask peter11300/tap/lyricsmarquee`）：
-   - **Apple シリコン（M1 以降）**：**`LyricsMarquee-2.3.1-arm64.dmg`**
-   - **Intel Mac**：**`LyricsMarquee-2.3.1-x64.dmg`**
+   - **Apple シリコン（M1 以降）**：**`LyricsMarquee-2.4.0-arm64.dmg`**
+   - **Intel Mac**：**`LyricsMarquee-2.4.0-x64.dmg`**
 2. `.dmg` を開き、**LyricsMarquee** を **Applications** フォルダへドラッグします。
 3. **初回起動時に未署名警告が出た場合**：「システム設定 → プライバシーとセキュリティ」の下部から **「このまま開く」** を押してください。
 4. 初回に Spotify / Apple Music のオートメーション権限を求められたら **「許可」** を選択してください。*(ブラウザの高精度同期には `brew install media-control` がおすすめです。)*
@@ -65,7 +65,7 @@
 ## ❓ よくある質問
 
 - **設定をもう一度開くには？** Windows はデスクトップの **LyricsMarquee** アイコンをダブルクリック、macOS は画面右上の音符アイコンから「設定…」を選びます。
-- **歌詞が見つからない、違う曲になる** 設定の **「手動検索」** で曲名やアーティスト名を入力してください。
+- **歌詞が見つからない、違う曲になる** 設定の **「手動検索」** で曲名やアーティスト名を入力し、表示されたバージョンから選んでください。手持ちの `.lrc` ファイルも読み込めます。選んだ歌詞は記憶され、次にその曲を再生したときも使われます。
 - **歌に合わせて進まない歌詞があるのはなぜ？** 行ごとの時間がない文字だけの歌詞は、全体がゆっくり上へ流れます。LRCLIB にない MV では、レーベルやアーティストが動画の概要欄に書いた歌詞を使います。これも文字だけで、どこから取得したかを歌詞バーに表示します。
 - **アンインストールするには？** Windows は「設定 → アプリ → インストールされているアプリ」で LyricsMarquee を削除、macOS は「アプリケーション」からゴミ箱へドラッグします。
 

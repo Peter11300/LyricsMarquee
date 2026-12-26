@@ -29,7 +29,7 @@
 前往 **[下載頁面（Releases）](https://github.com/Peter11300/LyricsMarquee/releases/latest)** 選擇你的電腦系統：
 
 ### 🪟 Windows 10 / 11
-1. 下載 **`LyricsMarquee-Setup-2.3.1.exe`**（推薦一鍵安裝；若想免安裝可選 `LyricsMarquee-2.3.1-win.zip`）。
+1. 下載 **`LyricsMarquee-Setup-2.4.0.exe`**（推薦一鍵安裝；若想免安裝可選 `LyricsMarquee-2.4.0-win.zip`）。
 2. 點兩下自動安裝（免系統管理員權限），幾秒內就會建立桌面捷徑並自動開啟 **「快速設定中心」**。
 3. **若 Windows 跳出藍色保護畫面**「Windows 已保護您的電腦」：這是個人免費開源軟體未購買商業憑證的正常現象，點 **「其他資訊」→「仍要執行」** 即可。
 4. 打開 Spotify、Chrome / Edge（YouTube / YouTube Music）或 Apple Music 播歌就會自動出現歌詞！
@@ -38,8 +38,8 @@
 > macOS 11、12 請下載 [2.0.0](https://github.com/Peter11300/LyricsMarquee/releases/tag/v2.0.0)。
 
 1. 依 Mac 晶片下載對應映像檔（或用 Homebrew 一行安裝：`brew install --cask peter11300/tap/lyricsmarquee`）：
-   - **Apple 晶片（M1 以後）**：下載 **`LyricsMarquee-2.3.1-arm64.dmg`**
-   - **舊款 Intel Mac**：下載 **`LyricsMarquee-2.3.1-x64.dmg`**
+   - **Apple 晶片（M1 以後）**：下載 **`LyricsMarquee-2.4.0-arm64.dmg`**
+   - **舊款 Intel Mac**：下載 **`LyricsMarquee-2.4.0-x64.dmg`**
 2. 雙擊 `.dmg`，將 **LyricsMarquee** 拖進 **Applications（應用程式）** 資料夾。
 3. **首次開啟若遇未簽章提示**：打開「系統設定 → 隱私權與安全性」滑到底按 **「仍要打開」**（macOS 13、14 也可以對 App 按右鍵 → 打開）。
 4. 首次讀取 Spotify / Apple Music 時 macOS 會詢問自動化權限，請按 **「允許」**。
@@ -70,7 +70,7 @@
 - **macOS**：點螢幕右上角選單列的小音符圖示 → `開啟快速設定中心…`。
 
 **Q：某些冷門歌找不到歌詞怎麼辦？**  
-在設定中心點 **「手動搜尋歌詞」** 直接輸入歌名或歌手即可。
+在設定中心點 **「手動搜尋歌詞」** 輸入歌名或歌手，再從列出的版本點一個；也可以匯入自己的 `.lrc` 檔。選好會記住，下次播這首歌會自動用。
 
 **Q：為什麼有的歌詞不會跟著唱？**
 只有純文字、沒有每句時間的歌詞，會整首慢慢往上捲。LRCLIB 沒有的 MV，會改用唱片公司或歌手寫在影片說明欄的歌詞，那也是純文字，歌詞列會寫明來源。
