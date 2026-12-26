@@ -1,6 +1,6 @@
 [package]
 name = "lyrics-marquee"
-version = "2.3.1"
+version = "2.4.0"
 edition = "2021"
 license = "MIT"
 description = "Desktop lyrics that follow the music, drawn natively."

@@ -2,7 +2,7 @@
 
 All notable changes to **LyricsMarquee** will be documented in this file.
 
-## [Unreleased]
+## [2.4.0] - 2026-12-26
 ### Added
 - **Previous and next song**, in the menu of the icon and as shortcuts: Ctrl+Alt+PageUp and Ctrl+Alt+PageDown (macOS: ⌥⌘, and ⌥⌘.). Like play / pause they are for the player whose song is on the lyrics bar, and the bar says so when that player cannot do it, such as "previous" in a single YouTube video. On macOS browsers need `media-control`, as for play / pause.
 - **Shortcuts can be changed** in "More settings": press new keys, switch a shortcut off, or go back to the default. Keys that another program uses, that the system needs or that would get in the way of writing are refused with the reason, and the old ones go on working. Everybody's Ctrl+Shift+L and Ctrl+Alt+P (macOS: ⇧⌘L and ⌥⌘P) stay as they are until changed.
